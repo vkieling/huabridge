@@ -1,12 +1,6 @@
 //! Legacy `01/13` digest challenge authentication, the shared PIN/bond exchanges and the
 //! legacy authentication flow.
 //!
-//! Port of `HuaweiLegacyAuthentication`, `HuaweiAuthExchange`, `HuaweiLegacyAuthenticationFlow`
-//! and the `HuaweiAuthenticationExchanges` builders (`HuaweiAuthentication.swift`,
-//! `HuaweiAuthenticationExchanges.swift`), plus `HuaweiPairingCoordinator.authenticateLegacy` for
-//! the flow shape; spec: `devices/huawei/HuaweiCrypto.java`,
-//! `service/devices/huawei/requests/{GetAuthRequest,GetBondParamsRequest,GetBondRequest,GetPincodeRequest}.java`.
-//!
 //! The PIN, bond-parameters and bond builders live here because both the legacy and the HiChain
 //! Lite flows use them; `huabridge-proto` declares one module per auth family up front, so the
 //! shared exchanges stay in this module rather than in a caller-specific one.
@@ -38,8 +32,7 @@ pub const BOND_COMMAND: u8 = 0x0e;
 
 /// The legacy exchange or a shared unauthenticated exchange failed.
 ///
-/// Port of `HuaweiAuthenticationError`, the `HuaweiAuthenticationExchanges` errors and the
-/// `HuaweiPairingCoordinatorError` bond guards. Descriptions match the Swift strings because the
+/// Descriptions match the Swift strings because the
 /// auth fixtures record them verbatim.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum LegacyError {
@@ -138,7 +131,7 @@ impl LegacyError {
 
 /// The digest challenge the host sends in `01/13`.
 ///
-/// Port of `HuaweiAuthExchange` (`HuaweiAuthentication.swift`). The first key and expected proof
+/// The first key and expected proof
 /// are key material: `Debug` reports their lengths only and they are zeroed on drop.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct LegacyExchange {
@@ -162,10 +155,6 @@ impl std::fmt::Debug for LegacyExchange {
 
 impl LegacyExchange {
     /// Builds the challenge and the expected proof.
-    ///
-    /// Port of `HuaweiLegacyAuthentication.makeExchange(parameters:authMode:authAlgorithm:secretKey:clientNonce:)`
-    /// (`HuaweiAuthentication.swift`); spec: `HuaweiCrypto.digestChallenge`/`digestResponse` and
-    /// `GetAuthRequest`.
     ///
     /// # Errors
     ///
@@ -299,8 +288,7 @@ impl LegacyExchange {
 
     /// Verifies the `01/13` reply.
     ///
-    /// Port of `HuaweiAuthExchange.verify(responsePayload:)` (`HuaweiAuthentication.swift`); spec:
-    /// `GetAuthRequest.processResponse`. Exactly one 32-byte tag-`0x01` proof must match.
+    /// Exactly one 32-byte tag-`0x01` proof must match.
     ///
     /// # Errors
     ///
@@ -329,8 +317,6 @@ impl LegacyExchange {
 
 /// The `01/2c` PIN request payload.
 ///
-/// Port of `HuaweiAuthenticationExchanges.pinCodeRequestPayload()`
-/// (`HuaweiAuthenticationExchanges.swift`); spec: `DeviceConfig.PinCode.Request`.
 #[must_use]
 pub fn pin_code_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -338,9 +324,6 @@ pub fn pin_code_request_payload() -> Vec<u8> {
 
 /// Parses and decrypts a `01/2c` PIN reply.
 ///
-/// Port of `HuaweiAuthenticationExchanges.parsePinCode(_:authVersion:encryptionMethod:)`
-/// (`HuaweiAuthenticationExchanges.swift`); the decryption itself is
-/// [`crate::crypto::pin::parse_pin_code`].
 ///
 /// # Errors
 ///
@@ -355,7 +338,6 @@ pub fn parse_pin_code(
 
 /// The `01/0f` bond-parameters reply.
 ///
-/// Port of `HuaweiBondParameters` (`HuaweiAuthenticationExchanges.swift`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BondParameters {
     /// `0x00` or `0x01`; the Swift code does not infer their meaning.
@@ -365,8 +347,6 @@ pub struct BondParameters {
 }
 
 impl BondParameters {
-    /// Port of `HuaweiBondParameters.requiresBondRequest(isHiChainLite:)`: legacy skips the bond
-    /// request for status `0x01`, HiChain Lite always sends it.
     #[must_use]
     pub const fn requires_bond_request(&self, is_hi_chain_lite: bool) -> bool {
         is_hi_chain_lite || self.status != 0x01
@@ -375,8 +355,7 @@ impl BondParameters {
 
 /// Builds the `01/0f` bond-parameters request.
 ///
-/// Port of `HuaweiAuthenticationExchanges.bondParametersRequestPayload(identity:)`
-/// (`HuaweiAuthenticationExchanges.swift`). The caller supplies the already-validated client
+/// The caller supplies the already-validated client
 /// identity fields (serial and `FF:FF:FF:xx:xx:xx` address as ASCII) so this module stays free of
 /// the credential-store identity type.
 #[must_use]
@@ -392,9 +371,6 @@ pub fn bond_parameters_request_payload(serial: &[u8], address: &[u8]) -> Vec<u8>
 }
 
 /// Parses the `01/0f` bond-parameters reply.
-///
-/// Port of `HuaweiAuthenticationExchanges.parseBondParameters(_:)`
-/// (`HuaweiAuthenticationExchanges.swift`); spec: `DeviceConfig.BondParams.Response`.
 ///
 /// # Errors
 ///
@@ -435,9 +411,6 @@ pub fn parse_bond_parameters(payload: &[u8]) -> Result<BondParameters, LegacyErr
 
 /// Builds the `01/0e` bond request.
 ///
-/// Port of `HuaweiAuthenticationExchanges.bondRequestPayload(identity:credential:authenticationMode:authVersion:firstKey:encryptionMethod:deviceBluetoothAddress:iv:)`
-/// (`HuaweiAuthenticationExchanges.swift`); spec: `DeviceConfig.Bond.Request`.
-///
 /// # Errors
 ///
 /// [`LegacyError::InvalidBondCredential`] when the credential or first key is not 16 bytes, a
@@ -474,8 +447,6 @@ pub fn bond_request_payload(
 
 /// Validates the `01/0e` bond reply.
 ///
-/// Port of `HuaweiAuthenticationExchanges.parseBondResponse(_:)`
-/// (`HuaweiAuthenticationExchanges.swift`); the watch replies with an empty body.
 ///
 /// # Errors
 ///
@@ -499,7 +470,7 @@ fn unique_exchange_value(tlv: &Tlv, tag: u8) -> Result<Option<&[u8]>, LegacyErro
 
 /// Whether a legacy bind must perform the bond exchange.
 ///
-/// Port of `HuaweiLegacyBondPolicy` (`HuaweiPairingCoordinator.swift`). The CLI never bonds during
+/// The CLI never bonds during
 /// reconnect; `Required` is the pairing default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyBondPolicy {
@@ -533,8 +504,7 @@ enum LegacyStep {
 
 /// Sans-IO legacy authentication flow.
 ///
-/// Port of `HuaweiAuthenticationCoordinator.authenticateLegacy` (`HuaweiPairingCoordinator.swift`):
-/// `01/13`, then `01/0f`/`01/0e` when the policy requires it. Session-1 supplies the parsed link
+/// Session-1 supplies the parsed link
 /// parameters, the client identity bytes and the stored credential; the flow never does I/O.
 pub struct LegacyFlow<'a> {
     parameters: LinkParameters,
@@ -554,8 +524,7 @@ pub struct LegacyFlow<'a> {
 impl<'a> LegacyFlow<'a> {
     /// Resolves the credential and builds the `01/13` challenge.
     ///
-    /// Port of the guards and `resolveCredential` call in
-    /// `HuaweiAuthenticationCoordinator.authenticateLegacy`. A first bind without a supplied
+    /// A first bind without a supplied
     /// credential draws a fresh 16-byte credential, exactly as `resolveCredential` does; the
     /// resulting [`AuthEvent::PendingCredentialIssued`] arrives from [`Self::start`].
     ///
@@ -587,7 +556,7 @@ impl<'a> LegacyFlow<'a> {
                 ),
             });
         }
-        // Gadgetbridge's coordinator validates the auth version before any credential is drawn.
+        // The auth version is validated before any credential is drawn.
         if !(0x01..=0x04).contains(&parameters.authentication_version) {
             return Err(LegacyError::UnsupportedAuthenticationVersion(
                 parameters.authentication_version,
@@ -716,8 +685,7 @@ impl<'a> LegacyFlow<'a> {
 
 /// Resolves the stored credential or draws a new one, as `resolveCredential` does.
 ///
-/// Port of `HuaweiAuthenticationCoordinator.resolveCredential`
-/// (`HuaweiPairingCoordinator.swift`). Shared with the HiChain Lite flow.
+/// Shared with the HiChain Lite flow.
 pub(super) fn resolve_credential(
     intent: PairingIntent,
     credential: Option<&AuthToken>,

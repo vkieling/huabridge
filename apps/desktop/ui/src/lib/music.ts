@@ -12,8 +12,7 @@ export function uploadRateKbPerSecond(sent: number, elapsedMs: number): number {
  * The Music screen's copy of the pre-upload check.
  *
  * It mirrors `music_upload_problem` in `apps/desktop/src-tauri/src/lib.rs`, which runs before the
- * command opens a watch session. Gadgetbridge does the same check in
- * `HuaweiInstallHandler.checkMediaCompatibility`: the extension must be in the `25/04` format list,
+ * command opens a watch session: the extension must be in the `25/04` format list,
  * the file must fit the reported space (the watch reports megabytes, not bytes) and the watch must
  * have a free track slot.
  */

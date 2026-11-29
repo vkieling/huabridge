@@ -1,22 +1,15 @@
 //! `ecg_analysis_data.bin` parser.
 //!
-//! Port of `HuaweiFileParsers.parseECG` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
-//! spec: `devices/huawei/HuaweiEcgFileParser.java` (`parseEcgFile`) and `docs/data/files.md`.
 //! The header and record integers are big-endian; waveform samples are little-endian float32.
 
 use serde::{Deserialize, Serialize};
 
 /// Longest waveform a record may announce, in bytes.
 ///
-/// Port of the `2_400_000` guard in `HuaweiFileParsers.parseECG`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); `HuaweiEcgFileParser` uses the same
-/// limit.
 const MAXIMUM_RECORD_BYTES: u32 = 2_400_000;
 
 /// Default cap on emitted waveform samples.
 ///
-/// Port of the `maximumSamples = 50_000` default in `HuaweiFileParsers.parseECG`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`).
 pub const DEFAULT_MAXIMUM_SAMPLES: usize = 50_000;
 
 /// Fixed record header size: `[start u32][end u32][dataLen u32][appVersion 32B]
@@ -28,9 +21,6 @@ const FILE_HEADER_BYTES: usize = 32;
 
 /// One ECG record.
 ///
-/// Port of the dictionary built by `HuaweiFileParsers.parseECG`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`) and
-/// `HuaweiEcgFileParser.EcgData`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EcgRecord {
@@ -70,7 +60,7 @@ pub struct EcgRecord {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EcgFile {
-    /// File version; `0` is the only version Gadgetbridge and Swift parse.
+    /// File version; `0` is the only supported version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<u16>,
     /// Explanation for an unsupported version.
@@ -89,9 +79,6 @@ pub struct EcgFile {
 
 /// Parses an ECG file with the default 50 000-sample cap.
 ///
-/// Port of `HuaweiFileParsers.parseECG(_:includeSamples:maximumSamples:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiEcgFileParser.java`.
 #[must_use]
 pub fn parse(data: &[u8], include_samples: bool) -> EcgFile {
     parse_with_limit(data, include_samples, DEFAULT_MAXIMUM_SAMPLES)
@@ -99,9 +86,6 @@ pub fn parse(data: &[u8], include_samples: bool) -> EcgFile {
 
 /// Parses an ECG file, keeping at most `maximum_samples` waveform values per record.
 ///
-/// Port of `HuaweiFileParsers.parseECG(_:includeSamples:maximumSamples:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`). Samples are omitted from the
-/// result unless `include_samples` is set (the CLI's `--ecg-samples`).
 #[must_use]
 pub fn parse_with_limit(data: &[u8], include_samples: bool, maximum_samples: usize) -> EcgFile {
     if data.len() < FILE_HEADER_BYTES {
@@ -196,8 +180,6 @@ fn error(message: &str) -> EcgFile {
 
 /// Decodes the 32-byte app version and trims whitespace/newlines, as Swift does.
 ///
-/// Port of the `trimmingCharacters(in: .whitespacesAndNewlines)` call in
-/// `HuaweiFileParsers.parseECG` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`).
 /// Unlike Java's `String.trim()`, NUL padding is retained.
 fn trim_app_version(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -235,7 +217,6 @@ fn read_f32(bytes: &[u8], offset: usize) -> f32 {
 
 /// Formats epoch seconds as the ISO-8601 UTC string `ISO8601DateFormatter` produces.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn iso(seconds: i64) -> String {
     chrono::DateTime::from_timestamp(seconds, 0)
         .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string())

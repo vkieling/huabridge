@@ -342,10 +342,10 @@ async fn default_scenario_reconnects_and_submits_the_account() {
 }
 
 #[tokio::test]
-async fn gadgetbridge_default_quirks_authenticate_and_stay_off() {
+async fn default_quirks_authenticate_and_stay_off() {
     // An unverified model uses Quirks::NONE. The changed auth handling (NUL-tolerant JSON and
-    // operation-code matching for the result frame) is deliberately general, so the Gadgetbridge
-    // path still authenticates without any Fit 4 profile flag.
+    // operation-code matching for the result frame) is deliberately general, so this path still
+    // authenticates without any Fit 4 profile flag.
     let (transport, watch) = simulator(Scenario::Default, Intent::Pair);
     let store = store_with_verified();
     let mut profile = DeviceProfile::watch_fit_4();
@@ -358,7 +358,7 @@ async fn gadgetbridge_default_quirks_authenticate_and_stay_off() {
         options(SessionIntent::Pair(BindConsent::Confirmed)),
     )
     .await
-    .expect("a Gadgetbridge-default profile authenticates");
+    .expect("a default-quirks profile authenticates");
 
     assert_eq!(
         session.capabilities().quirks,
@@ -1102,7 +1102,7 @@ async fn the_main_device_switch_off_sends_no_declaration() {
     session.close().await;
 }
 
-/// With the switch on, `01/3f` then `01/3e` follow capability discovery, in Gadgetbridge's order.
+/// With the switch on, `01/3f` then `01/3e` follow capability discovery, in that order.
 #[tokio::test]
 async fn the_main_device_declaration_follows_capability_discovery() {
     let (result, watch) = connect_main_device(
@@ -1229,7 +1229,7 @@ async fn the_declaration_falls_back_to_the_profile_name() {
     session.close().await;
 }
 
-/// The `01/10` answer Gadgetbridge sends for [`huabridge_sim::engine::PHONE_INFO_TAGS`].
+/// The `01/10` answer for [`huabridge_sim::engine::PHONE_INFO_TAGS`].
 ///
 /// Hand-computed from `DeviceConfig.PhoneInfo.Request`: `02`/`04` empty, `08` = "14", `11` = the
 /// int 1600103320, `15` empty, `16` = `00`; `00` and `0f` are skipped.
@@ -1238,7 +1238,7 @@ const PHONE_INFO_REPLY: [u8; 19] = [
     0x16, 0x01, 0x00,
 ];
 
-/// The watch asks for phone information after the declaration; the host answers with Gadgetbridge's
+/// The watch asks for phone information after the declaration; the host answers with the fixed
 /// forced values while its own device request is still outstanding.
 #[tokio::test]
 async fn the_phone_info_request_is_answered_while_a_request_waits() {
@@ -1601,7 +1601,7 @@ async fn a_rejected_pending_credential_is_never_retired() {
 }
 
 /// The observed Fit 4 map plus the main-device bits, so the init queue's gates can be exercised.
-fn gb_init_config(intent: Intent) -> SimConfig {
+fn init_queue_config(intent: Intent) -> SimConfig {
     SimConfig::for_scenario(Scenario::Default)
         .with_intent(intent)
         .with_main_device(MainDeviceModel::FIT4.without_phone_info())
@@ -1633,7 +1633,7 @@ where
 #[tokio::test]
 async fn the_init_switch_off_sends_discovery_and_the_account_only() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)),
+        init_queue_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
         |options| options,
     )
@@ -1655,7 +1655,7 @@ async fn the_init_switch_off_sends_discovery_and_the_account_only() {
 #[tokio::test]
 async fn the_account_is_submitted_by_default_after_discovery() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)),
+        init_queue_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
         |options| options,
     )
@@ -1678,7 +1678,7 @@ async fn the_account_is_submitted_by_default_after_discovery() {
 #[tokio::test]
 async fn the_account_submission_can_be_turned_off_for_diagnostics() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)),
+        init_queue_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
         |options| options.with_submit_account(false),
     )
@@ -1693,14 +1693,14 @@ async fn the_account_submission_can_be_turned_off_for_diagnostics() {
     session.close().await;
 }
 
-/// The init queue keeps Gadgetbridge's order and its gates on the observed map (no bit 56, no
+/// The init queue keeps its documented order and its gates on the observed map (no bit 56, no
 /// service `0x03`, no bit 52).
 #[tokio::test]
-async fn the_init_experiment_runs_gadgetbridges_queue_in_order() {
+async fn the_init_experiment_runs_the_queue_in_order() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
+        init_queue_config(Intent::Fetch(Area::Capabilities)).with_experiment_init_queue(true),
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_gb_init(true),
+        |options| options.with_experiment_init_queue(true),
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
@@ -1730,7 +1730,7 @@ async fn the_init_experiment_runs_gadgetbridges_queue_in_order() {
             (0x08, 0x03),
             (0x08, 0x04),
         ],
-        "Gadgetbridge's initializeDynamicServices order, gated"
+        "the documented init-queue order, gated"
     );
     assert!(
         !watch.served_commands().contains(&(0x01, 0x3c)),
@@ -1738,7 +1738,7 @@ async fn the_init_experiment_runs_gadgetbridges_queue_in_order() {
     );
     assert!(
         !watch.served_commands().contains(&(0x02, 0x05)),
-        "Gadgetbridge's prompt-push gate reads a byte only that reply stores, so a first run skips it"
+        "the prompt-push gate reads a byte only that reply stores, so a first run skips it"
     );
     assert!(
         !watch.served_commands().contains(&(0x03, 0x02)),
@@ -1758,11 +1758,11 @@ async fn the_init_experiment_runs_gadgetbridges_queue_in_order() {
 async fn the_init_experiment_skips_the_steps_whose_gates_fail() {
     let config = SimConfig::for_scenario(Scenario::Default)
         .with_intent(Intent::Fetch(Area::Capabilities))
-        .with_experiment_gb_init(true);
+        .with_experiment_init_queue(true);
     let (result, watch) = connect_experiment(
         config,
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_gb_init(true),
+        |options| options.with_experiment_init_queue(true),
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
@@ -1791,9 +1791,9 @@ async fn the_init_experiment_skips_the_steps_whose_gates_fail() {
 #[tokio::test]
 async fn the_init_experiment_uses_the_default_account_submission() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
+        init_queue_config(Intent::Fetch(Area::Capabilities)).with_experiment_init_queue(true),
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_gb_init(true),
+        |options| options.with_experiment_init_queue(true),
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
@@ -1814,12 +1814,12 @@ async fn the_init_experiment_uses_the_default_account_submission() {
 #[tokio::test]
 async fn the_init_experiment_does_not_repeat_the_declaration() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
+        init_queue_config(Intent::Fetch(Area::Capabilities)).with_experiment_init_queue(true),
         SessionIntent::Fetch(Area::Capabilities),
         |options| {
             options
                 .with_experiment_main_device(true)
-                .with_experiment_gb_init(true)
+                .with_experiment_init_queue(true)
         },
     )
     .await;
@@ -1846,9 +1846,9 @@ async fn the_init_experiment_does_not_repeat_the_declaration() {
 #[tokio::test]
 async fn the_init_experiment_leaves_the_pairs_account_submission_alone() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Pair).with_experiment_gb_init(true),
+        init_queue_config(Intent::Pair).with_experiment_init_queue(true),
         SessionIntent::Pair(BindConsent::Confirmed),
-        |options| options.with_experiment_gb_init(true),
+        |options| options.with_experiment_init_queue(true),
     )
     .await;
     let mut session = result.expect("pair succeeds");
@@ -1869,13 +1869,13 @@ async fn the_init_experiment_leaves_the_pairs_account_submission_alone() {
 /// open and the chain continues.
 #[tokio::test]
 async fn a_timed_out_init_step_keeps_the_connection_and_the_chain() {
-    let config = gb_init_config(Intent::Fetch(Area::Capabilities))
-        .with_experiment_gb_init(true)
+    let config = init_queue_config(Intent::Fetch(Area::Capabilities))
+        .with_experiment_init_queue(true)
         .without_answer(0x01, 0x30);
     let (result, watch) = connect_experiment(
         config,
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_gb_init(true),
+        |options| options.with_experiment_init_queue(true),
     )
     .await;
     let mut session = result.expect("the connection survives the unanswered step");

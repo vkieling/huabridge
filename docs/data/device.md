@@ -23,7 +23,7 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 `01/3C`, `01/12`, `01/1D`, `01/21`, `01/30` and `09/15` come from Gadgetbridge's
 `initializeDynamicServices` queue, not from the read path (`HuaweiDeviceReader.swift` does not send
 them). They are reachable only through the user-approved init-queue experiment
-(`--experiment-gb-init`; [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
+(`--experiment-init-queue`; [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
 "Gadgetbridge init queue experiment"). `01/30` is a **write** that records agreement consent on the
 watch; the others are reads or session steps. The turn-by-turn table, gates and the list of
 settings writes the experiment deliberately skips are in that section.

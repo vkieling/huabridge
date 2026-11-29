@@ -1,9 +1,5 @@
 //! Device-area responder.
 //!
-//! Port of `HuaweiDeviceReader` (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` (`ProductInfo`, `BatteryLevel`, `SettingRelated`,
-//! `WearStatus`, `ConnectStatus`) and `docs/data/device.md`.
-//!
 //! Fit 4 quirk 1 (`docs/data/fit4-observed.md`): `01/07` and `01/08` must be sent with the
 //! transaction envelope; plaintext requests get `0x000186AA`. The other device reads are not
 //! gated, matching the Swift reader. A plaintext-transaction model (the MagicWatch 2) reads both
@@ -70,8 +66,8 @@ impl Responder for DeviceResponder {
             0x31 => self.setting_related(),
             0x3d => wear_status(),
             0x35 => connect_status(),
-            // Gadgetbridge's init-queue reads and the agreement write. The real watch's replies
-            // are not decoded by Gadgetbridge either, so the virtual watch answers minimally:
+            // The init-queue reads and the agreement write. The real watch's replies are not
+            // decoded by this host either, so the virtual watch answers minimally:
             // a generic OK for the activity type, the default switch and the agreement, and the
             // two-byte DND/lift type the response parser reads.
             0x12 | 0x21 | 0x30 => error_reply(request, RESULT_OK),
@@ -158,7 +154,7 @@ fn set_time(request: &Message, context: &SimContext) -> Message {
     )
 }
 
-/// `01/3D`: Gadgetbridge does not decode this reply; the CLI reports the raw TLV.
+/// `01/3D`: the reply is not decoded; the CLI reports the raw TLV.
 fn wear_status() -> Message {
     let payload = Tlv::encode(&[
         TlvField::new(0x01, [0x00]),

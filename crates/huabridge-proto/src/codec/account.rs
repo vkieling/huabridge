@@ -1,13 +1,10 @@
 //! The same-account command (`1a/05`).
 //!
-//! Port of `HuaweiAccountCommand` and `HuaweiAccountID`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAccountCommand.swift`); spec:
-//! `devices/huawei/packets/AccountRelated.java` (`SendExtendedAccountToDevice`) and
-//! `service/devices/huawei/requests/SendExtendedAccountRequest.java`.
+//! The account id is a 16-byte value in tag `01`.
 //!
 //! The reply has never been observed (`docs/fit4-connection-flow.md`, "Open points"), so it is
-//! parsed for well-formedness and reported as [`AccountResponseAssessment::ReceivedButUnclassified`]
-//! exactly like Gadgetbridge, which logs it without interpreting it.
+//! parsed for well-formedness and reported as
+//! [`AccountResponseAssessment::ReceivedButUnclassified`]; nothing interprets its result field.
 
 use thiserror::Error;
 
@@ -32,13 +29,12 @@ pub const DIFF_ACCOUNT_PAIRING_OPTIMIZATION_BIT: u16 = 0x00ac;
 
 /// The longest accepted account id.
 ///
-/// Port of `HuaweiAccountID.maximumLength` (`HuaweiAccountCommand.swift`). This is an input-sanity
+/// This is an input-sanity
 /// bound, not a Huawei protocol limit; the id is never truncated.
 pub const MAXIMUM_ACCOUNT_ID_LENGTH: usize = 64;
 
 /// Error produced while building the account command.
 ///
-/// Port of `HuaweiAccountCommandError` (`HuaweiAccountCommand.swift`).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum AccountCommandError {
     /// The account id is empty, longer than 64 bytes, or not ASCII decimal digits.
@@ -51,7 +47,7 @@ pub enum AccountCommandError {
 
 /// Result of looking at the `1a/05` reply.
 ///
-/// Port of `HuaweiAccountResponseAssessment` (`HuaweiAccountCommand.swift`). Receipt alone must
+/// Receipt alone must
 /// not be presented as accepted account identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountResponseAssessment {
@@ -71,7 +67,6 @@ impl AccountResponseAssessment {
 
 /// Returns true when `value` is 1–64 ASCII decimal digits.
 ///
-/// Port of `HuaweiAccountID.isValid(_:)` (`HuaweiAccountCommand.swift`).
 #[must_use]
 pub fn is_valid_account_id(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -82,7 +77,6 @@ pub fn is_valid_account_id(value: &str) -> bool {
 
 /// Masks an account id for output: the last four digits are visible when available.
 ///
-/// Port of `HuaweiAccountID.masked(_:)` (`HuaweiAccountCommand.swift`).
 #[must_use]
 pub fn masked_account_id(value: &str) -> String {
     if !is_valid_account_id(value) {
@@ -98,10 +92,6 @@ pub fn masked_account_id(value: &str) -> String {
 }
 
 /// Builds the `1a/05` request payload.
-///
-/// Port of `HuaweiAccountCommand.requestPayload(accountID:capabilities:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAccountCommand.swift`); spec:
-/// `devices/huawei/packets/AccountRelated.java` (`SendExtendedAccountToDevice.Request`).
 ///
 /// The id is checked before the capability gate, matching the Swift order. Tag `03` is only
 /// appended when expanded capability `0xac` is advertised.
@@ -125,10 +115,8 @@ pub fn request_payload(
 
 /// Parses the `1a/05` reply without inferring an acceptance state.
 ///
-/// Port of `HuaweiAccountCommand.assessResponse(_:)` (`HuaweiAccountCommand.swift`); spec:
-/// `service/devices/huawei/requests/SendExtendedAccountRequest.java` (`processResponse` only logs).
-/// Gadgetbridge currently accepts the packet without parsing any result/status field, and the
-/// reply has not been captured on a Fit 4, so any well-formed TLV is unclassified.
+/// The packet is accepted without parsing any result or status field, and the reply has not
+/// been captured on a Fit 4, so any well-formed TLV is unclassified.
 pub fn assess_response(payload: &[u8]) -> Result<AccountResponseAssessment, ProtoError> {
     Tlv::parse(payload)?;
     Ok(AccountResponseAssessment::ReceivedButUnclassified)

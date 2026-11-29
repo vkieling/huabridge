@@ -1,17 +1,12 @@
 //! Device area (`01`): product information, battery, file-sync flags and wear/connect status.
 //!
-//! Port of `HuaweiDeviceReader.read` and its sub-reads
-//! (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` and `docs/data/device.md`.
+//! The layout is in `docs/data/device.md`.
 //!
 //! Every request here goes through [`EncryptedRequest`], so the channel seals `01/07` and `01/08`
 //! whenever the profile's `transactions_encrypted` is true and sends them clear only on a plaintext
-//! model such as the MagicWatch 2. That is Gadgetbridge's rule for every packet
-//! (`HuaweiPacket.isEncrypted` defaults to true and is honoured when
-//! `ParamsProvider.areTransactionsCrypted()` is set); a plaintext `01/07`/`01/08` gets
-//! `7F = 0x000186AA` from the Fit 4 (`docs/data/fit4-observed.md` quirk 1). A failing sub-read
-//! becomes a `<name>Error` key and does not abort the area, exactly like the Swift `attempt`
-//! closure.
+//! model such as the MagicWatch 2. A plaintext `01/07`/`01/08` gets `7F = 0x000186AA` from the
+//! Fit 4 (`docs/data/fit4-observed.md` quirk 1). A failing sub-read becomes a `<name>Error` key and
+//! does not abort the area.
 
 use serde::Serialize;
 
@@ -25,9 +20,6 @@ use crate::connect::AuthenticatedSession;
 
 /// Result of the device area.
 ///
-/// Port of the dictionary `HuaweiDeviceReader.read` builds
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`): a sub-read the watch does not
-/// advertise leaves both its value and its error key out, a failing one keeps only the error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRead {
@@ -63,11 +55,10 @@ pub struct DeviceRead {
     pub connect_status_error: Option<String>,
 }
 
-/// Reads everything Gadgetbridge reads from service `01`.
+/// Reads everything service `01` offers.
 ///
-/// Port of `HuaweiDeviceReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`). Product information and battery are
-/// always read; `01/31`, `01/3d` and `01/35` only when `01/03` advertised them.
+/// Product information and battery are always read; `01/31`, `01/3d` and `01/35` only when
+/// `01/03` advertised them.
 ///
 /// # Errors
 ///
@@ -121,9 +112,6 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<DeviceRead, Area
 
 /// `01/07`: hardware, firmware, serial, model, package, name, region and OTA signature length.
 ///
-/// Port of `HuaweiDeviceReader.productInformation(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`).
-///
 /// # Errors
 ///
 /// Any channel failure or a reply that is not valid TLV.
@@ -142,9 +130,6 @@ pub async fn product_information(
 
 /// `01/08`: battery level and per-component levels/status.
 ///
-/// Port of `HuaweiDeviceReader.battery(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`).
-///
 /// # Errors
 ///
 /// Any channel failure or a reply that is not valid TLV.
@@ -160,9 +145,6 @@ pub async fn battery(session: &mut AuthenticatedSession) -> Result<Battery, Area
 }
 
 /// `01/31`: the new-sync flags the files area uses to pick `2C` or `0A`.
-///
-/// Port of `HuaweiDeviceReader.settingRelated(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`).
 ///
 /// # Errors
 ///
@@ -180,10 +162,7 @@ pub async fn setting_related(
     Ok(device::parse_setting_related(&payload)?)
 }
 
-/// `01/3d`: wear status, reported as a tag list because Gadgetbridge does not decode it.
-///
-/// Port of `HuaweiDeviceReader.wearStatus(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`).
+/// `01/3d`: wear status, reported as a tag list because the reply is not decoded.
 ///
 /// # Errors
 ///
@@ -200,9 +179,6 @@ pub async fn wear_status(session: &mut AuthenticatedSession) -> Result<TlvDescri
 }
 
 /// `01/35`: connect status, reported as a tag list.
-///
-/// Port of `HuaweiDeviceReader.connectStatus(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`).
 ///
 /// # Errors
 ///

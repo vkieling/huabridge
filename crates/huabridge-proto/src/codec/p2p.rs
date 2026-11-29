@@ -1,10 +1,5 @@
 //! P2P data-dictionary frames (`34/01`).
 //!
-//! Port of `HuaweiP2PReader` (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`); spec:
-//! `devices/huawei/packets/P2P.java`, `service/devices/huawei/p2p/HuaweiBaseP2PService.java` and
-//! `service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`. The exchange is
-//! documented in `docs/data/p2p.md`.
-//!
 //! [`P2pReader`] is the sans-IO page loop: the session layer pumps [`P2pReader::poll_send`],
 //! feeds replies to [`P2pReader::on_packet`], and takes the JSON-shaped result when the reader is
 //! finished. Frame and page primitives are public for callers that drive the exchange themselves.
@@ -28,7 +23,7 @@ pub const P2P_COMMAND_PING: u8 = 0x01;
 pub const P2P_COMMAND_DATA: u8 = 0x02;
 /// Tag `01` value for an acknowledgement/response.
 pub const P2P_COMMAND_ACK: u8 = 0x03;
-/// Tag `01` value for a version request (Gadgetbridge only on newer models).
+/// Tag `01` value for a version request (sent only to newer models).
 pub const P2P_COMMAND_VERSION: u8 = 0x04;
 
 /// Code a watch returns for a successful ping.
@@ -57,9 +52,6 @@ pub const MAXIMUM_PAGES: u32 = 20;
 
 /// P2P failure.
 ///
-/// Port of the error paths in `HuaweiP2PReader` (`HuaweiP2PReader.swift`): a packet without its
-/// header is skipped by the Swift exchange, a timeout aborts the ping, and a malformed page is
-/// turned into a per-class `error` entry.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum P2pError {
     /// The payload does not carry the required `01`–`04` header tags.
@@ -75,8 +67,7 @@ pub enum P2pError {
 
 /// One P2P frame (`P2P.P2PCommand.Request`/`Response`).
 ///
-/// Port of `P2PPacket` (`HuaweiP2PReader.swift`); spec: `P2P.P2PCommand`
-/// (`devices/huawei/packets/P2P.java`). Tag `08` is an integer when sent but may be a single
+/// Tag `08` is an integer when sent but may be a single
 /// byte when received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P2pPacket {
@@ -137,8 +128,7 @@ impl P2pPacket {
 
     /// Encodes the frame into a `34/01` payload.
     ///
-    /// Port of the field list in `HuaweiP2PReader.exchange` (`HuaweiP2PReader.swift`); spec:
-    /// `P2P.P2PCommand.Request` (`devices/huawei/packets/P2P.java`). Like Swift, an empty data
+    /// Like Swift, an empty data
     /// value is not emitted and the code is always four bytes.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
@@ -168,8 +158,6 @@ impl P2pPacket {
 
 /// Builds the ping (`cmd 1`) that gates the dictionary.
 ///
-/// Port of `HuaweiP2PReader.exchange(command: 0x01, …)` (`HuaweiP2PReader.swift`); spec:
-/// `HuaweiBaseP2PService.sendPing` (`service/devices/huawei/p2p/HuaweiBaseP2PService.java`).
 #[must_use]
 pub fn ping_request(sequence: u16) -> P2pPacket {
     P2pPacket {
@@ -185,10 +173,6 @@ pub fn ping_request(sequence: u16) -> P2pPacket {
 }
 
 /// Builds the `cmd 2` data request for one dictionary class page.
-///
-/// Port of `HuaweiP2PReader.sync`'s `inner` fields (`HuaweiP2PReader.swift`); spec:
-/// `HuaweiP2PDataDictionarySyncService.sendSyncRequest`
-/// (`service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`).
 ///
 /// The data body is `01` followed by TLV `{01 = 1, 02 = class (minimal bytes), 05 = start,
 /// 06 = now, 0d = 1}`.
@@ -222,8 +206,6 @@ pub fn dictionary_request(
 
 /// Builds the `cmd 3` acknowledgement for a received packet.
 ///
-/// Port of `HuaweiP2PReader.acknowledge` (`HuaweiP2PReader.swift`); spec:
-/// `HuaweiBaseP2PService.handlePacket` (`service/devices/huawei/p2p/HuaweiBaseP2PService.java`).
 /// Source and destination are swapped and the code is [`ACK_CODE`].
 #[must_use]
 pub fn acknowledge(sequence: u16, received: &P2pPacket) -> P2pPacket {
@@ -241,9 +223,6 @@ pub fn acknowledge(sequence: u16, received: &P2pPacket) -> P2pPacket {
 
 /// Dictionary classes the CLI reads.
 ///
-/// Port of `HuaweiP2PReader.classes` (`HuaweiP2PReader.swift`); gates and value names are from
-/// `docs/data/p2p.md` and the `HuaweiDictionarySync*` handlers in
-/// `service/devices/huawei/p2p/dictionarysync/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DictionaryClass {
     /// Skin temperature, class `400012`, gate 29.
@@ -347,9 +326,6 @@ pub struct DictionaryRecord {
 
 /// One parsed `cmd 2`/`cmd 3` data body.
 ///
-/// Port of the `sync` body branch of `HuaweiP2PReader` (`HuaweiP2PReader.swift`); spec:
-/// `HuaweiP2PDataDictionarySyncService.handleData`
-/// (`service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DictionaryPage {
     /// One or more records; the last timestamp drives the next page's start.
@@ -570,10 +546,6 @@ struct CurrentClass {
 }
 
 /// Sans-IO page loop for the P2P data dictionary.
-///
-/// Port of `HuaweiP2PReader.read` (`HuaweiP2PReader.swift`); the wire specification is
-/// `docs/data/p2p.md` and `HuaweiP2PDataDictionarySyncService`
-/// (`service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`).
 ///
 /// Drive it with [`poll_send`](Self::poll_send) (send each payload as `34/01`), feed every
 /// matching reply to [`on_packet`](Self::on_packet), and call [`output`](Self::output) when

@@ -1,15 +1,10 @@
 //! Music upload codec: `28/02`–`28/08` and the `25/09` metadata exchange.
 //!
-//! Spec: `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/` in a Gadgetbridge checkout,
-//! `service/devices/huawei/requests/{SendFileUploadInfo,SendFileUploadHash,SendFileUploadAck,`
-//! `SendFileUploadChunk,SendFileUploadComplete,SendUploadMusicFileInfoResponse}.java`,
-//! `service/devices/huawei/{HuaweiSupportProvider,AsynchronousResponse}.java` and
-//! `devices/huawei/packets/{FileUpload,MusicControl}.java`. The sequence and every tag are written
-//! out in `docs/data/music-upload.md`.
+//! Spec: `docs/data/music-upload.md`. The sequence and every tag are written out there.
 //!
 //! The module is sans-IO. It builds the TLV messages, splits a byte range into the raw chunk
 //! payloads `28/06` carries, and parses the watch's requests and replies. The channel owns the
-//! transaction envelope (and the inner envelope of `28/06`, which Gadgetbridge applies separately).
+//! transaction envelope (and the inner envelope of `28/06`, applied separately).
 
 use thiserror::Error;
 
@@ -72,8 +67,7 @@ impl MusicUploadError {
 
 /// `28/02`: announce one file before the transfer starts.
 ///
-/// Port of `FileUpload.FileInfoSend.Request`, as built by `SendFileUploadInfo.createRequest`
-/// (`service/devices/huawei/requests/SendFileUploadInfo.java`). Music sends only tags `01`, `02`
+/// Music sends only tags `01`, `02`
 /// and `03`; the `08`–`0c` package/fingerprint fields are watchface and app only.
 #[must_use]
 pub fn file_info_request(file_name: &str, file_size: u32, file_type: u8) -> Message {
@@ -90,7 +84,6 @@ pub fn file_info_request(file_name: &str, file_size: u32, file_type: u8) -> Mess
 
 /// `28/03`: the SHA-256 of the file, after the watch has assigned a file id.
 ///
-/// Port of `FileUpload.FileHashSend.Request` and `SendFileUploadHash.createRequest`.
 #[must_use]
 pub fn file_hash_request(file_id: u8, sha256: &[u8; 32]) -> Message {
     Message::new(
@@ -105,8 +98,7 @@ pub fn file_hash_request(file_id: u8, sha256: &[u8; 32]) -> Message {
 
 /// `28/04`: acknowledge the watch's upload parameters.
 ///
-/// Port of `FileUpload.FileUploadConsultAck.Request` and `SendFileUploadAck.createRequest`.
-/// Gadgetbridge passes the watch's `no_encrypt` flag and the file id (its constructor parameter
+/// The watch's `no_encrypt` flag and the file id are passed through (the constructor parameter
 /// is named `fileType` but the call site passes the id); tag `09` is added only when the watch
 /// asked for an unencrypted payload.
 #[must_use]
@@ -123,8 +115,7 @@ pub fn consult_ack_request(file_id: u8, no_encrypt: bool) -> Message {
 
 /// `28/06`: one raw chunk payload, without the transaction envelope.
 ///
-/// Port of `HuaweiPacket.serializeFileChunk` (`devices/huawei/HuaweiPacket.java`): a one-byte file
-/// id, a one-byte packet index, the 32-bit big-endian absolute offset, then the bytes. This is not
+/// This is not
 /// TLV; `SendFileUploadChunk` hands the array to `serializeFileChunk`, which seals it as a raw
 /// envelope when the consult's `no_encrypt` is zero.
 #[must_use]
@@ -139,9 +130,7 @@ pub fn chunk_payload(file_id: u8, packet_index: u8, offset: u32, data: &[u8]) ->
 
 /// Splits one watch-requested range into `28/06` payloads of at most `unit_size` bytes.
 ///
-/// Port of the packet loop in `HuaweiPacket.serializeFileChunk`: `unit_size` comes from the
-/// consult's tag `05`, the packet index starts at zero for every watch request, and the offset is
-/// absolute. A zero `unit_size` would loop forever in Java; this port rejects it.
+/// A zero `unit_size` would loop forever in Java; this port rejects it.
 ///
 /// # Errors
 ///
@@ -174,7 +163,6 @@ pub fn chunk_payloads(
 
 /// `28/07`: acknowledge the watch's completion request.
 ///
-/// Port of `FileUpload.FileUploadResult.Request` and `SendFileUploadComplete.createRequest`.
 #[must_use]
 pub fn result_ack_request(file_id: u8) -> Message {
     Message::new(
@@ -189,9 +177,6 @@ pub fn result_ack_request(file_id: u8) -> Message {
 
 /// `25/09`: title and artist for the track the watch is uploading.
 ///
-/// Port of `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoResponse`, sent by
-/// `HuaweiMusicManager.uploadMusicInfo` (`service/devices/huawei/HuaweiMusicManager.java`). The
-/// watch supplies the song index; the host adds tag `03` (title) and `04` (artist).
 #[must_use]
 pub fn music_metadata_response(song_index: u16, title: &str, artist: &str) -> Message {
     Message::new(
@@ -207,10 +192,6 @@ pub fn music_metadata_response(song_index: u16, title: &str, artist: &str) -> Me
 
 /// The `0x7f` result code of a `28/02`, `28/04` or `28/07` message.
 ///
-/// Port of `FileInfoSend.Response.parseTlv`
-/// (`devices/huawei/packets/FileUpload.java`) and the success test in
-/// `AsynchronousResponse.handleFileUpload`.
-///
 /// # Errors
 ///
 /// [`MusicUploadError`] when the payload is not TLV or has no valid `0x7f` integer.
@@ -223,7 +204,6 @@ pub fn parse_result(payload: &[u8]) -> Result<u32, MusicUploadError> {
 
 /// The file id in the watch's `28/03` request.
 ///
-/// Port of `FileUpload.FileHashSend.Response.parseTlv`.
 ///
 /// # Errors
 ///
@@ -237,8 +217,6 @@ pub fn parse_file_id(payload: &[u8]) -> Result<u8, MusicUploadError> {
 
 /// Parameters the watch sends in `28/04`.
 ///
-/// Port of `FileUpload.FileUploadConsultAck.Response.parseTlv`
-/// (`devices/huawei/packets/FileUpload.java`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UploadParams {
     /// Tag `01`: file id.
@@ -293,7 +271,6 @@ pub fn parse_upload_params(payload: &[u8]) -> Result<UploadParams, MusicUploadEr
 
 /// The watch's `28/05` next-chunk request.
 ///
-/// Port of `FileUpload.FileNextChunkParams.parseTlv`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NextChunkRequest {
     /// Tag `02`: bytes the watch has accepted so far.
@@ -317,7 +294,6 @@ pub fn parse_next_chunk_request(payload: &[u8]) -> Result<NextChunkRequest, Musi
 
 /// The watch's `25/09` metadata request.
 ///
-/// Port of `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoRequest.parseTlv`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MusicFileInfoRequest {
     /// Tag `01`: song index the watch assigned.
@@ -351,7 +327,6 @@ pub fn parse_music_file_info_request(
 
 /// The watch's `28/08` error report.
 ///
-/// Port of `FileUpload.FileUploadDeviceResponse.Response.parseTlv`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeviceError {
     /// Tag `01`: file id.

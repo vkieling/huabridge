@@ -41,7 +41,7 @@ fn the_fit4_version_is_a_typed_unsupported_result() {
             "version": 3584,
             "fileSize": 0,
             "bitmap": 0,
-            "note": "only version 3 is parsed by Gadgetbridge",
+            "note": "only version 3 is parsed",
         })
     );
 }

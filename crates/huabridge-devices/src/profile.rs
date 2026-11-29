@@ -21,7 +21,7 @@ pub struct ScreenResolution {
 }
 
 impl ScreenResolution {
-    /// The `height*width` string Gadgetbridge's resolution table keys on.
+    /// The `height*width` string the resolution table keys on.
     #[must_use]
     pub fn resolution_key(&self) -> String {
         format!("{}*{}", self.height, self.width)
@@ -58,12 +58,10 @@ impl ScreenResolution {
 
 /// Product line whose members are expected to share protocol behaviour.
 ///
-/// Source: Gadgetbridge's coordinator hierarchy and the shared coordinator files under
-/// `devices/huawei/huaweiwatchfit*/`. The HarmonyOS Watch Fit coordinators
-/// (`HuaweiWatchFit3Coordinator`, `HuaweiWatchFit4ProCoordinator`, `HuaweiWatchFit5Coordinator`,
-/// `HuaweiWatchFit5ProCoordinator`) extend `HuaweiBRCoordinator` and override only presentation
-/// hooks (`isExperimental`, the name pattern, the name resource, emoji support and
-/// `DeviceKind`); no auth or capability behaviour is per-model.
+/// The HarmonyOS Watch Fit line (Fit 3, Fit 4, Fit 4 Pro, Fit 5 and Fit 5 Pro) shares every
+/// protocol behaviour: its models differ only in presentation (the experimental marker, the name
+/// pattern, the name resource, emoji support and the device kind); no auth or capability
+/// behaviour is per-model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelFamily {
@@ -88,8 +86,8 @@ impl ModelFamily {
 ///
 /// - [`Support::Verified`]: real hardware confirmed the profile end to end
 ///   (`docs/devices/verification.md` §8). Every watch write is allowed.
-/// - [`Support::Experimental`]: Gadgetbridge ships the model as experimental and its coordinator
-///   is identical to a verified model's except for presentation. The row borrows that model's
+/// - [`Support::Experimental`]: the model ships as experimental and its behaviour is identical to
+///   a verified model's except for presentation. The row borrows that model's
 ///   behaviour ([`QuirksSource::InheritedFrom`]) but has no trace of its own. Writes need an
 ///   explicit per-operation warning confirmation in every front end.
 /// - [`Support::Unverified`]: no source states the model's protocol behaviour. Read-only.
@@ -98,7 +96,7 @@ impl ModelFamily {
 pub enum Support {
     /// Real hardware confirmed the profile end to end.
     Verified,
-    /// Shipped by Gadgetbridge as experimental and modelled on a verified family member.
+    /// Shipped as experimental and modelled on a verified family member.
     Experimental,
     /// No source states the model's behaviour; watch writes stay blocked.
     #[default]
@@ -173,8 +171,8 @@ pub enum TransportKind {
 
 /// Authentication family the model is expected to use.
 ///
-/// Source: `docs/fit4-connection-flow.md` steps 3–6 and Gadgetbridge's
-/// `HuaweiSupportProvider.isHiChain` (negotiated per connection from LinkParams).
+/// Source: `docs/fit4-connection-flow.md` steps 3–6. The path is negotiated per connection
+/// from LinkParams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthHint {
@@ -190,8 +188,8 @@ pub enum AuthHint {
 
 /// Everything the app knows about one watch model.
 ///
-/// Mirrors the information Gadgetbridge's `HuaweiCoordinator` keeps per device type: transport,
-/// authentication path, capability and quirk flags. `support` records how far the profile was
+/// Transport, authentication path, capability and quirk flags for one model. `support` records
+/// how far the profile was
 /// confirmed; [`DeviceProfile::verified`] is the compatibility helper for the common check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,14 +213,13 @@ pub struct DeviceProfile {
     /// Verification tier for this row.
     pub support: Support,
 
-    // --- Protocol behaviour that Gadgetbridge keys off the coordinator, not LinkParams ----------
+    // --- Protocol behaviour carried by the profile, not LinkParams ------------------------------
     /// Whether post-authentication request payloads use the transaction envelope
     /// (`7c`/`7d`/`7e`).
     ///
-    /// Source: `HuaweiCoordinator.isTransactionCrypted()` defaults to `true`; the coordinators that
-    /// override it return `false` (see the registry rows). Gadgetbridge applies it to every
-    /// encrypted packet (`HuaweiPacket.serialize`/`attemptDecrypt`) once the secret key exists, so
-    /// `01/07` and `01/08` follow the same switch as every other post-auth request.
+    /// Defaults to `true`; the rows that override it return `false` (see the registry). It applies
+    /// to every encrypted packet once the secret key exists, so `01/07` and `01/08` follow the same
+    /// switch as every other post-auth request.
     pub transactions_encrypted: bool,
     /// Planning rate for the music upload, in bytes per second, when a live run measured one.
     ///
@@ -265,12 +262,10 @@ impl DeviceProfile {
 
     /// The development Watch Fit 4 profile.
     ///
-    /// The Fit 4 Pro has its own registry row (`huawei-watch-fit-4-pro`) even though Gadgetbridge
-    /// serves both names from `HuaweiWatchFit4ProCoordinator`; this profile therefore claims only
-    /// the Fit 4's own name.
+    /// The Fit 4 Pro has its own registry row (`huawei-watch-fit-4-pro`); this profile therefore
+    /// claims only the Fit 4's own name.
     ///
-    /// Source: `docs/data/fit4-observed.md`, `docs/fit4-connection-flow.md` and
-    /// Gadgetbridge's `HuaweiWatchFit4ProCoordinator`.
+    /// Source: `docs/data/fit4-observed.md` and `docs/fit4-connection-flow.md`.
     pub fn watch_fit_4() -> DeviceProfile {
         DeviceProfile {
             id: "watch-fit-4".to_owned(),
@@ -327,7 +322,7 @@ impl DeviceProfile {
             quirks: Quirks::NONE,
             quirks_source: QuirksSource::Observed,
             support: Support::Unverified,
-            // Gadgetbridge's default until a trace shows the model does not use the envelope.
+            // The default until a trace shows the model does not use the envelope.
             transactions_encrypted: true,
             upload_rate_hint: None,
             connection_time_limit: None,

@@ -1,9 +1,7 @@
 //! App parameters and installed apps (`2A/06`, `2A/03`).
 //!
-//! Read-only port of `HuaweiAppReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
-//! spec: `devices/huawei/packets/App.java` (`AppInfoParams`, `AppNames`) and
-//! `docs/data/other.md`. Deleting an app (`2A/01`), install status pushes (`2A/02`) and uploads
-//! (`28`) stay out of scope.
+//! Read-only; the layouts are in `docs/data/other.md`. Deleting an app (`2A/01`), install status
+//! pushes (`2A/02`) and uploads (`28`) stay out of scope.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -26,13 +24,10 @@ const SUCCESS: u64 = 100_000;
 
 /// Device parameters from a `2A/06` reply.
 ///
-/// Port of `HuaweiAppReader.parameters`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/App.java` (`AppDeviceParams`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppParameters {
-    /// Tag `03`: device type (`38` is liteWearable in Gadgetbridge).
+    /// Tag `03`: device type (`38` is a lite wearable).
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub r#type: Option<u64>,
     /// Tag `04`: OS API level.
@@ -60,9 +55,6 @@ pub struct AppParameters {
 
 /// One installed app from a `2A/03` reply.
 ///
-/// Port of `HuaweiAppReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/App.java` (`InstalledAppInfo`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledApp {
@@ -91,8 +83,7 @@ pub struct InstalledApp {
 
 /// Combined output of the app area.
 ///
-/// Port of the dictionary built by `HuaweiAppReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`). The parameter read is allowed to
+/// The parameter read is allowed to
 /// fail (`parametersError`); the app list is required.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,8 +131,6 @@ impl AppsError {
 
 /// Builds the `2A/06` request: an empty `81` tag.
 ///
-/// Port of `AppInfoParams.Request` (`devices/huawei/packets/App.java`) as used by
-/// `HuaweiAppReader.parameters` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[must_use]
 pub fn parameters_request() -> Message {
     Message::new(SERVICE, PARAMETERS, Tlv::encode_empty_tags(&[0x81]))
@@ -149,8 +138,6 @@ pub fn parameters_request() -> Message {
 
 /// Builds the `2A/03` request: an empty `81` tag.
 ///
-/// Port of `AppNames.Request` (`devices/huawei/packets/App.java`) as used by
-/// `HuaweiAppReader.installed` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[must_use]
 pub fn installed_request() -> Message {
     Message::new(SERVICE, INSTALLED, Tlv::encode_empty_tags(&[0x81]))
@@ -158,10 +145,6 @@ pub fn installed_request() -> Message {
 
 /// Parses a `2A/06` reply.
 ///
-/// Port of `HuaweiAppReader.parameters`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/App.java` (`AppInfoParams.Response`), including the missing-container
-/// error the Swift reader raises instead of returning an empty dictionary.
 pub fn parse_parameters(payload: &[u8]) -> Result<AppParameters, AppsError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "2A/06")?;
@@ -203,9 +186,6 @@ pub fn parse_parameters(payload: &[u8]) -> Result<AppParameters, AppsError> {
 
 /// Parses a `2A/03` reply into the installed apps, in wire order.
 ///
-/// Port of `HuaweiAppReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/App.java` (`AppNames.Response`).
 pub fn parse_installed(payload: &[u8]) -> Result<Vec<InstalledApp>, AppsError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "2A/03")?;
@@ -243,8 +223,7 @@ pub fn parse_installed(payload: &[u8]) -> Result<Vec<InstalledApp>, AppsError> {
 
 /// Reads device parameters and the installed app list.
 ///
-/// Port of `HuaweiAppReader.read(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`). `request` sends one message and
+/// `request` sends one message and
 /// returns the decrypted reply payload; framing and encryption stay in the caller.
 pub fn read<F>(mut request: F) -> Result<AppsRead, AppsError>
 where
@@ -264,8 +243,6 @@ where
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), AppsError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -285,8 +262,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), AppsError> {
 
 /// Parses every `tag` value as its own TLV.
 ///
-/// Port of `HuaweiDataEncoding.nested`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, AppsError> {
     tlv.all(tag)
         .map(Tlv::parse)
@@ -296,8 +271,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, AppsError> {
 
 /// Big-endian unsigned integer, or `None` when empty or longer than eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_u64(value: &[u8]) -> Option<u64> {
     if value.is_empty() || value.len() > 8 {
         return None;
@@ -311,8 +284,6 @@ fn value_u64(value: &[u8]) -> Option<u64> {
 
 /// UTF-8 string, or `None` when the bytes are not valid UTF-8.
 ///
-/// Port of `HuaweiDataEncoding.string`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_string(value: &[u8]) -> Option<String> {
     std::str::from_utf8(value).ok().map(str::to_owned)
 }
@@ -323,7 +294,7 @@ mod tests {
     use crate::tlv::TlvField;
 
     #[test]
-    fn requests_match_the_gadgetbridge_layout() {
+    fn requests_match_the_documented_layout() {
         // AppInfoParams.Request and AppNames.Request both send a single empty 81.
         for request in [parameters_request(), installed_request()] {
             assert_eq!(request.service, 0x2a);

@@ -183,7 +183,7 @@ const NOW_MINUTES = 16 * 60 + 38;
 
 const SLEEP_NOTES_DICTIONARY = [
   "The night comes from the watch's detailed sleep file.",
-  "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap.",
+  "Stages are named from this file's numbers: light, REM, deep, awake and nap.",
 ];
 
 const SLEEP_NOTES_BASIC = [

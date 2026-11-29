@@ -1,9 +1,7 @@
 //! Simulator conformance: replay the exported replies in `fixtures/sim/*.json` through the
 //! production codecs and compare the decoded values with each suite's dataset.
 //!
-//! Port of the Swift `SimConformanceTests` and `SimConformanceAreaTests`
-//! (`macos/Tests/HuaweiFitCLITests/SimConformance/`, removed with the Swift reference in the
-//! same lane). The Swift suite drove the full readers through a canned channel; this port calls
+//! The Swift suite drove the full readers through a canned channel; this port calls
 //! the `huabridge_proto` parser for every exported reply payload, which is where the decoding lives.
 //! Reader orchestration (capability gates, request loops, page paging) is tested in
 //! `huabridge-session`; the parts that cannot be reproduced from a parser alone are listed in the

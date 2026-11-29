@@ -44,7 +44,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is passed as a per-invocation CLI flag: the post-auth configure step (`--experiment-configure`), the main-device declaration (`--experiment-main-device`), the DataSync config reply (`--experiment-datasync-reply`) or the rest of Gadgetbridge's init queue (`--experiment-gb-init`). Each is read once per connection; only the flag (with `1` or `ack` for the DataSync reply) turns one on. None is read from the environment, so a packaged app or a shell profile cannot enable one by accident. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is passed as a per-invocation CLI flag: the post-auth configure step (`--experiment-configure`), the main-device declaration (`--experiment-main-device`), the DataSync config reply (`--experiment-datasync-reply`) or the rest of Gadgetbridge's init queue (`--experiment-init-queue`). Each is read once per connection; only the flag (with `1` or `ack` for the DataSync reply) turns one on. None is read from the environment, so a packaged app or a shell profile cannot enable one by accident. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
 
 ## Authentication-time pushes
 
@@ -203,7 +203,7 @@ unverified peer was cut by the watch about 26 s after the connection opened.
 - **The live result (2026-11-23, user-approved):** with the submission on, the 880,266-byte MP3
   uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**; every earlier connection
   without it was cut at about 26 s with `7f=100004`. The trace line was
-  `gb-init step=1a/05 ok=true`.
+  `init-queue step=1a/05 ok=true`.
 - **Now the default**, not an experiment: `1a/05` is on the `Fetch` and `UploadMusic` policy rows as
   well as `Pair`, and every front end (CLI fetch, CLI upload, desktop sync, desktop upload) goes
   through the same `connect_with`. `--no-submit-account` (or
@@ -223,7 +223,7 @@ unverified peer was cut by the watch about 26 s after the connection opened.
     target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
-  The line is `gb-init step=1a/05 ok=true code=None` (or `code=Some(…)` with the watch's `7f`
+  The line is `init-queue step=1a/05 ok=true code=None` (or `code=Some(…)` with the watch's `7f`
   status, or `ok=false` with the step error). The step needs the trace filter to include
   `huabridge_session::connect`, which `init_trace` in the CLI and the desktop app already set.
 - Because the submission keeps the connection alive, `fetch` no longer passes a per-connection
@@ -231,15 +231,15 @@ unverified peer was cut by the watch about 26 s after the connection opened.
   a diagnostic budget (`FetchOptions::with_session_budget`). The files area's six-second start
   margin applies only when a budget is set.
 
-## Gadgetbridge init queue experiment (`--experiment-gb-init`)
+## Gadgetbridge init queue experiment (`--experiment-init-queue`)
 
 **Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs. Tested that
 day: not the cause of the ~26 s cut** (the account submission was, and the queue's own `1a/05` is
 now sent by every connection before it). The approval overrides this build's read-only policy for
 the reads and the session steps below
-(`huabridge_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
-`huabridge_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
-`--experiment-gb-init` sets on the channel).
+(`huabridge_proto::policy::EXPERIMENT_INIT_QUEUE`, reachable only through
+`huabridge_proto::policy::Experiment::INIT_QUEUE`, which `ConnectOptions::with_experiment_init_queue` /
+`--experiment-init-queue` sets on the channel).
 
 Why: Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the
 account command (`HuaweiSupportProvider.java:1055-1102`). This host sends none of it, so if the
@@ -283,7 +283,7 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
   TruSleep, sleep breath, fitness user info, run-pace config, device report threshold, heart-rate
   zones (and the extended zones), medium/strength threshold, fitness goal, menstrual capability,
   OTA auto-update, country code, ECG open and camera-remote setup. All of them stay outside every
-  intent and outside `EXPERIMENT_GB_INIT`, so the switch cannot reach them.
+  intent and outside `EXPERIMENT_INIT_QUEUE`, so the switch cannot reach them.
 - `01/30` is the one **write** in the chain: `DeviceConfig.AcceptAgreement.Request` records the
   three statements and their version/timestamp on the watch (tag `06` is the millisecond value as
   decimal ASCII, exactly as `String.valueOf(System.currentTimeMillis())` writes it). It is on the
@@ -293,7 +293,7 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
   reads the byte that the `02/05` reply itself stores and defaults to `0xFF`
   (`HuaweiState.java:54`, `:879-887`), whose bit 1 is set. A first Gadgetbridge run therefore never
   queues it; this host has no such store either and logs
-  `gb-init step=02/05 skipped=no stored notification-capabilities byte …`.
+  `init-queue step=02/05 skipped=no stored notification-capabilities byte …`.
 - `01/3F`/`01/3E`, `01/10` and `37/02` reuse the main-device code. With
   `--experiment-main-device` also on, the declaration is sent once, by that experiment,
   and this one logs the two as skipped; `01/10` is answered and `37/02` skipped in both cases.
@@ -301,22 +301,22 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
 
   ```sh
   HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
-    music upload <file> --confirm-upload --experiment-gb-init
+    music upload <file> --confirm-upload --experiment-init-queue
   ```
 
 - Trace lines to look for, in this order:
-  `gb-init step=1a/05 ok=true …`, `gb-init step=01/31 …`, `gb-init step=01/30 …`,
-  `gb-init step=01/3f …`, `gb-init step=01/3e sent (no reply expected)`, `gb-init step=01/12 …`,
-  `gb-init step=01/3d …`, `gb-init step=01/35 …`, `gb-init step=01/1d …`,
-  `gb-init step=02/05 skipped=…`, `gb-init step=02/02 …`, `gb-init step=27/01 …`,
-  `gb-init step=2a/06 …`, `gb-init step=01/21 …`, `gb-init step=25/04 …`,
-  `gb-init step=25/0d …`, `gb-init step=17/15 …`, `gb-init step=08/03 …`,
-  `gb-init step=08/04 …`, with `01/3c`, `03/02` and `09/15` as `skipped=<gate>`. A `code=Some(…)`
+  `init-queue step=1a/05 ok=true …`, `init-queue step=01/31 …`, `init-queue step=01/30 …`,
+  `init-queue step=01/3f …`, `init-queue step=01/3e sent (no reply expected)`, `init-queue step=01/12 …`,
+  `init-queue step=01/3d …`, `init-queue step=01/35 …`, `init-queue step=01/1d …`,
+  `init-queue step=02/05 skipped=…`, `init-queue step=02/02 …`, `init-queue step=27/01 …`,
+  `init-queue step=2a/06 …`, `init-queue step=01/21 …`, `init-queue step=25/04 …`,
+  `init-queue step=25/0d …`, `init-queue step=17/15 …`, `init-queue step=08/03 …`,
+  `init-queue step=08/04 …`, with `01/3c`, `03/02` and `09/15` as `skipped=<gate>`. A `code=Some(…)`
   is the watch's `7f` status; `ok=false` without a code is the step's error (a timeout logs
   `ok=false` and the step error).
 - Read the result as: an upload that passes 26 s (or finishes) means a step in this queue was the
   missing signal; a cut at about 26 s with every step logged means the queue was not the cause.
-  If it works, bisect by commenting rows out in `run_gb_init_experiment`, keeping `01/30` and
+  If it works, bisect by commenting rows out in `run_init_queue_experiment`, keeping `01/30` and
   `01/35` for last: they change watch state.
 - After the experiment, either remove the switch, make the useful part the default, or document
   the outcome here; it must not stay an experiment by accident.

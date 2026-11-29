@@ -158,7 +158,7 @@ fn metadata() -> MusicUploadMetadata {
     }
 }
 
-/// The same verified watch with Gadgetbridge's strict metadata name rule.
+/// The same verified watch with the strict metadata name rule.
 fn strict_metadata_profile() -> DeviceProfile {
     let mut profile = DeviceProfile::watch_fit_4();
     profile.quirks.music_metadata_name_can_differ = false;
@@ -188,8 +188,8 @@ struct SimSessions {
     experiment_datasync_reply: DataSyncReply,
     /// Arms the simulator's repeated `37/01` config request on every virtual watch.
     datasync_config: Option<DataSyncConfigModel>,
-    /// Runs the approved Gadgetbridge init queue on every upload connection.
-    experiment_gb_init: bool,
+    /// Runs the approved init queue on every upload connection.
+    experiment_init_queue: bool,
     /// The per-connection account submission (`1a/05`); on unless a test turns it off.
     submit_account: bool,
     /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
@@ -211,7 +211,7 @@ impl SimSessions {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
-            experiment_gb_init: false,
+            experiment_init_queue: false,
             submit_account: true,
             session_limit: None,
         }
@@ -254,9 +254,9 @@ impl SimSessions {
         self
     }
 
-    /// Runs the approved Gadgetbridge init queue on every upload connection.
-    fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
-        self.experiment_gb_init = gb_init;
+    /// Runs the approved init queue on every upload connection.
+    fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
+        self.experiment_init_queue = enabled;
         self
     }
 
@@ -300,8 +300,8 @@ impl UploadSessions for SimSessions {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
-        if self.experiment_gb_init {
-            config = config.with_experiment_gb_init(true);
+        if self.experiment_init_queue {
+            config = config.with_experiment_init_queue(true);
         }
         if let Some(limit) = self.session_limit {
             config = config.with_session_limit(limit);
@@ -317,7 +317,7 @@ impl UploadSessions for SimSessions {
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
                     .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_gb_init(self.experiment_gb_init)
+                    .with_experiment_init_queue(self.experiment_init_queue)
                     .with_submit_account(self.submit_account),
             )
             .await?
@@ -331,7 +331,7 @@ impl UploadSessions for SimSessions {
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
                     .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_gb_init(self.experiment_gb_init)
+                    .with_experiment_init_queue(self.experiment_init_queue)
                     .with_submit_account(self.submit_account),
             )
             .await?
@@ -1189,7 +1189,7 @@ async fn the_upload_carry_keeps_the_partial_file_across_connections() {
 
 /// The approved main-device experiment on an upload connection.
 ///
-/// Gadgetbridge declares the host the watch's main device after capability discovery
+/// The host declares itself the watch's main device after capability discovery
 /// (`01/3f` reverse capabilities, then `01/3e` set-up device status with relationship `1`), and
 /// the Fit 4 advertises both gates. The declaration must precede the upload's own `28/02` and the
 /// upload must still finish, byte for byte, on one connection.
@@ -1382,7 +1382,7 @@ async fn the_configure_experiment_precedes_the_upload_commands() {
     assert_eq!(
         served.get(..3),
         Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
-        "the configure step must come first, in Gadgetbridge's order: {served:?}"
+        "the configure step must come first, in documented order: {served:?}"
     );
     let file_info = served
         .iter()
@@ -1542,13 +1542,13 @@ async fn with_the_datasync_switch_off_the_upload_is_cut_at_the_third_copy() {
 
 /// An upload with both new switches on still transfers the whole file on one connection.
 #[tokio::test]
-async fn an_upload_with_the_gadgetbridge_init_experiment_still_round_trips() {
+async fn an_upload_with_the_init_queue_experiment_still_round_trips() {
     let file = track();
     let metadata = metadata();
     let sessions = SimSessions::new(
         SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
     )
-    .with_experiment_gb_init(true);
+    .with_experiment_init_queue(true);
     let (outcome, _events, connections, uploaded) =
         upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
     let outcome = outcome.expect("the upload still finishes with the init queue on");

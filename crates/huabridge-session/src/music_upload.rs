@@ -1,25 +1,22 @@
 //! Music upload orchestration (`28/02`–`28/08` and `25/09`).
 //!
-//! Port of Gadgetbridge's music install path:
-//! `HuaweiSupportProvider.onInstallApp` starts the transfer with `28/02`;
-//! `AsynchronousResponse.handleFileUpload` answers the watch's `28/03`, `28/04`, `28/05`, `28/07`
-//! and `28/08`, and the `MusicControl.UploadMusicFileInfo` branch answers `25/09` through
-//! `HuaweiMusicManager.uploadMusicInfo`. The full sequence is in `docs/data/music-upload.md`.
+//! The host starts the transfer with `28/02` and answers the watch's `28/03`, `28/04`, `28/05`,
+//! `28/07` and `28/08`, plus the `25/09` metadata request. The full sequence is in
+//! `docs/data/music-upload.md`.
 //!
 //! The watch drives every step: it assigns the file id, sends the upload parameters, asks for each
 //! chunk and asks for the metadata. This loop therefore reads messages and answers them, rather
 //! than issuing a fixed request list. `28/06` is special: its payload is the raw chunk header plus
-//! bytes, and Gadgetbridge seals that raw payload separately when the consult's `no_encrypt` is
-//! zero (`HuaweiPacket.serializeFileChunk`).
+//! bytes, and that raw payload is sealed separately when the consult's `no_encrypt` is zero.
 //!
 //! The Fit 4 pushes unrelated messages during a long session (`37/01` and others) even though the
-//! upload did not ask for them (`docs/data/fit4-observed.md`). Gadgetbridge routes them to
-//! `AsynchronousResponse` and never replies; this loop skips them the same way, records each one on
-//! the channel and stops after [`MAX_SKIPPED_PUSHES`] so a flood still fails safely. Skipping is
+//! upload did not ask for them (`docs/data/fit4-observed.md`). They are only ever pushed, never
+//! answered; this loop skips them, records each one on the channel and stops after
+//! [`MAX_SKIPPED_PUSHES`] so a flood still fails safely. Skipping is
 //! receive-only: nothing is sent in response.
 //!
-//! Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge
-//! does; without it the Fit 4 ended an upload connection about 26 s after it opened with a burst of
+//! Every connection submits the account (`1a/05`) after capability discovery; without it the Fit 4
+//! ended an upload connection about 26 s after it opened with a burst of
 //! plaintext `28/06` frames carrying only a `7f` code (`HUABRIDGE_UPLOAD_STALL_MS` proved the
 //! limit was a timer). With the submission in place the 880,266-byte file of the 2026-11-23 live
 //! run uploaded completely in one 48.2 s connection (`docs/data/fit4-observed.md` quirk 8). There
@@ -29,9 +26,8 @@
 //! The first live upload (880,266 B, 2026-11-23) completed its transfer and the host closed the
 //! connection as soon as it acknowledged `28/07`; **no `25/09` was received at any point**, and the
 //! watch then stored the track under its own UUID name with that name as title and no artist. The
-//! request is expected after the completion: Gadgetbridge can answer it there because its
-//! connection stays open and `HuaweiMusicManager.currentMusicInfo` outlives the file upload state
-//! (`AsynchronousResponse.handleMusicControls` runs on its own). This loop therefore keeps the
+//! request is expected after the completion: it is answerable there as long as the connection
+//! stays open and the announced track outlives the file-upload state. This loop therefore keeps the
 //! connection open for [`UPLOAD_METADATA_WAIT`] after the `28/07` ack, answers a `25/09` for the
 //! file it announced whatever name the watch reports, and finishes successfully with
 //! `metadata_sent: false` when none arrives. `docs/data/music-upload.md`, "Track metadata".
@@ -67,8 +63,8 @@ pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// The first live upload (2026-11-23) completed its transfer without any `25/09` and the host closed
 /// at once, so the watch stored the file under its own UUID name with no title or artist. The
-/// request is expected after the completion, where Gadgetbridge can answer it because its
-/// connection stays open; this loop waits this long before it gives up and reports
+/// request is expected after the completion, while the connection stays open; this loop waits this
+/// long before it gives up and reports
 /// `metadata_sent: false` (`docs/data/music-upload.md`, "Track metadata").
 pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(10);
 
@@ -506,9 +502,8 @@ pub trait UploadSessions: Send {
 
 /// Metadata the watch stores for the track.
 ///
-/// Gadgetbridge reads these from the audio file with Android's `MediaMetadataRetriever`
-/// (`MusicUtils.audioInfoFromUri`) and falls back to the file stem and a localized "unknown"
-/// artist. This type carries the values already resolved by the caller.
+/// A reader falls back to the file stem and a localized "unknown" artist. This type carries the
+/// values already resolved by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MusicUploadMetadata {
     /// File name exactly as it will be stored; must match the watch's `25/09` request.
@@ -821,8 +816,8 @@ pub enum MusicUploadError {
     },
     /// The watch refused the `28/02` announcement.
     ///
-    /// `140008` and `140009` are the codes Gadgetbridge names for "file already exists" and
-    /// "insufficient space"; a resumed upload that meets one of them stops here.
+    /// `140008` and `140009` are the codes for "file already exists" and "insufficient space"; a
+    /// resumed upload that meets one of them stops here.
     #[error(
         "The watch refused the music upload on connection {connection} of {max}: {reason} ({code}, 0x{code:08x})."
     )]
@@ -833,7 +828,7 @@ pub enum MusicUploadError {
         connection: u32,
         /// Connection cap.
         max: u32,
-        /// What Gadgetbridge calls this code.
+        /// What this code means.
         reason: String,
     },
     /// The watch reported an error through `28/08`.
@@ -921,7 +916,7 @@ pub enum MusicUploadError {
 }
 
 impl MusicUploadError {
-    /// The Swift/Gadgetbridge-style description the desktop shows.
+    /// The description the desktop shows.
     #[must_use]
     pub fn description(&self) -> String {
         self.to_string()
@@ -1405,8 +1400,8 @@ async fn attempt_connection(
                 )
                 .map_err(|error| state.stopped(error.to_string(), run))?;
                 for payload in payloads {
-                    // `28/06` bypasses the normal TLV envelope. Gadgetbridge seals the raw chunk
-                    // when `no_encrypt` is zero and writes it clear otherwise.
+                    // `28/06` bypasses the normal TLV envelope. The raw chunk is sealed when
+                    // `no_encrypt` is zero and written clear otherwise.
                     let send_started = timing.enabled.then(Instant::now);
                     session
                         .channel_mut()
@@ -1466,8 +1461,8 @@ async fn attempt_connection(
                 // The Fit 4 asks for the track's title and artist after it acknowledged the
                 // completed file, not before it: the 2026-11-23 live run closed the connection
                 // right after this ack and never received a `25/09`, so the watch stored the file
-                // under its own UUID name with no artist. Gadgetbridge keeps its connection open
-                // and answers whenever the request comes, so wait a bounded time for it.
+                // under its own UUID name with no artist. The request can arrive while the
+                // connection stays open, so wait a bounded time for it.
                 if let Some(at) = received_at {
                     // Data phase ends at the watch's `28/07`, before this host acknowledges it and
                     // before the bounded metadata wait. Logging here keeps the summary prompt.
@@ -1549,8 +1544,8 @@ async fn attempt_connection(
                 return Err(ConnectionEnd::Cut { code, tally });
             }
             // Every other message is unsolicited. The Fit 4 pushes `37/01` and similar during a
-            // long session; Gadgetbridge hands them to `AsynchronousResponse`, which only handles
-            // the ones it knows and never replies. Skip without answering, count the skip and keep
+            // long session; only the known ones are handled, and none of them is answered. Skip
+            // without answering, count the skip and keep
             // the documented steps correlated: a push read while the host waits for the `28/02`
             // reply is simply not that reply.
             (service, command) => {
@@ -1569,18 +1564,15 @@ async fn attempt_connection(
 
 /// Sends the watch the title and artist for the track it asked about (`25/09`), when allowed.
 ///
-/// Port of `HuaweiMusicManager.uploadMusicInfo` and
-/// `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoResponse`; Gadgetbridge replies only when
-/// the request's file name equals `currentMusicInfo.getFileName()`, the name it announced in
-/// `28/02` (`HuaweiMusicManager.java:61-74`). The Fit 4 stored the uploaded file under its own UUID
-/// name (`fetch music`, 2026-11-23), and a strict match would then leave the upload without
-/// metadata; this host always has exactly one upload in flight (one file per session, announced
-/// once per connection), so a `25/09` can only be about that file. That deviation is
-/// `Quirks::music_metadata_name_can_differ`; without it the reply is skipped exactly as
-/// Gadgetbridge skips it. See `docs/data/music-upload.md`, "Track metadata".
+/// The reply is normally sent only when the request's file name equals the name announced in
+/// `28/02`. The Fit 4 stored the uploaded file under its own UUID name (`fetch music`, 2026-11-23),
+/// and a strict match would then leave the upload without metadata; this host always has exactly
+/// one upload in flight (one file per session, announced once per connection), so a `25/09` can
+/// only be about that file. That deviation is `Quirks::music_metadata_name_can_differ`; without it
+/// the reply is skipped. See `docs/data/music-upload.md`, "Track metadata".
 ///
-/// Returns `true` when the metadata was sent, `false` when the name did not match a profile that
-/// keeps Gadgetbridge's strict rule.
+/// Returns `true` when the metadata was sent, `false` when the name did not match on a profile that
+/// keeps the strict rule.
 async fn answer_metadata(
     session: &mut AuthenticatedSession,
     run: &UploadRun,
@@ -1597,7 +1589,7 @@ async fn answer_metadata(
             connection = run.connection,
             announced_len = metadata.file_name.len(),
             watch_len = request.file_name.len(),
-            "the watch reports another name for the uploaded file; Gadgetbridge's strict match skips the answer"
+            "the watch reports another name for the uploaded file; the strict match skips the answer"
         );
         return Ok(false);
     }
@@ -1623,8 +1615,8 @@ async fn answer_metadata(
 
 /// True when a `25/09` request may be answered for the name announced in `28/02`.
 ///
-/// Gadgetbridge requires an exact match. The Fit 4's stored-name deviation is the only reason to
-/// answer a different name; an unverified profile uses `Quirks::NONE` and keeps the strict rule.
+/// The strict rule requires an exact match. The Fit 4's stored-name deviation is the only reason
+/// to answer a different name; an unverified profile uses `Quirks::NONE` and keeps it.
 fn metadata_name_matches(announced: &str, watch_name: &str, quirks: Quirks) -> bool {
     announced == watch_name || quirks.music_metadata_name_can_differ
 }
@@ -1718,8 +1710,7 @@ async fn await_metadata(
 
 /// The `0x7f` code in a watch cut-off frame, when the payload is a plaintext TLV with one.
 ///
-/// Port of the `HuaweiTLV.getInteger(0x7f)` read Gadgetbridge performs for every error reply; a
-/// frame without the tag is still a cut-off, so the code is optional.
+/// The `0x7f` code is optional: a frame without the tag is still a cut-off.
 fn plaintext_cutoff_code(payload: &[u8]) -> Option<u32> {
     let tlv = Tlv::parse(payload).ok()?;
     let value = tlv.first(0x7f)?;
@@ -1733,7 +1724,7 @@ fn plaintext_cutoff_code(payload: &[u8]) -> Option<u32> {
     )
 }
 
-/// The reason Gadgetbridge attaches to a `28/02` rejection code.
+/// The reason attached to a `28/02` rejection code.
 fn rejection_reason(code: u32) -> String {
     match code {
         140_004 => "the watch is full (too many watchfaces or tracks)".to_owned(),
@@ -1796,7 +1787,7 @@ impl ConnectionState {
     }
 }
 
-/// Checks the metadata Gadgetbridge requires before it starts an install.
+/// Checks the metadata an install requires before it starts.
 fn validate_metadata(metadata: &MusicUploadMetadata) -> Result<(), MusicUploadError> {
     if metadata.file_name.is_empty() {
         return Err(MusicUploadError::InvalidMetadata(
@@ -1805,7 +1796,7 @@ fn validate_metadata(metadata: &MusicUploadMetadata) -> Result<(), MusicUploadEr
     }
     if metadata.title.is_empty() || metadata.artist.is_empty() {
         return Err(MusicUploadError::InvalidMetadata(
-            "Gadgetbridge requires a non-empty title and artist".to_owned(),
+            "an install needs a non-empty title and artist".to_owned(),
         ));
     }
     Ok(())
@@ -1862,11 +1853,9 @@ pub async fn read_upload_capabilities(
     Ok(UploadCapabilities::from_read(&read))
 }
 
-/// The local pre-upload check Gadgetbridge performs before it opens a transfer.
+/// The local pre-upload check performed before a transfer opens.
 ///
-/// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
-/// `validateInstallation`: the file extension must be in the `25/04` format list, the file must fit
-/// the reported free space and the watch must have a free track slot. The free-space check is this
+/// The free-space check is this
 /// port's own addition: `25/04` tag `02` is megabytes (`music_huawei_device_info`,
 /// "Watch storage: %2$d MB"), so the comparison scales it to bytes.
 ///
@@ -1980,7 +1969,7 @@ mod tests {
     }
 
     #[test]
-    fn chunk_header_length_matches_the_gadgetbridge_sub_header() {
+    fn chunk_header_length_matches_the_documented_sub_header() {
         assert_eq!(chunk_header_len(), 6);
     }
 
@@ -2021,7 +2010,7 @@ mod tests {
     ///
     /// A 935-byte sub-packet (`28/04` tag `05` on the Fit 4) is 981 bytes once the 6-byte chunk
     /// header and the inner GCM envelope are added, and one unfragmented 989-byte frame at the
-    /// negotiated slice size of 1022. Gadgetbridge produces the same bytes
+    /// negotiated slice size of 1022. The same bytes are produced
     /// (`HuaweiPacket.serializeFileChunk` → `serializeSliced` → `serializeUnsliced`), so a
     /// slicing or fragment-sequence difference cannot explain the cut-off: no chunk of this size
     /// is ever fragmented (`huabridge_proto::frame::encode`).
@@ -2392,7 +2381,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_names_the_code_gadgetbridge_documents() {
+    fn a_refusal_names_the_documented_code() {
         assert_eq!(
             rejection_reason(140_008),
             "a file with this name already exists on the watch"

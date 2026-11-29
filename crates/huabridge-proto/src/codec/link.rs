@@ -18,10 +18,6 @@ pub const COMMAND: u8 = 0x01;
 
 /// Encodes the plaintext link-parameters request.
 ///
-/// Port of `HuaweiLinkParameters.request()`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-/// `devices/huawei/packets/DeviceConfig.java` (`LinkParams.Request`) and
-/// `requests/GetLinkParamsRequest.java`.
 pub fn request() -> Vec<u8> {
     let message = Message::new(
         SERVICE,
@@ -39,9 +35,7 @@ pub fn request() -> Vec<u8> {
 
 /// Redacted view of a link-parameters reply, as printed by `probe`.
 ///
-/// Port of `HuaweiLinkParameters.parse(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`), which deliberately reports the
-/// server nonce length instead of the nonce itself. JSON keys match the Swift dictionary keys.
+/// JSON keys match the Swift dictionary keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkParametersSummary {
@@ -77,8 +71,7 @@ pub struct LinkParametersSummary {
 
 /// Fully decoded link-parameters reply, including the server nonce.
 ///
-/// Port of `HuaweiLinkParametersValue`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`). The nonce is key material: `Debug`
+/// The nonce is key material: `Debug`
 /// redacts it and there is no `Serialize` implementation.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LinkParameters {
@@ -124,8 +117,7 @@ impl std::fmt::Debug for LinkParameters {
 
 /// Parses a link-parameters reply without exposing the server nonce.
 ///
-/// Port of `HuaweiLinkParameters.parse(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`). Tag `05` must contain at least a
+/// Tag `05` must contain at least a
 /// version byte and a 16-byte nonce.
 pub fn parse(payload: &[u8]) -> Result<LinkParametersSummary, ProtoError> {
     let tlv = Tlv::parse(payload)?;
@@ -161,10 +153,7 @@ pub fn parse(payload: &[u8]) -> Result<LinkParametersSummary, ProtoError> {
 
 /// Parses a link-parameters reply into the typed value used by authentication.
 ///
-/// Port of `HuaweiLinkParameters.parseTyped(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`), including the documented Fit 4
-/// quirk: absent tags `08` and `0c` default to `0x00` exactly as Gadgetbridge's
-/// `DeviceConfig.LinkParams.Response` does.
+/// Documented Fit 4 quirk: absent tags `08` and `0c` default to `0x00`.
 pub fn parse_typed(payload: &[u8]) -> Result<LinkParameters, ProtoError> {
     let tlv = Tlv::parse(payload)?;
     let authentication = unique_value(&tlv, 0x05)?.ok_or_else(|| {
@@ -190,7 +179,7 @@ pub fn parse_typed(payload: &[u8]) -> Result<LinkParameters, ProtoError> {
         authentication_version: authentication[1],
         server_nonce,
         device_support_type: optional_byte(unique_value(&tlv, 0x07)?, "device support type")?,
-        // Gadgetbridge defaults both absent security fields to 0x00; the Watch Fit 4 omits them.
+        // Both absent security fields default to 0x00; the Watch Fit 4 omits them.
         authentication_algorithm: optional_byte(
             unique_value(&tlv, 0x08)?,
             "authentication algorithm",
@@ -204,7 +193,6 @@ pub fn parse_typed(payload: &[u8]) -> Result<LinkParameters, ProtoError> {
 
 /// Returns one tag's value, rejecting duplicates.
 ///
-/// Port of `HuaweiLinkParameters.uniqueValue` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 fn unique_value(tlv: &Tlv, tag: u8) -> Result<Option<&[u8]>, ProtoError> {
     let mut values = tlv.all(tag);
     let first = values.next();
@@ -275,8 +263,8 @@ mod tests {
     }
 
     #[test]
-    fn request_matches_gadgetbridge_frame_layout() {
-        // ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout.
+    fn request_matches_the_documented_frame_layout() {
+        // The link-parameters fixture encodes the same layout.
         assert_eq!(
             request(),
             vec![

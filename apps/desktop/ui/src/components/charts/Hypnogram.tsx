@@ -1,6 +1,6 @@
 /**
  * Hypnogram: one row per stage, time across. Labels come from `stageLabel`: light and deep for the
- * basic periods (only 6/7 are sleep, `docs/data/sleep.md`) and Gadgetbridge's names for the
+ * basic periods (only 6/7 are sleep, `docs/data/sleep.md`) and the documented names for the
  * TruSleep dictionary's numbers (`light`, `REM`, `deep`, `awake`, `nap`). Breaks between runs are
  * the night's unlabelled awake gaps, not a stage this firmware reports.
  */

@@ -462,7 +462,7 @@ async fn a_result_code_only_echo_is_accepted_on_the_code() {
     .expect("the result code is enough when 02/04 are absent");
     session.close().await;
 
-    // Without an echo the requested ids stand, as Gadgetbridge does.
+    // Without an echo the requested ids stand.
     assert_eq!(outcome.deleted_track_ids, vec![1]);
     assert_eq!(outcome.deleted_playlist_ids, vec![2]);
     assert!(

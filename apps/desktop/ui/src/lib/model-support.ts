@@ -22,7 +22,7 @@ export function isExperimentalModel(model: DeviceModel | null | undefined): bool
 
 /** The exact sentence the CLI prints (without its re-run suffix) and the dialogs show. */
 export function experimentalWarning(modelName: string): string {
-  return `Experimental support: ${modelName} hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?`;
+  return `Experimental support: ${modelName} hasn't been tested with this app; it uses a verified model's protocol behaviour. Continue?`;
 }
 
 /**
@@ -32,4 +32,4 @@ export function experimentalWarning(modelName: string): string {
  * promoted, so the screen names the document instead of inventing a second procedure.
  */
 export const EXPERIMENTAL_DETAIL =
-  "This watch borrows the Watch Fit 4's observed protocol behaviour. See docs/devices/verification.md for what verification means and how a model is promoted.";
+  "This watch borrows the observed protocol behaviour of a verified model. See docs/devices/verification.md for what verification means and how a model is promoted.";

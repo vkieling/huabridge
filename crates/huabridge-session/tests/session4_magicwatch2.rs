@@ -5,7 +5,7 @@
 //! The profile is the registry row, not a Fit 4 profile: `Quirks::NONE`, `verified: false` and
 //! `transactions_encrypted: false`. The simulator plays support type 1 with a classic HiChain
 //! handshake, so the only difference from the Fit 4 that matters to the session is the missing
-//! transaction envelope — exactly the path a plaintext Gadgetbridge coordinator takes.
+//! transaction envelope — the plaintext path a profile with `transactions_encrypted: false` takes.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

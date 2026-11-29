@@ -77,7 +77,7 @@ pub struct ModelReport {
     pub auth_hint: Option<&'static str>,
     /// Number of documented quirk flags enabled on the row.
     pub quirk_count: Option<usize>,
-    /// SDP service the model's Gadgetbridge support class registers.
+    /// SDP service the model's support class registers.
     pub expected_sdp: &'static str,
 }
 
@@ -128,7 +128,7 @@ pub struct SessionReport {
     pub authentication_path: Option<String>,
     /// The link-parameters and negotiation bytes.
     pub link_parameters: Option<LinkParametersReport>,
-    /// Encryption: what was observed and what Gadgetbridge expects.
+    /// Encryption: what was observed and what the profile expects.
     pub transactions_encrypted: EncryptedReport,
     /// Capability discovery.
     pub capabilities: Option<CapabilityReport>,
@@ -160,7 +160,7 @@ pub struct EncryptedReport {
     pub observed: Option<bool>,
     /// The negotiated encryption method (`aesCbc`, `aesGcm`), not the effective cipher.
     pub negotiated_method: Option<&'static str>,
-    /// Gadgetbridge's `isTransactionCrypted()` for the registry row.
+    /// The registry row's `transactions_encrypted`.
     pub expected: Option<bool>,
     /// Where [`Self::expected`] came from.
     pub expected_source: &'static str,
@@ -398,7 +398,7 @@ fn session_report(session: &SessionFacts, expected_encryption: Option<bool>) -> 
             negotiated_method: None,
             expected: expected_encryption,
             expected_source: if expected_encryption.is_some() {
-                "gadgetbridge"
+                "profile"
             } else {
                 "none"
             },

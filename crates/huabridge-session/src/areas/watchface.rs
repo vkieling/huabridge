@@ -1,14 +1,10 @@
 //! Watchface area (`27/01`, `27/02`, `27/06`): parameters, installed faces and their names.
 //!
-//! Port of `HuaweiWatchfaceReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-//! `devices/huawei/packets/Watchface.java` and `docs/data/other.md`.
-//!
 //! The parameter read is best effort (`parametersError`), the face list is required, and display
 //! names are only requested when a face was listed (`try? … ?? [:]`), exactly like the Swift
-//! reader. The gate is the watchface service; the `01/03` bitmap only covers Gadgetbridge's own
-//! command table and does not advertise `27/02`/`27/06`, so a command-level gate would skip a
-//! watch that answers them (the observed Fit 4 lists 19 faces).
+//! reader. The gate is the watchface service; the `01/03` bitmap only covers the discovery command
+//! table and does not advertise `27/02`/`27/06`, so a command-level gate would skip a watch that
+//! answers them (the observed Fit 4 lists 19 faces).
 
 use huabridge_proto::codec::watchface::{self, WatchfaceFace, WatchfacesRead};
 
@@ -16,9 +12,6 @@ use super::{AreaError, exchange};
 use crate::connect::AuthenticatedSession;
 
 /// Reads parameters, installed faces and their display names.
-///
-/// Port of `HuaweiWatchfaceReader.read(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`).
 ///
 /// # Errors
 ///
@@ -53,9 +46,6 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<WatchfacesRead, 
 }
 
 /// `27/06`: display names for the listed faces.
-///
-/// Port of `HuaweiWatchfaceReader.names(using:faces:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`).
 ///
 /// # Errors
 ///

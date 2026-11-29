@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 /// Source of the current time.
 ///
-/// Port of `HuaweiClock` (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`). Deadlines
+/// Deadlines
 /// use an instant internally; this trait provides the wall-clock value the fetch windows and the
 /// store need. Tests substitute a manual clock.
 pub trait Clock: Send + Sync {

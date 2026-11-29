@@ -687,9 +687,9 @@ const ACTIVITY_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(3);
 
 /// Safety overlap for sleep (both `07/0D` and the Files dictionary), stress and the Files window.
 ///
-/// A night spans midnight and is finalised in the morning after the last sleep sample; Gadgetbridge
-/// starts its sleep/stress file read at the newest sleep timestamp for the same reason
-/// (`HuaweiSupportProvider.java:1730-1734`). 36 hours always covers the last complete night plus the
+/// A night spans midnight and is finalised in the morning after the last sleep sample; the
+/// sleep/stress file read therefore starts at the newest sleep timestamp. 36 hours always covers
+/// the last complete night plus the
 /// night in progress, so a record read near midnight is not frozen in its partial form.
 const SLEEP_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(36);
 

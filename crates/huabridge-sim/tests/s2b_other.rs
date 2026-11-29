@@ -47,7 +47,6 @@ struct Alarm {
     name: Option<String>,
 }
 
-/// Port of `HuaweiAlarmReader.eventAlarms`.
 fn decode_alarms(payload: &[u8]) -> Vec<Alarm> {
     let mut alarms = Vec::new();
     for container in tlv(payload).all(0x81) {
@@ -90,7 +89,6 @@ struct SmartAlarm {
     ahead_minutes: u8,
 }
 
-/// Port of `HuaweiAlarmReader.smartAlarm`.
 fn decode_smart_alarm(payload: &[u8]) -> Option<SmartAlarm> {
     let tlv = tlv(payload);
     let container = tlv.all(0x81).next()?;
@@ -126,7 +124,6 @@ struct WatchfaceParameters {
     other_versions: String,
 }
 
-/// Port of `HuaweiWatchfaceReader.parameters`.
 fn decode_watchface_parameters(payload: &[u8]) -> WatchfaceParameters {
     let tlv = tlv(payload);
     WatchfaceParameters {
@@ -183,7 +180,6 @@ struct Face {
     flags: Vec<&'static str>,
 }
 
-/// Port of `HuaweiWatchfaceReader.installed`.
 fn decode_watchfaces(payload: &[u8]) -> Vec<Face> {
     let mut faces = Vec::new();
     for container in tlv(payload).all(0x81) {
@@ -214,7 +210,6 @@ fn decode_watchfaces(payload: &[u8]) -> Vec<Face> {
     faces
 }
 
-/// Port of `HuaweiWatchfaceReader.names`.
 fn decode_watchface_names(payload: &[u8]) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for container in tlv(payload).all(0x82) {
@@ -247,7 +242,6 @@ struct AppParameters {
     build_type: String,
 }
 
-/// Port of `HuaweiAppReader.parameters`.
 fn decode_app_parameters(payload: &[u8]) -> AppParameters {
     let outer = tlv(payload)
         .all(0x81)
@@ -303,7 +297,6 @@ struct Application {
     package_type: Option<u32>,
 }
 
-/// Port of `HuaweiAppReader.installed`.
 fn decode_apps(payload: &[u8]) -> Vec<Application> {
     let mut apps = Vec::new();
     for container in tlv(payload).all(0x81) {
@@ -339,7 +332,7 @@ struct MusicCapabilities {
     current_music_count: Option<u32>,
 }
 
-/// Gadgetbridge `HuaweiMusicUtils.parseFormatBits`, reimplemented for the test decoder.
+/// The format-bit parser, reimplemented for the test decoder.
 fn format_names(bits: &[u8]) -> Vec<String> {
     const TABLES: [&[&str]; 3] = [
         &["mp3", "wav", "aac", "sbc", "msbc", "hwa", "cvsd"],
@@ -360,7 +353,6 @@ fn format_names(bits: &[u8]) -> Vec<String> {
     names
 }
 
-/// Port of `HuaweiMusicReader.infoParams`.
 fn decode_music_capabilities(payload: &[u8]) -> MusicCapabilities {
     let tlv = tlv(payload);
     let format_bits = tlv.first(0x03).map(<[u8]>::to_vec);
@@ -387,7 +379,6 @@ struct Track {
     file: String,
 }
 
-/// Port of `HuaweiMusicReader.list`.
 fn decode_tracks(payload: &[u8]) -> Vec<Track> {
     let mut tracks = Vec::new();
     for container in tlv(payload).all(0x82) {
@@ -417,7 +408,6 @@ struct Playlist {
     frame_count: u32,
 }
 
-/// Port of `HuaweiMusicReader.playlists`.
 fn decode_playlists(payload: &[u8]) -> Vec<Playlist> {
     let mut playlists = Vec::new();
     for container in tlv(payload).all(0x81) {
@@ -438,7 +428,6 @@ fn decode_playlists(payload: &[u8]) -> Vec<Playlist> {
     playlists
 }
 
-/// Port of `HuaweiContactsReader.read`: `01` is the capacity.
 fn decode_contacts(payload: &[u8]) -> Option<u32> {
     tlv(payload).first(0x01).map(int)
 }

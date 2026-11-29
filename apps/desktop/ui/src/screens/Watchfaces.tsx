@@ -163,7 +163,7 @@ export default function Watchfaces() {
       void runOperation(face, "activate");
       return;
     }
-    // An experimental model borrows the Fit 4 write path, so the first activation asks once.
+    // An experimental model borrows a verified model's write path, so the first activation asks once.
     setScreenError(null);
     setDialogError(null);
     setNotice(null);

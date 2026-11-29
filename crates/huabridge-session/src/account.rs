@@ -1,8 +1,6 @@
 //! Huawei account id resolution and masking (`HUABRIDGE_USER_ID`, nearest `.env`, app setting).
 //!
-//! Port of `HuaweiAccountSource` and `HuaweiAccountSourceError`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAccountSource.swift`), extended with the desktop app's
-//! account setting. The account id is a secret-ish identifier: [`Account`] has no `Serialize`
+//! The account id is a secret-ish identifier: [`Account`] has no `Serialize`
 //! implementation, redacts itself in `Debug`, and only ever leaves the process in the `1a/05`
 //! request payload.
 //!
@@ -26,7 +24,6 @@ use huabridge_proto::codec::account::{is_valid_account_id, masked_account_id};
 
 /// Environment variable that carries the account id.
 ///
-/// Port of `HuaweiAccountSource.key`.
 pub const ACCOUNT_ENV: &str = "HUABRIDGE_USER_ID";
 
 /// Pre-rename account variable, still accepted with one deprecation line. It wins over no value
@@ -45,8 +42,7 @@ static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Where an account id came from.
 ///
-/// Port of `HuaweiAccountSource.Resolved.source`, with [`AccountSource::ConfigFile`] added for the
-/// app setting. [`AccountSource::as_str`] keeps the CLI's historical label: `"environment"` or
+/// [`AccountSource::as_str`] keeps the CLI's historical label: `"environment"` or
 /// the `.env` path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountSource {
@@ -112,7 +108,6 @@ impl AccountSourceKind {
 
 /// A validated Huawei account id.
 ///
-/// Port of `HuaweiAccountID` (`macos/Sources/HuaweiWatchCore/HuaweiAccountCommand.swift`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Account(String);
 
@@ -141,7 +136,6 @@ impl Account {
 
     /// Masked form for output: the last four digits stay visible.
     ///
-    /// Port of `HuaweiAccountID.masked(_:)` through the crate-local helper.
     #[must_use]
     pub fn masked(&self) -> String {
         masked_account_id(&self.0)
@@ -156,7 +150,6 @@ impl fmt::Debug for Account {
 
 /// A resolved account id and where it was found.
 ///
-/// Port of `HuaweiAccountSource.Resolved`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAccount {
     /// The validated id.
@@ -181,7 +174,6 @@ impl ResolvedAccount {
 
 /// Resolving the account id failed.
 ///
-/// Port of `HuaweiAccountSourceError`; the descriptions match the Swift strings where they exist.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum AccountError {
     /// None of the sources (app setting, environment or any `.env`) has a value.
@@ -266,8 +258,6 @@ pub fn resolve_desktop() -> Result<ResolvedAccount, AccountError> {
 
 /// Resolves the account id from an explicit environment and start directory, with no app setting.
 ///
-/// Port of `HuaweiAccountSource.resolve(environment:startDirectory:)`: the environment wins, then
-/// the nearest `.env` walking up to the filesystem root.
 ///
 /// # Errors
 ///
@@ -578,8 +568,6 @@ fn home_directory() -> Option<PathBuf> {
 
 /// Reads `HUABRIDGE_USER_ID` out of `.env` text.
 ///
-/// Port of `HuaweiAccountSource.value(in:)`: `KEY=value` or `export KEY=value`, optional matching
-/// quotes, `#` comment lines and ` #` trailing comments ignored, every other line skipped.
 #[must_use]
 pub fn value_in(contents: &str) -> Option<String> {
     if let Some(value) = value_for_key(contents, ACCOUNT_ENV) {

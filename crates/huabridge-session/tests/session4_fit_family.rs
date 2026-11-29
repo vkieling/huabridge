@@ -2,8 +2,8 @@
 
 //! End-to-end session tests against the experimental Fit family simulator variants.
 //!
-//! The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro coordinators only change Gadgetbridge's advertised
-//! name prefix; the transaction envelope, authentication path and capability set are the Fit 4's.
+//! The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro profiles only change the advertised name prefix; the
+//! transaction envelope, authentication path and capability set are the Fit 4's.
 //! Each variant therefore resolves its own registry row for identity, while the session reads the
 //! same areas and quirks as the verified development watch.
 
@@ -228,8 +228,8 @@ fn every_fit_family_variant_resolves_its_registry_identity() {
             SimModel::WatchFit5 => assert_eq!(profile.id, "huawei-watch-fit-5"),
             SimModel::WatchFit5Pro => assert_eq!(profile.id, "huawei-watch-fit-5-pro"),
             SimModel::WatchFit4Pro => {
-                // Gadgetbridge serves the Fit 4 and the Fit 4 Pro from one coordinator, but this
-                // registry keeps a separate row so the Pro never claims the Fit 4's measurements.
+                // The Fit 4 Pro shares the Fit 4's protocol behaviour but keeps a separate row so
+                // the Pro never claims the Fit 4's measurements.
                 assert_eq!(profile.id, "huawei-watch-fit-4-pro");
                 assert_eq!(
                     profile.name_patterns,
@@ -392,8 +392,8 @@ async fn every_fit_family_variant_keeps_the_fit4_quirk_set() {
 
 /// An unverified row with no quirks still seals `01/07`/`01/08`.
 ///
-/// Gadgetbridge's `HuaweiPacket.isEncrypted` defaults to `true` and the packet is sealed whenever
-/// `areTransactionsCrypted()` is set; only the profile's `transactions_encrypted` decides. The Fit
+/// Packets are sealed whenever the profile's `transactions_encrypted` is set; nothing else
+/// decides. The Fit
 /// 4 simulator, like the real watch, refuses a plaintext device read with `7F = 0x000186AA`, so a
 /// `Quirks::NONE` profile that relied on the removed quirk would fail here.
 #[tokio::test]

@@ -144,7 +144,7 @@ impl Experiment {
     pub const CONFIGURE: Self;         // --experiment-configure
     pub const MAIN_DEVICE: Self;       // --experiment-main-device
     pub const DATASYNC_REPLY: Self;    // --experiment-datasync-reply
-    pub const GB_INIT: Self;           // --experiment-gb-init
+    pub const GB_INIT: Self;           // --experiment-init-queue
     pub const fn with(self, other: Self) -> Self;
     pub const fn allows(self, service: u8, command: u8, direction: Direction) -> bool;
 }

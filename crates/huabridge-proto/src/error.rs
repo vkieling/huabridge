@@ -4,8 +4,6 @@ use thiserror::Error;
 
 /// Error produced while encoding, decoding or interpreting Huawei protocol data.
 ///
-/// Port of `HuaweiProtocolError` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`);
-/// spec: `devices/huawei/HuaweiPacket.java`.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ProtoError {
     /// A packet violates the wire format (bad length, truncated value, unexpected marker).

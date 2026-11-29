@@ -83,7 +83,7 @@ body:
   - type: textarea
     id: source
     attributes:
-      label: Gadgetbridge source for the model
+      label: Protocol source for the model
       description: |
         Optional: the coordinator or request classes that describe the model, if you know them.
         Do not paste code; a file path is enough.

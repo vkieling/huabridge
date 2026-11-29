@@ -97,7 +97,6 @@ impl Default for ReaderOptions {
 pub enum AreaError {
     /// The watch does not advertise the service, command or expanded bit this area needs.
     ///
-    /// Port of `HuaweiDataError.unsupported`; the fetcher reports the area as `skipped`.
     #[error("This watch does not advertise {0}.")]
     Unsupported(String),
     /// The watch refused further commands on this connection (`0x000186A4`).
@@ -313,8 +312,6 @@ pub(crate) async fn exchange(
 
 /// Clamps a timestamp to the unsigned 32-bit seconds the protocol uses.
 ///
-/// Port of `HuaweiDataEncoding.epoch` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`):
-/// dates outside `1970..2106` are clamped instead of trapping.
 #[must_use]
 pub(crate) fn epoch_seconds(time: DateTime<Utc>) -> u32 {
     let seconds = time.timestamp();
@@ -327,7 +324,6 @@ pub(crate) fn epoch_seconds(time: DateTime<Utc>) -> u32 {
 
 /// Formats a protocol timestamp as the readers do.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 #[must_use]
 pub(crate) fn iso(seconds: i64) -> String {
     huabridge_proto::codec::encoding::iso(seconds).unwrap_or_default()

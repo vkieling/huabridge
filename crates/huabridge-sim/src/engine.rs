@@ -83,7 +83,7 @@ pub const DATASYNC_SERVICE: u8 = 0x37;
 /// Command of `DataSync.ConfigCommand`, the config request the Fit 4 repeats.
 pub const DATASYNC_CONFIG_COMMAND: u8 = 0x01;
 
-/// Relationship byte that means "main device" in `01/3e` (`SendSetUpDeviceStatusRequest.java:45`).
+/// Relationship byte that means "main device" in `01/3e`.
 const MAIN_DEVICE_RELATIONSHIP: u8 = 1;
 
 /// Service of the unsolicited push the virtual watch injects during a music upload: DataSync.
@@ -102,7 +102,7 @@ const DATASYNC_REQUEST_SOURCE: &str = "hw.example.datasync";
 const DATASYNC_REQUEST_DESTINATION: &str = "hw.example.watch";
 /// Config id of the synthetic request. Obviously fake.
 const DATASYNC_REQUEST_CONFIG_ID: i32 = 900_000_001;
-/// Action of the synthetic request: the query action Gadgetbridge's callbacks check.
+/// Action of the synthetic request: the query action the handler checks.
 const DATASYNC_REQUEST_ACTION: u8 = 2;
 /// Data length that makes the whole request 214 bytes, the live request's size class.
 const DATASYNC_REQUEST_DATA_LEN: usize = 157;
@@ -159,9 +159,8 @@ pub enum UploadResumeMode {
 
 /// Models the main-device hypothesis tested on 2026-11-23.
 ///
-/// Gadgetbridge declares the host the watch's main device after capability discovery
-/// (`SendReverseCapabilitiesRequest` `01/3f` when expanded bit 182 is set,
-/// `SendSetUpDeviceStatusRequest` `01/3e` with relationship `1` when bit 109 is set), while the
+/// The host declares itself the watch's main device after capability discovery (`01/3f` when
+/// expanded bit 182 is set, `01/3e` with relationship `1` when bit 109 is set), while the
 /// Fit 4 ends every connection about 26 s after it opens (`docs/data/fit4-observed.md` quirk 8).
 /// This model advertises those two bits so a client may send the two commands — the engine's
 /// policy only accepts them when this model is armed — and, when asked, models the 2026-11-23 live
@@ -326,7 +325,7 @@ pub struct PhoneInfoAnswer {
 /// The `01/3e` declaration one connection received, for the main-device experiment's tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declaration {
-    /// Tag `01`: `1` is main device, `2` secondary (Gadgetbridge hardcodes `1`).
+    /// Tag `01`: `1` is main device, `2` secondary.
     pub relationship: u8,
     /// Tag `02`: the name the host sent, decoded as UTF-8.
     pub name: String,
@@ -515,9 +514,9 @@ impl UploadResume {
 /// The 2026-11-23 live upload completed its transfer, and the host closed the connection right
 /// after acknowledging `28/07`; **no `25/09` ever arrived** and the watch stored the file under its
 /// own UUID name with that name as title and no artist (`docs/data/music-upload.md`, "Track
-/// metadata"). Gadgetbridge answers a `25/09` at any point because its connection stays open and
-/// its music manager keeps `currentMusicInfo` after the file upload state is cleared, so both
-/// orders are possible; the model starts with the observed one.
+/// metadata"). A `25/09` can be answered at any point while the connection stays open and the
+/// announced track outlives the file-upload state, so both orders are possible; the model starts
+/// with the observed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MusicMetadataTiming {
     /// After the host acknowledged the completed file (`28/07`), the live default.
@@ -531,8 +530,8 @@ pub enum MusicMetadataTiming {
 
 /// What a virtual watch calls the file it stored, which it reports in `25/09` tag `02`.
 ///
-/// Gadgetbridge sends the original display name in `28/02` and matches the request's name against
-/// exactly that (`HuaweiMusicManager.uploadMusicInfo`). The Fit 4 renamed the uploaded file to a
+/// The original display name is sent in `28/02` and a strict client matches the request's name
+/// against exactly that. The Fit 4 renamed the uploaded file to a
 /// UUID (`fetch music` on 2026-11-23 listed `file = <uuid>.mp3`), so a watch can report a name the
 /// host never sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -690,12 +689,12 @@ pub struct SimConfig {
     /// Models the repeated `37/01` DataSync config request (`docs/sim.md`,
     /// [`DataSyncConfigModel`]); `None` sends none.
     pub datasync_config: Option<DataSyncConfigModel>,
-    /// Accepts the Gadgetbridge init-queue experiment's steps.
+    /// Accepts the init-queue experiment's steps.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
     /// records every step as a policy violation and closes the link.
-    /// `docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment".
-    pub experiment_gb_init: bool,
+    /// `docs/fit4-connection-flow.md`, "Init queue experiment".
+    pub experiment_init_queue: bool,
     /// Ends a connection after this many served post-authentication commands unless `1a/05`
     /// arrived on it.
     ///
@@ -708,8 +707,8 @@ pub struct SimConfig {
     pub session_limit: Option<u32>,
     /// One session command the virtual watch never answers, so a client step times out.
     ///
-    /// Models the Fit 4 ignoring a request it does not implement (Gadgetbridge's init chain moves
-    /// on after `initTimeout`). `None` answers everything, the default.
+    /// Models the Fit 4 ignoring a request it does not implement (the init chain moves on after a
+    /// step timeout). `None` answers everything, the default.
     pub ignore_command: Option<(u8, u8)>,
     /// Unsolicited `37/01`/`37/02` pushes injected into every handshake reply batch.
     ///
@@ -750,7 +749,7 @@ impl Default for SimConfig {
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
-            experiment_gb_init: false,
+            experiment_init_queue: false,
             session_limit: None,
             ignore_command: None,
             auth_pushes: None,
@@ -786,7 +785,7 @@ impl std::fmt::Debug for SimConfig {
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
-            .field("experiment_gb_init", &self.experiment_gb_init)
+            .field("experiment_init_queue", &self.experiment_init_queue)
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .field("auth_pushes", &self.auth_pushes)
@@ -875,10 +874,10 @@ impl SimConfig {
         self
     }
 
-    /// Accepts the Gadgetbridge init-queue experiment (see [`SimConfig::experiment_gb_init`]).
+    /// Accepts the init-queue experiment (see [`SimConfig::experiment_init_queue`]).
     #[must_use]
-    pub fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
-        self.experiment_gb_init = gb_init;
+    pub fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
+        self.experiment_init_queue = enabled;
         self
     }
 
@@ -1508,8 +1507,8 @@ impl SimWatch {
         if self.config.datasync_config.is_some() {
             experiment = experiment.with(policy::Experiment::DATASYNC_REPLY);
         }
-        if self.config.experiment_gb_init {
-            experiment = experiment.with(policy::Experiment::GB_INIT);
+        if self.config.experiment_init_queue {
+            experiment = experiment.with(policy::Experiment::INIT_QUEUE);
         }
         match self.config.intent {
             Some(intent) => {
@@ -1603,7 +1602,7 @@ impl SimWatch {
     fn open_envelope(&mut self) -> Result<(), EngineError> {
         if self.cipher.is_some() || !self.config.model.transactions_encrypted() {
             // A plaintext-transaction model keeps the session key but skips the envelope: its
-            // Gadgetbridge coordinator returns `isTransactionCrypted() = false`.
+            // profile sets `transactions_encrypted = false`.
             return Ok(());
         }
         let Some(key) = SessionCredential::session_credential(&self.peer) else {
@@ -1704,8 +1703,7 @@ impl SimWatch {
     /// Routes one decrypted session request to the account reply or an area responder.
     fn answer(&mut self, request: &Message) -> Vec<Message> {
         if request.service == 0x01 && request.command == PHONE_INFO_COMMAND {
-            // The host's `01/10` answer: Gadgetbridge's `GetPhoneInfoRequest` has
-            // `addToResponse = false`, and the watch does not answer it either.
+            // The host's `01/10` answer is not answered either.
             return Vec::new();
         }
         if request.service == DATASYNC_SERVICE && request.command == DATASYNC_CONFIG_COMMAND {
@@ -2009,10 +2007,10 @@ fn insert_pushes(replies: &mut Vec<Message>, index: usize, pushes: Vec<Message>)
     replies.extend(tail);
 }
 
-/// Parses Gadgetbridge's `01/3e` set-up-device-status body when `request` is one.
+/// Parses the `01/3e` set-up-device-status body when `request` is one.
 ///
-/// The layout is `01` = relationship byte, `02` = the watch's name, `03` = `00`
-/// (`DeviceConfig.SetUpDeviceStatusRequest`); only relationship `1` means "main device".
+/// The layout is `01` = relationship byte, `02` = the watch's name, `03` = `00`; only
+/// relationship `1` means "main device".
 fn main_device_declaration(request: &Message) -> Option<(u8, String)> {
     if request.service != 0x01 || request.command != 0x3e {
         return None;

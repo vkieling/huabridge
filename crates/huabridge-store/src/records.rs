@@ -113,7 +113,6 @@ impl DeviceRecord {
 
 /// Outcome of one area run.
 ///
-/// Port of `AreaOutcome` (`crates/huabridge-session/src/fetch.rs`) as it is persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SyncOutcome {
@@ -822,10 +821,6 @@ impl Database {
 
     /// Stores per-minute activity samples; returns the number of rows written.
     ///
-    /// Port of the sample fields read by `HuaweiActivityReader.stepRecords`
-    /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); the table shape follows
-    /// `docs/data/activity.md`.
-    ///
     /// # Errors
     ///
     /// [`RecordError::Sqlite`].
@@ -889,9 +884,6 @@ impl Database {
     /// spans there, but it never deletes periods outside that span. The watch's record index is
     /// window-relative (the same index names a different night in a narrower window), so keying the
     /// delete by index alone would erase history when the desktop re-reads only the last 36 hours.
-    /// Port of `HuaweiActivityReader.parseSleepContainer`
-    /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), shaped by
-    /// `docs/data/sleep.md`.
     ///
     /// # Errors
     ///
@@ -1257,9 +1249,6 @@ impl Database {
 
     /// Replaces the GPS points of one workout. An empty list is a no-op, never a delete.
     ///
-    /// Port of `HuaweiFileParsers.parseGPS`
-    /// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`) for the fields
-    /// `docs/data/files.md` documents.
     ///
     /// # Errors
     ///
@@ -1356,9 +1345,7 @@ impl Database {
     /// Writes a raw protocol file next to the database and records where it came from.
     ///
     /// The file name is its SHA-256, so fetching the same bytes twice keeps one file even when the
-    /// watch reports it under a new name. Port of the `raw/` directory layout in
-    /// `SampleStore.swift` (`macos/Sources/HuaweiFitCLI/SampleStore.swift`) and
-    /// `docs/data/samples.md`.
+    /// watch reports it under a new name. See `docs/data/samples.md`.
     ///
     /// # Errors
     ///
@@ -1460,8 +1447,7 @@ impl Database {
 
     /// Stores P2P dictionary records for one class.
     ///
-    /// Port of `HuaweiP2PReader.read`'s output shape
-    /// (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`) and `docs/data/p2p.md`. Times stay
+    /// Times stay
     /// in the frame's millisecond unit.
     ///
     /// # Errors
@@ -1747,9 +1733,8 @@ impl Database {
     /// Basic-sleep nights between two night dates, oldest first.
     ///
     /// A period belongs to the night of `date(start - 12h)`, so a night that crosses midnight is
-    /// one entry. Only the two type codes Gadgetbridge names as sleep (`0x06` light, `0x07` deep)
-    /// contribute: `HuaweiSampleProvider.normalizeType`
-    /// (`devices/huawei/HuaweiSampleProvider.java`) normalises every other code to
+    /// one entry. Only the two type codes named as sleep (`0x06` light, `0x07` deep) contribute:
+    /// every other code is normalised to
     /// `ActivityKind.UNKNOWN`, so the Fit 4's daytime 1/2/3 periods are not nights
     /// (`docs/data/fit4-observed.md` quirk 5). The raw periods stay in `sleep_periods` for
     /// inspection; this query and `day_summary` ignore them.

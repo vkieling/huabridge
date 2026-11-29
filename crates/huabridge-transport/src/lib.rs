@@ -60,9 +60,6 @@ pub enum TransportError {
 
 /// One open, byte-oriented link to a watch.
 ///
-/// Port of `HuaweiByteTransport` (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`),
-/// adapted to async: `read` returns `None` when the link is closed, while a deadline maps to
-/// [`TransportError::Timeout`].
 pub trait Transport: Send {
     /// Writes all bytes to the link.
     fn write<'a>(

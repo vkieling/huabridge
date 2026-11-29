@@ -35,7 +35,6 @@ enum SecondPage {
     AckWithoutData,
 }
 
-/// Port of `P2PScript`: answers the ping, one data page per class, then the scripted second page.
 struct P2pScript {
     second_page: SecondPage,
     pages: BTreeMap<u32, u32>,

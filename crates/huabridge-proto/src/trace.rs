@@ -1,7 +1,5 @@
 //! Redacted wire trace: tags, lengths and JSON key names only.
 //!
-//! Port of `HuaweiTrace` (`macos/Sources/HuaweiWatchCore/HuaweiTrace.swift`) and the trace
-//! rules in `AGENTS.md`: `HUABRIDGE_TRACE=1` enables it, and values never leave the process.
 
 use serde_json::Value;
 use tracing::debug;
@@ -35,8 +33,6 @@ pub struct TraceEvent {
 
 /// True when `HUABRIDGE_TRACE=1` (or the pre-rename `HUAWEI_FIT_TRACE=1`) is set.
 ///
-/// Port of `HuaweiTrace.enabled`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTrace.swift`).
 pub fn enabled() -> bool {
     huabridge_config::env::var(TRACE_ENV, TRACE_ENV_LEGACY)
         .is_some_and(|value| value.as_encoded_bytes() == b"1")
@@ -44,9 +40,6 @@ pub fn enabled() -> bool {
 
 /// Builds a redacted event for one message.
 ///
-/// Port of `HuaweiTrace.log(_:_:_:_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTrace.swift`). The Swift signature gets the direction
-/// from its first argument; the Rust model carries it in the event instead of the `Message`.
 pub fn summarize(direction: Direction, message: &Message) -> TraceEvent {
     let mut tags = Vec::new();
     let mut json_keys = Vec::new();
@@ -97,8 +90,6 @@ pub fn emit(direction: Direction, message: &Message) {
 
 /// Formats an event exactly like the Swift `[trace]` line.
 ///
-/// Port of the string assembly in `HuaweiTrace.log`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTrace.swift`).
 pub fn format(event: &TraceEvent) -> String {
     let mut line = format!(
         "[trace] {} {:02x}/{:02x} len={}",
@@ -127,8 +118,7 @@ pub fn format(event: &TraceEvent) -> String {
 
 /// Collects key names from a JSON object TLV value, stripping trailing NUL padding.
 ///
-/// Port of `HuaweiTrace.jsonShape` and `describe`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTrace.swift`). Invalid JSON yields no keys.
+/// Invalid JSON yields no keys.
 fn json_keys_of(value: &[u8]) -> Option<Vec<String>> {
     if value.first() != Some(&b'{') {
         return None;

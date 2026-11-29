@@ -1,9 +1,8 @@
 //! Watchface activation and deletion over `27/03`.
 //!
-//! Port of `HuaweiWatchfaceManager.setWatchface` and `deleteWatchface`
-//! (`service/devices/huawei/HuaweiWatchfaceManager.java`): read the installed faces, send exactly
-//! one `Watchface.WatchfaceOperation.Request` for the selected file name and version, then re-read
-//! `27/02` to observe the effect. Gadgetbridge never protects a factory face; this client refuses
+//! Reads the installed faces, sends exactly one `Watchface.WatchfaceOperation.Request` for the
+//! selected file name and version, then re-reads `27/02` to observe the effect. A factory face is
+//! never protected by the watch itself; this client refuses
 //! a factory delete and a delete of the current face before anything is sent, and refuses an
 //! activation of the face that is already active as a no-op.
 //!
@@ -61,8 +60,7 @@ pub struct WatchfaceManageOutcome {
     pub file_name: String,
     /// The watch's version string for the face.
     pub version: String,
-    /// True when the watch answered the operation (any `7f` or an empty TLV, as Gadgetbridge
-    /// accepts).
+    /// True when the watch answered the operation (any `7f` or an empty TLV).
     pub acknowledged: bool,
     /// The watch's `0x7f` code, when it sent one. `0` and `100000` are both acknowledgements; the
     /// re-read decides whether the operation was applied.
@@ -154,8 +152,8 @@ pub enum WatchfaceManageError {
     /// The watch answered but the re-read list shows the operation was not applied.
     ///
     /// The reply code is not trusted on its own: the Fit 4 answers a successful activation with
-    /// `7f = 0`, and Gadgetbridge's manager always re-reads `27/02`. The post-operation list is
-    /// carried here so the desktop can still cache the watch's real state.
+    /// `7f = 0`, so `27/02` is always re-read. The post-operation list is carried here so the
+    /// desktop can still cache the watch's real state.
     #[error(
         "The watch did not apply the {operation} operation ({result}). The list shows no change; read the watchfaces again to see the watch's current state."
     )]
@@ -269,8 +267,8 @@ pub async fn manage(
                 .ignore_unsolicited(),
         )
         .await?;
-    // Gadgetbridge does not parse this reply and always re-reads `27/02`, so neither the code nor
-    // a malformed TLV decides the outcome. Keep the code for the message and read the list once.
+    // This reply has no documented body and `27/02` is always re-read, so neither the code nor a
+    // malformed TLV decides the outcome. Keep the code for the message and read the list once.
     let result_code = match watchface::parse_operation_reply(&reply.payload) {
         Ok(reply) => reply.result_code,
         Err(error) => {

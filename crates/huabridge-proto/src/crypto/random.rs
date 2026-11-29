@@ -1,10 +1,5 @@
 //! Operating-system random bytes behind a testable trait.
 //!
-//! Port of `HuaweiSecureRandom.bytes(count:)`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-//! `HuaweiCrypto.generateNonce` and `HuaweiCrypto.initializationVector`
-//! (`devices/huawei/HuaweiCrypto.java`).
-//!
 //! Every crypto function that needs randomness takes a [`SecureRandom`] argument. The Swift
 //! reference does the same through the `random:` seam on `HuaweiTransactionCrypto.nextIV` and
 //! `HuaweiEnvelopeCipher.init`; the default is always the operating-system source. Tests inject a
@@ -18,9 +13,6 @@ use thiserror::Error;
 
 /// A random source could not provide bytes.
 ///
-/// Port of the `unsupported("secure random number generation failed")` branch of
-/// `HuaweiSecureRandom.bytes(count:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RandomError {
     /// The platform random generator reported a failure.
@@ -68,8 +60,6 @@ pub trait SecureRandom: Send + Sync {
 
 /// Operating-system randomness.
 ///
-/// Port of `HuaweiSecureRandom.bytes(count:)` (SecRandomCopyBytes) and of Java's
-/// `SecureRandom.nextBytes` in `HuaweiCrypto.generateNonce`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsRandom;
 

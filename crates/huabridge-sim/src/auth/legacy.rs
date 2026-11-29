@@ -1,10 +1,5 @@
 //! Legacy `01/13` digest peer.
 //!
-//! Port of the `(0x13, .awaitingAuthentication)`, `(0x0f, .awaitingBondParameters)` and
-//! `(0x0e, .awaitingBond)` branches of `MockHuaweiWatch` (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`);
-//! spec: `HuaweiLegacyAuthentication.directDigest` (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`)
-//! and `HuaweiCrypto.computeDigest` (`devices/huawei/HuaweiCrypto.java`).
-//!
 //! The legacy path is used by support type `0x00`. The watch proves the client challenge with a
 //! double HMAC over the digest secret, then accepts the bond request encrypted with the
 //! address-derived bond key (`HuaweiAuthenticationExchanges.bondRequestPayload`, auth mode `0`).
@@ -102,9 +97,6 @@ impl LegacyPeer {
 
     /// Answers `01/13` with the double-HMAC response proof.
     ///
-    /// Port of the `(0x13, .awaitingAuthentication)` branch of `MockHuaweiWatch.receive`
-    /// (`Support/MockWatch.swift`): tags `01` and `02` in that order, a 32-byte challenge and an
-    /// 18-byte nonce field `[0x00, authVersion, clientNonce]`.
     fn handle_auth(&mut self, request: &Message) -> Result<Vec<Message>, SimError> {
         if self.state == PeerState::Rejected {
             return Err(SimError::CommandOutOfOrder);

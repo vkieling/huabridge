@@ -46,7 +46,7 @@ pub const DEFAULT_MAX_RECORDS: u64 = 2_000;
 
 /// `doctor`: platform and controller state, no connection.
 ///
-/// Port of the `doctor` case. The simulator reports itself instead of a macOS controller.
+/// The simulator reports itself instead of a macOS controller.
 ///
 /// # Errors
 ///
@@ -105,7 +105,6 @@ pub async fn doctor(backend: &Backend, json: bool) -> Result<(), CliError> {
 
 /// `devices`: the paired-device list.
 ///
-/// Port of the `devices` case, including the empty-list sentence.
 ///
 /// # Errors
 ///
@@ -133,7 +132,7 @@ pub async fn devices(backend: &Backend, json: bool) -> Result<(), CliError> {
 
 /// `scan`: one bounded inquiry.
 ///
-/// Port of the `scan` case. The helper reports no separate timeout flag, so `scanTimedOut` is
+/// The helper reports no separate timeout flag, so `scanTimedOut` is
 /// `false` on a successful inquiry.
 ///
 /// # Errors
@@ -163,7 +162,7 @@ pub async fn scan(backend: &Backend, timeout: Duration, json: bool) -> Result<()
 
 /// `services`: SDP only, no RFCOMM data channel.
 ///
-/// Port of the `services` case. The address is echoed in the JSON (Swift does) but never written
+/// The address is echoed in the JSON (Swift does) but never written
 /// to stderr or a sample file.
 ///
 /// # Errors
@@ -213,9 +212,7 @@ pub async fn services(backend: &Backend, verbose: bool, json: bool) -> Result<()
 
 /// `probe`: exactly one unencrypted `01/01` request, with an optional capture.
 ///
-/// Port of the `probe` case and `BluetoothClient.probe`: one link-parameters request, CRC-checked
-/// by the frame decoder, an optional new-file capture of the raw reply bytes, and no
-/// authentication. `--capture` never overwrites.
+/// `--capture` never overwrites.
 ///
 /// # Errors
 ///
@@ -309,7 +306,7 @@ pub async fn probe(
 
 /// `diagnose`: what macOS already knows plus the stored-credential state.
 ///
-/// Port of the `diagnose` case and `credentialState(address:)`. Like Swift, the plain result is
+/// Like Swift, the plain result is
 /// always JSON; `--json` changes nothing there.
 ///
 /// With `--report` the command also queries SDP and, when a verified credential exists, opens
@@ -409,7 +406,7 @@ async fn report_session(
 /// `pair`: one same-account attempt, plus one stale-pairing recovery, with the on-watch prompt
 /// warning first.
 ///
-/// Port of the `pair` case and `PairingClient.pairSameAccount`. The confirmation flag is checked
+/// The confirmation flag is checked
 /// before any account or transport work. When the watch rejects a verified credential, the shared
 /// recovery backs the record up, retires it and does one first bind; every other failure stands.
 ///
@@ -501,7 +498,7 @@ pub struct FetchArgs {
 
 /// `fetch`: one authenticated connection per area and a sample run directory.
 ///
-/// Port of the `fetch` case, with the Rust runner opening one read-only session per area. The
+/// The
 /// credential is checked before a session or a run directory is created, so a fetch without a
 /// stored credential fails instead of writing an empty sample set.
 ///
@@ -1270,8 +1267,7 @@ fn file_stem(name: &str) -> String {
 
 /// `credentials status`.
 ///
-/// Port of the `status` half of `CLI.runCredentials`
-/// (`macos/Sources/HuaweiFitCLI/CommandLine.swift`). The Swift-only `migrate` action (Keychain
+/// The Swift-only `migrate` action (Keychain
 /// import) was removed with the Swift CLI; the file store is the only credential source now.
 ///
 /// # Errors
@@ -1317,7 +1313,7 @@ pub fn credentials(action: &str, device: Option<&str>, json: bool) -> Result<(),
 
 /// `account status`: the configured account id, masked.
 ///
-/// Port of `CLI.runAccount`. A missing key is `configured: false`, exit 0; an invalid key is an
+/// A missing key is `configured: false`, exit 0; an invalid key is an
 /// error, as in Swift.
 ///
 /// # Errors
@@ -1366,7 +1362,7 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
 ///
 /// Reads, pairing and connecting stay available. A verified model writes as before. An
 /// experimental model writes only after the caller passes `--experimental-ok`, which is the CLI's
-/// one-time-per-operation acknowledgement that the watch is running Watch Fit 4 behaviour without
+/// one-time-per-operation acknowledgement that the watch runs a verified model's behaviour without
 /// its own trace. An unverified model never writes. The desktop backend applies the same matrix
 /// (`AppState::require_write_support`).
 fn require_write_support(profile: &DeviceProfile, experimental_ok: bool) -> Result<(), CliError> {
@@ -1409,7 +1405,7 @@ fn gate_write_support(
         Support::Verified => Ok(()),
         Support::Experimental if experimental_ok => Ok(()),
         Support::Experimental => Err(CliError::failure(format!(
-            "Experimental support: {display_name} hasn't been tested with this app; it uses Watch \
+            "Experimental support: {display_name} hasn't been tested with this app; it uses a \
              Fit 4 behaviour. Re-run with --experimental-ok to continue."
         ))),
         Support::Unverified => Err(CliError::failure(reason.map(str::to_owned).unwrap_or_else(
@@ -1536,8 +1532,6 @@ async fn resolved_device_name(backend: &Backend) -> String {
 }
 
 /// Parses `--since`/`--until`: a day offset, ISO 8601, or `YYYY-MM-DD` in the local time zone.
-///
-/// Port of `CLI.parseDate` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`).
 ///
 /// # Errors
 ///

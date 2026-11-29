@@ -1,10 +1,5 @@
 //! Security negotiation and encrypted-envelope codecs.
 //!
-//! Port of `HuaweiSecurityNegotiation` and `HuaweiAuthenticationPathSelector`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`) and of the DeviceStatus part of
-//! `HuaweiAuthenticationExchanges` (`HuaweiAuthenticationExchanges.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` (`SecurityNegotiation`) and
-//! `service/devices/huawei/requests/{GetSecurityNegotiationRequest,GetDeviceStatusRequest}.java`.
 
 use std::fmt;
 
@@ -24,8 +19,7 @@ pub const DEVICE_STATUS_COMMAND: u8 = 0x16;
 
 /// Error produced by the security codecs.
 ///
-/// Port of `HuaweiAuthenticationError` and `HuaweiAuthenticationExchangeError`
-/// (`HuaweiAuthentication.swift`, `HuaweiAuthenticationExchanges.swift`). The variants keep the
+/// The variants keep the
 /// Swift case names so fixture `kind` values can be asserted directly.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SecurityError {
@@ -38,7 +32,7 @@ pub enum SecurityError {
     /// A DeviceStatus or other authentication-exchange packet has an unexpected shape.
     #[error("Malformed Huawei authentication exchange: {0}")]
     MalformedPacket(String),
-    /// Gadgetbridge only accepts the DeviceStatus values 0 and 1.
+    /// Only the DeviceStatus values 0 and 1 are accepted.
     #[error("Huawei DeviceStatus returned unrecognized value 0x{0:02x}.")]
     AmbiguousDeviceStatus(u8),
     /// The link parameters advertised a support type this implementation does not know.
@@ -51,11 +45,11 @@ pub enum SecurityError {
 
 /// The security negotiation reply (`01/33`).
 ///
-/// Port of `HuaweiSecurityNegotiationResult` (`HuaweiAuthentication.swift`). The response nonce is
+/// The response nonce is
 /// key material: `Debug` reports its length only and the buffer is zeroed when dropped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecurityNegotiationResult {
-    /// Gadgetbridge's `authType`; `-1` when the reply carried none of tags `01`/`02`/`7f`.
+    /// The negotiated `authType`; `-1` when the reply carried none of tags `01`/`02`/`7f`.
     pub negotiated_auth_type: i32,
     response_nonce: Option<Vec<u8>>,
 }
@@ -96,9 +90,6 @@ impl Drop for SecurityNegotiationResult {
 
 /// Builds the `01/33` security negotiation request payload.
 ///
-/// Port of `HuaweiSecurityNegotiation.requestPayload(authMode:deviceUUID:phoneModel:encryptionMethod:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-/// `devices/huawei/packets/DeviceConfig.java` (`SecurityNegotiation.Request`).
 #[must_use]
 pub fn negotiation_request_payload(
     auth_mode: u8,
@@ -124,10 +115,6 @@ pub fn negotiation_request_payload(
 }
 
 /// Parses the `01/33` negotiation reply.
-///
-/// Port of `HuaweiSecurityNegotiation.parseResponse(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-/// `devices/huawei/packets/DeviceConfig.java` (`SecurityNegotiation.Response.parseTlv`).
 ///
 /// Tag `02` is the negotiated auth type; tag `01` = `04` XORs it by four (the HiChain3 rule), and
 /// tag `7f` overrides both.
@@ -166,7 +153,7 @@ pub fn parse_negotiation_response(
 
 /// Authentication path selected from the support type and the negotiation reply.
 ///
-/// Port of `HuaweiAuthenticationPath` (`HuaweiAuthentication.swift`). `as_str` returns the Swift
+/// `as_str` returns the Swift
 /// `rawValue`, which the fixtures use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthenticationPath {
@@ -190,11 +177,10 @@ impl AuthenticationPath {
     }
 }
 
-/// Classifies Gadgetbridge's dispatch choice.
+/// Classifies the dispatch choice.
 ///
-/// Port of `HuaweiAuthenticationPathSelector.select(deviceSupportType:negotiatedAuthType:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`). A support type of `0x00` is the
-/// legacy path; `0x01`–`0x04` require a negotiated type and map through Gadgetbridge's HiChain3
+/// A support type of `0x00` is the legacy path; `0x01`–`0x04` require a negotiated type and map
+/// through the HiChain3
 /// XOR rule.
 pub fn select_authentication_path(
     device_support_type: u8,
@@ -225,8 +211,6 @@ pub fn select_authentication_path(
 
 /// The `01/16` DeviceStatus request payload.
 ///
-/// Port of `HuaweiAuthenticationExchanges.deviceStatusRequestPayload()`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthenticationExchanges.swift`).
 #[must_use]
 pub fn device_status_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -234,10 +218,9 @@ pub fn device_status_request_payload() -> Vec<u8> {
 
 /// Assessment of the `01/16` DeviceStatus reply.
 ///
-/// Port of `HuaweiDeviceStatusAssessment` (`HuaweiAuthenticationExchanges.swift`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceStatusAssessment {
-    /// No status TLV: Gadgetbridge treats it as -1 and continues authentication.
+    /// No status TLV: it is read as -1 and authentication continues.
     NotReported,
     /// The watch reported one of the two continuation values, 0 or 1.
     Reported(u8),
@@ -256,9 +239,7 @@ impl DeviceStatusAssessment {
 
 /// Parses the `01/16` DeviceStatus reply.
 ///
-/// Port of `HuaweiAuthenticationExchanges.parseDeviceStatus(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthenticationExchanges.swift`); spec:
-/// `service/devices/huawei/requests/GetDeviceStatusRequest.java`. Only the documented continuation
+/// Only the documented continuation
 /// values 0 and 1 are accepted; their semantics are deliberately not inferred.
 pub fn parse_device_status(payload: &[u8]) -> Result<DeviceStatusAssessment, SecurityError> {
     let tlv =
@@ -285,8 +266,6 @@ pub fn parse_device_status(payload: &[u8]) -> Result<DeviceStatusAssessment, Sec
 
 /// Returns one tag's value, rejecting duplicates.
 ///
-/// Port of `HuaweiSecurityNegotiation.uniqueValue(_:in:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`).
 fn unique_value(tlv: &Tlv, tag: u8) -> Result<Option<&[u8]>, SecurityError> {
     let mut values = tlv.all(tag);
     let first = values.next();
@@ -313,7 +292,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn request_mode_four_matches_the_gadgetbridge_layout() {
+    fn request_mode_four_matches_the_documented_layout() {
         // DeviceConfig.SecurityNegotiation.Request; codec.security-negotiation fixture.
         assert_eq!(
             negotiation_request_payload(0x04, &[0xaa, 0xbb], "Mac", Some(0x01)),
@@ -347,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn path_selector_follows_gadgetbridges_dispatch() {
+    fn path_selector_follows_the_documented_dispatch() {
         // HuaweiAuthenticationPathSelector.select.
         assert_eq!(
             select_authentication_path(0x00, None),

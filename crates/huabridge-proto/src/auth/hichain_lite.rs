@@ -1,11 +1,5 @@
 //! HiChain Lite authentication (device support types `0x01`–`0x03`).
 //!
-//! Port of the HiChain Lite branch of `HuaweiAuthenticationCoordinator.authenticate`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiPairingCoordinator.swift`) and of
-//! `HuaweiLegacyAuthentication.makeExchange` for auth mode `0x02`
-//! (`HuaweiAuthentication.swift`); spec: `devices/huawei/HuaweiCrypto.java`,
-//! `service/devices/huawei/requests/{GetPincodeRequest,GetAuthRequest,GetBondParamsRequest,GetBondRequest}.java`.
-//!
 //! The sequence is `01/2c` (PIN, unless auth version 2), `01/13` (challenge), `01/0f` (bond
 //! parameters) and `01/0e` (bond). The flow is sans-IO; session-1 feeds the replies.
 
@@ -77,8 +71,7 @@ enum LiteStep {
 
 /// Sans-IO HiChain Lite flow.
 ///
-/// Port of `HuaweiAuthenticationCoordinator.authenticateHiChainLite`
-/// (`HuaweiPairingCoordinator.swift`). The caller supplies the parsed link parameters, the already
+/// The caller supplies the parsed link parameters, the already
 /// validated client identity bytes and the stored credential. A first bind without a credential
 /// draws a fresh 16-byte one, as `resolveCredential` does.
 pub struct LiteFlow<'a> {
@@ -100,9 +93,6 @@ pub struct LiteFlow<'a> {
 impl<'a> LiteFlow<'a> {
     /// Resolves the credential and prepares the first request.
     ///
-    /// Port of the guards in `authenticateHiChainLite`: support type `0x04` is rejected, auth
-    /// version 2 uses the credential instead of a PIN, and every other version starts with the
-    /// PIN request.
     ///
     /// # Errors
     ///

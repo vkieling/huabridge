@@ -66,7 +66,7 @@ describe("model support", () => {
 
   it("uses the exact warning sentence and names the runbook", () => {
     expect(experimentalWarning("Huawei Watch Fit 3")).toBe(
-      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?",
+      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses a verified model's protocol behaviour. Continue?",
     );
     expect(EXPERIMENTAL_DETAIL).toContain("docs/devices/verification.md");
   });

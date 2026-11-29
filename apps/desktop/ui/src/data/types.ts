@@ -327,7 +327,7 @@ export interface DayDetail {
 
 /* ------------------------------------------------------------------- sleep */
 
-/** A named or raw sleep stage code. Gadgetbridge names 6 (light) and 7 (deep) only. */
+/** A named or raw sleep stage code. Only 6 (light) and 7 (deep) are named. */
 export interface SleepStageRun {
   start: IsoInstant;
   end: IsoInstant;
@@ -393,7 +393,7 @@ export interface WorkoutSummary {
   minHeartRate: number | null;
   /** Seconds per kilometre for distance sports, else null. */
   paceSecondsPerKm: number | null;
-  /** Derived from `maxMET` (maxMET × 3.5 ÷ 65536), as Gadgetbridge does. */
+  /** Derived from `maxMET` (maxMET × 3.5 ÷ 65536). */
   vo2Max: number | null;
   maxMet: number | null;
   load: number | null;
@@ -559,8 +559,7 @@ export interface WatchAppInfo {
 export interface MusicTrackInfo {
   /**
    * Index the watch assigned the track, and the music id a delete sends (the `25/05` tag `04`
-   * value Gadgetbridge passes to `GBDeviceMusic` and back in `25/08` tag `04`). A track without
-   * one cannot be selected for deletion.
+   * value goes back in `25/08` tag `04`). A track without one cannot be selected for deletion.
    */
   index: number | null;
   title: string;

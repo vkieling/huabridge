@@ -118,7 +118,7 @@
         "output" : {
           "bitmap" : 0,
           "fileSize" : 0,
-          "note" : "only version 3 is parsed by Gadgetbridge",
+          "note" : "only version 3 is parsed",
           "version" : 2
         }
       },

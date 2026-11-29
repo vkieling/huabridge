@@ -1,12 +1,5 @@
 //! Digest secrets, legacy direct digest, HiChain Lite digest and bond-key derivation.
 //!
-//! Port of `HuaweiTransactionCrypto.digestSecret`/`deriveBondEncryptionKey`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`) and
-//! `HuaweiLegacyAuthentication.directDigest`/`hiChainLiteDigest`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-//! `HuaweiCrypto.getDigestSecret`/`computeDigest`/`computeDigestHiChainLite`/`createSecretKey`
-//! (`devices/huawei/HuaweiCrypto.java`).
-//!
 //! These functions only produce or derive key material. They never log it.
 
 use std::fmt::Write as _;
@@ -68,9 +61,7 @@ impl std::fmt::Debug for DigestMaterial {
 
 /// The 16-byte digest secret for an authentication version.
 ///
-/// Port of `HuaweiTransactionCrypto.digestSecret(for:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`); spec:
-/// `HuaweiCrypto.getDigestSecret` (`devices/huawei/HuaweiCrypto.java`). Versions 1 and 4 share the
+/// Versions 1 and 4 share the
 /// first secret because Honor Health still reports version 4 with the v1 digest.
 ///
 /// # Errors
@@ -99,10 +90,6 @@ pub fn digest_secret(auth_version: u8) -> Result<[u8; DIGEST_SECRET_LENGTH], Dig
 
 /// Legacy (unauthenticated) challenge/response digest.
 ///
-/// Port of `HuaweiLegacyAuthentication.directDigest(message:nonce:authVersion:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-/// `HuaweiCrypto.computeDigest` (`devices/huawei/HuaweiCrypto.java`).
-///
 /// # Errors
 ///
 /// [`DigestError::UnsupportedAuthenticationVersion`] or an unreachable HMAC failure.
@@ -125,10 +112,6 @@ pub fn direct_digest(
 }
 
 /// HiChain Lite challenge/response digest for authentication versions other than 2.
-///
-/// Port of `HuaweiLegacyAuthentication.hiChainLiteDigest(message:key:nonce:authVersion:authAlgorithm:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-/// `HuaweiCrypto.computeDigestHiChainLite` (`devices/huawei/HuaweiCrypto.java`).
 ///
 /// The credential is hashed as its uppercase hex text, and the digest secret is XORed with that
 /// hash. Algorithm `0x01` uses PBKDF2-HMAC-SHA256 (1000 rounds) over the uppercase hex text of the
@@ -177,11 +160,6 @@ pub fn hi_chain_lite_digest(
 
 /// HiChain Lite authentication-version-2 challenge/response digest.
 ///
-/// Port of the `authVersion == 0x02` branch of `HuaweiLegacyAuthentication.makeExchange`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-/// the `authVersion == 0x02` branch of `HuaweiCrypto.digestChallenge`/`digestResponse`
-/// (`devices/huawei/HuaweiCrypto.java`).
-///
 /// This branch HMACs with `secret_key || message` as the key and never derives a first key; the
 /// credential itself is the transaction key.
 ///
@@ -199,10 +177,6 @@ pub fn hi_chain_lite_v2_proof(
 }
 
 /// Derives the legacy/Lite bond encryption key for a Bluetooth address.
-///
-/// Port of `HuaweiTransactionCrypto.deriveBondEncryptionKey(authVersion:bluetoothAddress:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`); spec:
-/// `HuaweiCrypto.createSecretKey` (`devices/huawei/HuaweiCrypto.java`).
 ///
 /// The Swift reference removes `:` and `-`, uppercases the address and requires exactly twelve
 /// hex digits; Java only removes `:` and does not uppercase, so a lowercase address derives a

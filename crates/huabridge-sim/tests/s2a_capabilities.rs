@@ -144,7 +144,7 @@ fn unadvertised_services_are_omitted_from_the_command_reply() {
     let dataset = dataset(11);
     let mut responder = CapabilitiesResponder::new(dataset);
     let mut ctx = context(false);
-    // Request 0x03 (contacts, absent) and 0x28 (only mentioned in Gadgetbridge comments).
+    // Request 0x03 (contacts, absent) and 0x28 (documented only as a comment).
     let entries = Tlv::encode(&[
         huabridge_proto::tlv::TlvField::new(0x02, [0x03]),
         huabridge_proto::tlv::TlvField::new(0x03, [0x01, 0x03, 0x04]),

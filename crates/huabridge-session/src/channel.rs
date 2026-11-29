@@ -1,9 +1,6 @@
 //! Byte-framed request/response channel and the transaction-envelope layer above it.
 //!
-//! Port of `HuaweiCommandSession` and `HuaweiEncryptedCommandSession`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`,
-//! `HuaweiEncryptedCommandSession.swift`) plus the data-channel decryption rule of
-//! `HuaweiDataChannel` (`HuaweiDataChannel.swift`). The channel depends only on the
+//! The channel depends only on the
 //! [`Transport`] trait, so the simulator, the Swift helper and a real RFCOMM link all behave the
 //! same way.
 //!
@@ -21,15 +18,15 @@
 //! - A main-device experiment session answers a watch-initiated `01/10` phone-info request from
 //!   inside a wait ([`Channel::answer_watch_request`]); the answer is never the reply the caller
 //!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike. The
-//!   Gadgetbridge-init experiment carries the same declaration, so it answers and skips the same
+//!   init-queue experiment carries the same declaration, so it answers and skips the same
 //!   messages.
 //! - [`Channel::try_request`] and [`EncryptedChannel::try_request`] are the experiments' variant
 //!   of a request: a failure (a step timeout in particular) does not close the channel, because
-//!   Gadgetbridge's init chain moves on after `initTimeout` and keeps the link up.
+//!   the init chain moves on after a step timeout and keeps the link up.
 //! - Every watch-initiated `37/01` DataSync config request is decoded and traced (package names,
 //!   config ids, actions and data lengths only). With the user-approved
-//!   [`policy::Experiment::DATASYNC_REPLY`] experiment the same hook answers it, as Gadgetbridge
-//!   does for its feature-manager package or with the generic success acknowledgement
+//!   [`policy::Experiment::DATASYNC_REPLY`] experiment the same hook answers it, for the
+//!   feature-manager package or with the generic success acknowledgement
 //!   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
 
 use std::collections::VecDeque;
@@ -51,23 +48,18 @@ use huabridge_transport::{DynTransport, Transport, TransportError, boxed};
 
 /// Slice size before `01/01` negotiates the watch's own value.
 ///
-/// Port of the `sliceSize` default of `HuaweiCommandSession.init` (244, the Swift CLI's default).
 pub const DEFAULT_SLICE_SIZE: u16 = 244;
 
 /// Decoded messages one read may deliver before the session stops.
 ///
-/// Port of the `messages.count <= 64` guard in `HuaweiCommandSession.request`.
 pub const MAX_MESSAGES_PER_READ: usize = 64;
 
 /// Unmatched messages one request may skip before the session stops.
 ///
-/// Port of the `discardedStaleResponses <= 64` guard in `HuaweiCommandSession.request`.
 pub const MAX_UNMATCHED_MESSAGES: usize = 64;
 
 /// The channel failed; the session is closed and unusable afterwards.
 ///
-/// Port of `HuaweiCommandSessionError` (`HuaweiCommandSession.swift`) with the transport and frame
-/// errors the Rust boundary adds.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum ChannelError {
     /// No reply arrived before the deadline, or the link ended while a reply was outstanding.
@@ -144,7 +136,7 @@ pub enum ChannelError {
 
 /// Decides whether a reply is the one the request waits for.
 ///
-/// Port of the `responseMatcher` closure of `HuaweiCommandSession.request`. HiChain uses it to
+/// HiChain uses it to
 /// match the protocol step, not just the service/command.
 pub trait ResponseMatcher: Sync {
     /// `true` when `message` answers the request.
@@ -192,8 +184,6 @@ where
 
 /// One outgoing request.
 ///
-/// Port of the argument list of `HuaweiCommandSession.request`; the builder keeps the call sites
-/// readable and the channel free of a seven-argument function.
 #[derive(Clone)]
 pub struct Request<'a> {
     service: u8,
@@ -243,7 +233,6 @@ impl<'a> Request<'a> {
 
     /// Skips every unsolicited message while waiting, not only the always-ignorable two.
     ///
-    /// Port of the `ignoreUnsolicited` argument of `HuaweiCommandSession.request`.
     #[must_use]
     pub fn ignore_unsolicited(mut self) -> Self {
         self.ignore_unsolicited = true;
@@ -267,7 +256,7 @@ impl std::fmt::Debug for Request<'_> {
 
 /// One-request-at-a-time framing, response routing and deadline handling.
 ///
-/// Port of `HuaweiCommandSession`. The transport is owned; dropping the channel drops it.
+/// The transport is owned; dropping the channel drops it.
 pub struct Channel {
     transport: DynTransport,
     decoder: FrameDecoder,
@@ -287,8 +276,8 @@ pub struct Channel {
     closed: bool,
     min_request_interval: Duration,
     last_send: Option<Instant>,
-    /// Whether the model seals post-authentication payloads (Gadgetbridge
-    /// `areTransactionsCrypted`). Set by [`EncryptedChannel::set_transactions_encrypted`].
+    /// Whether the model seals post-authentication payloads. Set by
+    /// [`EncryptedChannel::set_transactions_encrypted`].
     transactions_encrypted: bool,
 }
 
@@ -384,8 +373,7 @@ impl Channel {
 
     /// Enables or disables sealing post-authentication payloads.
     ///
-    /// Port of `HuaweiSupportProvider.setParamsProvider`'s `transactionsCrypted` decision:
-    /// `HuaweiCoordinator.isTransactionCrypted()` unless the user forces the other value. The
+    /// The
     /// channel's own watch-request answers (`01/10`, `37/01`) follow the same switch.
     pub fn set_transactions_encrypted(&mut self, encrypted: bool) {
         self.transactions_encrypted = encrypted;
@@ -518,7 +506,6 @@ impl Channel {
 
     /// Sets the negotiated slice size.
     ///
-    /// Port of `HuaweiCommandSession.setSliceSize`.
     ///
     /// # Errors
     ///
@@ -536,21 +523,18 @@ impl Channel {
 
     /// Lets data sessions repeat a service/command (`07/0B` per record index).
     ///
-    /// Port of `HuaweiCommandSession.allowsRepeatedRequests`; pairing keeps the strict default.
     pub fn set_allows_repeated_requests(&mut self, allows: bool) {
         self.allows_repeated_requests = allows;
     }
 
     /// Skips unmatched pushes instead of stopping, as read-only sessions need.
     ///
-    /// Port of `HuaweiCommandSession.ignoresUnhandledPushes`.
     pub fn set_ignores_unhandled_pushes(&mut self, ignores: bool) {
         self.ignores_unhandled_pushes = ignores;
     }
 
     /// Sends one request and waits for its reply.
     ///
-    /// Port of `HuaweiCommandSession.request`.
     ///
     /// # Errors
     ///
@@ -568,9 +552,9 @@ impl Channel {
     }
     /// Sends one request and waits for its reply, without closing the channel on failure.
     ///
-    /// The user-approved experiments that mirror Gadgetbridge's init queue need a step that can
-    /// time out and let the connection continue: Gadgetbridge's chain moves on after its 2 s
-    /// `initTimeout` (`HuaweiSupportProvider.java:256`) instead of dropping the link. A transport
+    /// The user-approved experiments that mirror the init queue need a step that can time out and
+    /// let the connection continue: the chain moves on after its 2 s step timeout instead of
+    /// dropping the link. A transport
     /// or frame error is returned as-is; the next command then fails on its own if the link is
     /// really gone.
     ///
@@ -583,8 +567,6 @@ impl Channel {
 
     /// Writes one command without waiting for a reply.
     ///
-    /// Port of `HuaweiCommandSession.send`; the file downloader's "reply" is a burst of
-    /// watch-initiated pushes read with [`Self::read_message`].
     ///
     /// # Errors
     ///
@@ -604,7 +586,7 @@ impl Channel {
 
     /// Reads the next decoded message, including watch-initiated pushes.
     ///
-    /// Port of `HuaweiCommandSession.readMessage(until:)`. A deadline is a timeout, not a close,
+    /// A deadline is a timeout, not a close,
     /// so the caller can treat silence as the end of a burst. Watch-initiated requests the
     /// session answers itself ([`Self::answer_watch_request`]) never surface here.
     ///
@@ -641,13 +623,11 @@ impl Channel {
     ///
     /// - `37/01` DataSync `ConfigCommand`. It is always decoded and, under `HUABRIDGE_TRACE=1`,
     ///   traced (packages, ids, actions and data length only). With
-    ///   [`policy::Experiment::DATASYNC_REPLY`] the hook answers it — Gadgetbridge's feature answer
+    ///   [`policy::Experiment::DATASYNC_REPLY`] the hook answers it — the feature answer
     ///   for a `featureManager` action-2 request, or the generic acknowledgement in `ack` mode
     ///   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
-    /// - `01/10` `DeviceConfig.PhoneInfo`, port of `AsynchronousResponse.handlePhoneInfo`
-    ///   (`AsynchronousResponse.java:429-447`) and `GetPhoneInfoRequest`
-    ///   (`requests/GetPhoneInfoRequest.java`), which is what Gadgetbridge does when the watch
-    ///   starts treating it as the phone after the main-device declaration. Only the approved
+    /// - `01/10` `DeviceConfig.PhoneInfo`, answered when the watch starts treating the host as
+    ///   the phone after the main-device declaration. Only the approved
     ///   [`policy::Experiment::MAIN_DEVICE`] session answers: with the switch off the message
     ///   follows the old path (skipped in a read session, skipped by the upload loop, unexpected
     ///   otherwise), exactly as before.
@@ -667,7 +647,7 @@ impl Channel {
             return self.handle_datasync_config(message, deadline).await;
         }
         if !(self.experiment.contains(policy::Experiment::MAIN_DEVICE)
-            || self.experiment.contains(policy::Experiment::GB_INIT))
+            || self.experiment.contains(policy::Experiment::INIT_QUEUE))
             || message.service != device_codec::SERVICE
             || message.command != device_codec::PHONE_INFO_COMMAND
         {
@@ -680,10 +660,9 @@ impl Channel {
             match envelope.open(&message.payload) {
                 Ok(payload) => payload,
                 Err(error) => {
-                    // A push the session cipher cannot open is not a reply. Gadgetbridge logs the
-                    // parse failure and drops the packet without ending the connection
-                    // (`AsynchronousResponse.handleResponse`), so the message falls through to the
-                    // ordinary push path instead of failing the stage.
+                    // A push the session cipher cannot open is not a reply. The parse failure is
+                    // logged and the packet dropped without ending the connection, so the message
+                    // falls through to the ordinary push path instead of failing the stage.
                     tracing::debug!(
                         service = message.service,
                         command = message.command,
@@ -729,13 +708,9 @@ impl Channel {
 
     /// Decodes, traces and, in the approved experiment, answers a watch `37/01` config request.
     ///
-    /// Port of `AsynchronousResponse.handleDataSyncCommands`
-    /// (`AsynchronousResponse.java:808-821`) and
-    /// `HuaweiDataSyncManager.handleConfigCommandResponse`
-    /// (`HuaweiDataSyncManager.java:55-61`), which route a config command by source package.
-    /// Gadgetbridge's only answering callback is `HuaweiDataSyncFeatureManager.onConfigCommand`
-    /// (`datasync/HuaweiDataSyncFeatureManager.java:238-250`), and only for action `2`; every other
-    /// callback records state and sends nothing, and an unregistered package gets no answer at all.
+    /// The only answering case is a
+    /// `featureManager` request with action `2`; every other package records state and sends
+    /// nothing, and an unregistered package gets no answer at all.
     ///
     /// The trace is read-only and runs with the experiment off: one debug line per item with the
     /// masked packages, the config id, the action, the data length and the copy count. The data
@@ -787,12 +762,12 @@ impl Channel {
         }
         let feature = config.is_feature_request();
         let reply_payload = if feature {
-            // Gadgetbridge's only answering case, byte for byte.
+            // The only answering case, byte for byte.
             device_codec::datasync_feature_reply_payload()
         } else if self.datasync_reply == DataSyncReply::Ack {
             device_codec::datasync_config_ack_payload(&config)
         } else {
-            // Gadgetbridge answers no package it has no callback for.
+            // No answer is sent for a package without a handler.
             return Ok(false);
         };
 
@@ -872,10 +847,9 @@ impl Channel {
             let messages = match self.next_messages(deadline).await {
                 Ok(messages) => messages,
                 // Before the session key exists, a frame that does not decode is an asynchronous
-                // push the host has no key for yet. Gadgetbridge logs the parse failure, drops the
-                // packet and keeps the connection (`ResponseManager.handleData`), so the stage must
-                // not fail here. The reassembly state cannot be trusted after a bad frame, so it is
-                // dropped like Gadgetbridge's per-channel buffer.
+                // push the host has no key for yet. The parse failure is logged, the packet is
+                // dropped and the connection kept, so the stage must not fail here. The reassembly
+                // state cannot be trusted after a bad frame, so it is dropped.
                 Err(ChannelError::Frame(error)) if self.envelope.is_none() => {
                     self.decoder = FrameDecoder::new();
                     count_unmatched(&mut unmatched)?;
@@ -890,9 +864,8 @@ impl Channel {
                 let expected =
                     message.service == request.service && message.command == request.command;
                 if !expected && self.envelope.is_none() {
-                    // Gadgetbridge ignores **every** asynchronous message until the secret key is
-                    // set (`AsynchronousResponse.handleResponse`: "Ignore messages if the key isn't
-                    // set yet"); it does not parse, decrypt or answer them during the handshake.
+                    // **Every** asynchronous message is ignored until the secret key is set;
+                    // nothing is parsed, decrypted or answered during the handshake.
                     // The Fit 4 interleaves DataSync `37/01`/`37/02` pushes between HiChain steps
                     // once it treats this host as its phone (2026-11-23).
                     count_unmatched(&mut unmatched)?;
@@ -967,12 +940,12 @@ impl Channel {
     ///
     /// The always-ignorable list is [`policy::IGNORABLE_UNSOLICITED`]. A main-device session also
     /// skips the two messages the 2026-11-23 live run saw follow `01/3e`: a late `01/3e` reply
-    /// (the declaration is fire-and-forget) and the DataSync event push `37/02`, which Gadgetbridge
-    /// only routes to its callbacks (`AsynchronousResponse.java:816-821`). The Gadgetbridge-init
+    /// (the declaration is fire-and-forget) and the DataSync event push `37/02`, which is only
+    /// routed to the async handlers. The init-queue
     /// experiment sends the same declaration, so it skips them too.
     fn is_ignorable(&self, message: &Message) -> bool {
         let declared = self.experiment.contains(policy::Experiment::MAIN_DEVICE)
-            || self.experiment.contains(policy::Experiment::GB_INIT);
+            || self.experiment.contains(policy::Experiment::INIT_QUEUE);
         policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
             || (declared
                 && matches!(
@@ -1057,7 +1030,6 @@ fn trace_received(messages: &[Message]) {
 
 /// Counts one skipped message and enforces [`MAX_UNMATCHED_MESSAGES`].
 ///
-/// Port of the `discardedStaleResponses` guard in `HuaweiCommandSession.request`.
 fn count_unmatched(unmatched: &mut usize) -> Result<(), ChannelError> {
     *unmatched += 1;
     if *unmatched > MAX_UNMATCHED_MESSAGES {
@@ -1068,7 +1040,6 @@ fn count_unmatched(unmatched: &mut usize) -> Result<(), ChannelError> {
 
 /// One request over the transaction-envelope channel.
 ///
-/// Port of the argument list of `HuaweiDataChannel.request`.
 #[derive(Clone)]
 pub struct EncryptedRequest<'a> {
     service: u8,
@@ -1087,7 +1058,7 @@ impl<'a> EncryptedRequest<'a> {
     /// A request whose payload is sealed in the transaction envelope.
     ///
     /// Whether the envelope is actually written follows the profile's `transactions_encrypted`
-    /// (Gadgetbridge's `areTransactionsCrypted`): the handshake and the pre-auth requests are sent
+    /// (the profile's `transactions_encrypted`): the handshake and the pre-auth requests are sent
     /// on the framing [`Channel`] directly, never through this type.
     #[must_use]
     pub fn new(service: u8, command: u8, payload: &'a [u8]) -> Self {
@@ -1202,14 +1173,13 @@ impl ResponseMatcher for EncryptedMatcher<'_> {
 
 /// The transaction envelope above [`Channel`].
 ///
-/// Port of `HuaweiEncryptedCommandSession` and the request/read halves of `HuaweiDataChannel`.
 /// A reply is decrypted whenever it carries the `7c 01 01` marker, even when the request was
-/// plaintext, as Gadgetbridge does.
+/// plaintext.
 pub struct EncryptedChannel {
     wire: Channel,
     envelope: SharedEnvelope,
     request_timeout: Duration,
-    /// Whether post-authentication payloads are sealed (Gadgetbridge `areTransactionsCrypted`).
+    /// Whether post-authentication payloads are sealed.
     transactions_encrypted: bool,
 }
 
@@ -1251,12 +1221,9 @@ impl EncryptedChannel {
 
     /// Selects the model's transaction-encryption behaviour.
     ///
-    /// Port of `HuaweiSupportProvider`'s `paramsProvider.setTransactionsCrypted(...)`:
-    /// Gadgetbridge's per-model coordinator `isTransactionCrypted()` decides whether
-    /// post-authentication payloads are
+    /// The profile's `transactions_encrypted` decides whether post-authentication payloads are
     /// sealed. A plaintext model still keeps the session key and the envelope layer for decrypting
-    /// a sealed push, exactly like Gadgetbridge keeps its secret key while skipping
-    /// `HuaweiTLV.encrypt`.
+    /// a sealed push, while skipping the envelope on the way out.
     pub fn set_transactions_encrypted(&mut self, encrypted: bool) {
         self.transactions_encrypted = encrypted;
         self.wire.set_transactions_encrypted(encrypted);
@@ -1299,7 +1266,6 @@ impl EncryptedChannel {
 
     /// Sends one request and returns the decrypted reply.
     ///
-    /// Port of `HuaweiDataChannel.request` and `HuaweiEncryptedCommandSession.request`.
     ///
     /// # Errors
     ///
@@ -1317,10 +1283,8 @@ impl EncryptedChannel {
 
     /// Sends one request and returns the decrypted reply, without closing the channel on failure.
     ///
-    /// Port of the same `HuaweiDataChannel.request` as [`Self::request`]; the experiments that
-    /// mirror Gadgetbridge's init queue use it so a step that times out leaves the connection
-    /// usable, exactly as Gadgetbridge's chain does after `initTimeout`
-    /// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+    /// The variant used by the experiments that mirror the init queue, so a step that times out
+    /// leaves the connection usable (`docs/fit4-connection-flow.md`, "Init queue experiment").
     ///
     /// # Errors
     ///
@@ -1393,7 +1357,6 @@ impl EncryptedChannel {
 
     /// Writes one command without waiting.
     ///
-    /// Port of `HuaweiDataChannel.send`.
     ///
     /// # Errors
     ///
@@ -1415,8 +1378,6 @@ impl EncryptedChannel {
 
     /// The next watch message, decrypted when it is an envelope.
     ///
-    /// Port of `HuaweiDataChannel.readMessage`: an envelope that fails to open is returned as
-    /// received rather than ending the burst.
     ///
     /// # Errors
     ///
@@ -1608,8 +1569,7 @@ mod tests {
     }
 
     /// Before the session key exists, every asynchronous message is skipped, whatever its
-    /// service/command: Gadgetbridge's `AsynchronousResponse.handleResponse` returns immediately
-    /// while `getSecretKey()` is null. The Fit 4 sends `37/01`/`37/02` between HiChain steps once
+    /// service/command: nothing is parsed, decrypted or answered while the secret key is absent. The Fit 4 sends `37/01`/`37/02` between HiChain steps once
     /// it treats this host as its phone (2026-11-23).
     #[tokio::test]
     async fn asynchronous_messages_before_the_session_key_are_skipped_and_counted() {
@@ -1684,8 +1644,8 @@ mod tests {
         assert_eq!(channel.ignored_pushes().len(), MAX_UNMATCHED_MESSAGES);
     }
 
-    /// A frame that does not decode before the key exists is dropped like Gadgetbridge drops a
-    /// packet it cannot parse, and the awaited reply still arrives.
+    /// A frame that does not decode before the key exists is dropped, and the awaited reply still
+    /// arrives.
     #[tokio::test]
     async fn an_undecodable_frame_before_the_session_key_does_not_fail_the_stage() {
         let (transport, mut watch) = MemoryLink::pair();
@@ -1821,7 +1781,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_that_times_out_keeps_the_channel_open_for_the_next_command() {
-        // Gadgetbridge's init chain moves on after `initTimeout`; the experiments' step request
+        // The init chain moves on after a step timeout; the experiments' step request
         // must not close the link the way an ordinary request does.
         let (transport, mut watch) = MemoryLink::pair();
         let mut channel = Channel::new(transport, Duration::from_millis(50), Intent::Pair);
@@ -1982,7 +1942,7 @@ mod tests {
             }
             watch.write(&bytes).await.expect("batch");
 
-            // The host answered `01/10` with Gadgetbridge's forced values before moving on.
+            // The host answered `01/10` with the fixed values before moving on.
             let answer = watch.read().await.expect("phone-info answer");
             let mut decoder = FrameDecoder::new();
             let messages = decoder.push(&answer).expect("decode");
@@ -2006,7 +1966,7 @@ mod tests {
         );
     }
 
-    /// The bytes a watch-side DataSync config request carries, as Gadgetbridge parses them.
+    /// The bytes a watch-side DataSync config request carries.
     fn config_request(
         source: &str,
         destination: &str,
@@ -2261,7 +2221,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gadgetbridge_mode_answers_only_the_feature_manager() {
+    async fn feature_manager_mode_answers_only_its_own_request() {
         let (transport, mut watch) = MemoryLink::pair();
         let (mut channel, key) = encrypted_device_channel(transport);
         channel
@@ -2269,7 +2229,7 @@ mod tests {
             .set_experiment(policy::Experiment::DATASYNC_REPLY);
         channel
             .wire_mut()
-            .set_datasync_reply(DataSyncReply::Gadgetbridge);
+            .set_datasync_reply(DataSyncReply::FeatureManager);
 
         let responder = async move {
             let _request = watch.read().await.expect("host request");
@@ -2295,7 +2255,7 @@ mod tests {
                 .await
                 .expect("batch");
 
-            // Only the featureManager request is answered, with Gadgetbridge's feature payload.
+            // Only the featureManager request is answered, with its feature payload.
             let answer = watch.read().await.expect("feature answer");
             let mut decoder = FrameDecoder::new();
             let messages = decoder.push(&answer).expect("decode");
@@ -2323,7 +2283,7 @@ mod tests {
                 tokio::time::timeout(Duration::from_millis(50), watch.read())
                     .await
                     .is_err(),
-                "Gadgetbridge answers no package it has no callback for"
+                "no answer is sent for a package without a handler"
             );
         };
         let (response, ()) = tokio::join!(

@@ -1,7 +1,6 @@
 //! Output helpers: the Swift `emit` split, the failure text and the usage block.
 //!
-//! Port of the CLI helpers in `macos/Sources/HuaweiFitCLI/CommandLine.swift`: `emit(_:json:human:)`,
-//! `printFailure(_:arguments:)` and `printUsage(to:)`. Command output keeps the Swift key names
+//! Command output keeps the Swift key names
 //! (camelCase) so the two CLIs can be diffed; the summary never prints a value.
 
 use serde_json::{Map, Value};
@@ -51,7 +50,7 @@ impl CliError {
 
 /// Prints `object` as pretty, key-sorted JSON when `json` is set, else runs `human`.
 ///
-/// Port of `CLI.emit(_:json:human:)`. JSON goes to stdout; the human closure writes whatever it
+/// JSON goes to stdout; the human closure writes whatever it
 /// wants (always stdout in this CLI).
 pub fn emit(object: &Map<String, Value>, json: bool, human: impl FnOnce()) {
     if !json {

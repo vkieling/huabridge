@@ -88,8 +88,8 @@ placeholders such as `AA:BB:CC:DD:EE:FF`, `FF:FF:FF:xx:xx:xx` and obviously fake
 ## Code layout and contracts
 
 `docs/architecture.md` has the crate graph and contract types; read it before adding a module or
-dependency. `docs/history/porting-map.md` maps the old Swift sources and the
-Gadgetbridge Java files to Rust modules. Readers belong in `huabridge-proto` (parsing) and
+dependency. The old Swift sources are mapped in `docs/history/`. Readers belong in
+`huabridge-proto` (parsing) and
 `huabridge-session` (orchestration) so the CLI, desktop app and simulator share them.
 `huabridge-sim` must never depend on `huabridge_proto::{auth, codec}`: the simulator is an
 independent implementation of the watch side.
@@ -122,7 +122,7 @@ CARGO_TARGET_DIR=$(mktemp -d)/target scripts/check.sh
 ## Adding a device
 
 1. Read `docs/devices/README.md` and the promotion runbook in `docs/devices/verification.md`.
-2. Add the registry row (transport, auth hint, quirks) with a source: the Gadgetbridge
+2. Add the registry row (transport, auth hint, quirks) with a source: the reference
    coordinator file, published specifications, or real-watch evidence.
 3. Keep the row `unverified` until the section 8 checklist in `verification.md` is satisfied;
    `experimental` needs a documented reason and an explicit acknowledgement for writes.

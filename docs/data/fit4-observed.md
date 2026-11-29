@@ -83,7 +83,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
    submission is now the default; `--no-submit-account` turns it off) the 880,266-byte MP3
    uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**, and the trace showed
-   `gb-init step=1a/05 ok=true`. The cut
+   `init-queue step=1a/05 ok=true`. The cut
    is the watch's account judgment: without the submission it treats the host as an unverified
    peer and ends the session on a timer. Since 2026-11-23 every authenticated connection submits
    the account after capability discovery, and a live `fetch` no longer needs a host budget: it
@@ -93,7 +93,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    record: the post-auth configure step (`--experiment-configure`), the main-device
    declaration (`--experiment-main-device`, quirk 11), the `37/01` DataSync reply
    (`--experiment-datasync-reply`, quirk 13) and the rest of Gadgetbridge's init queue
-   (`--experiment-gb-init`). The **account submission was the cause**: the dedicated
+   (`--experiment-init-queue`). The **account submission was the cause**: the dedicated
    account experiment isolated it (Gadgetbridge's init queue also sends `1a/05`, so the init-queue
    run was not independent of that step). See
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every

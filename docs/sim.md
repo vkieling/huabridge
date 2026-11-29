@@ -44,7 +44,7 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
   `huabridge_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
-  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_gb_init`, all off
+  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_init_queue`, all off
   by default; the `1a/05` account submission needs no flag and is allowed for every authenticated
   intent). A refused command is recorded in
   `SimWatch::violations()` and closes the link, so
@@ -256,7 +256,7 @@ keep describing the observed watch.
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
-### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_gb_init`)
+### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_init_queue`)
 
 **`SimConfig::with_session_limit(commands)`** models the Fit 4's account judgment
 (`docs/data/fit4-observed.md` quirk 8). Without the `1a/05` account submission the live watch ended
@@ -273,7 +273,7 @@ no clock, so the live timer becomes a count of served post-authentication comman
   default scenario is also the fixture export and conformance path. Tests arm the model with
   `with_session_limit`.
 
-`with_experiment_gb_init(true)` accepts the init queue's reads and session steps. The virtual watch
+`with_experiment_init_queue(true)` accepts the init queue's reads and session steps. The virtual watch
 answers the new commands minimally and records them in `served_commands()`: `01/12`, `01/21` and
 `01/30` with the generic OK, `01/1D` with a two-byte tag `01`, `02/05` with the capabilities byte
 `0x00` (bit 1 clear), and `02/02` and `25/0D` with the generic OK. `with_main_device` arms the

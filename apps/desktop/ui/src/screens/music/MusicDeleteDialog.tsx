@@ -4,7 +4,7 @@
  * It is the only place that turns `confirmed` on. Like `UploadDialog`, it lists exactly what the
  * command will do, so one confirmation covers the checked rows and cancelling sends nothing. The
  * copy is explicit that the watch connection takes a moment, that a deleted playlist keeps its
- * songs (Gadgetbridge's operation `1` removes only the playlist) and that a track delete cannot be
+ * songs (operation `1` removes only the playlist) and that a track delete cannot be
  * undone.
  */
 

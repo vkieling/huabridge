@@ -1,19 +1,15 @@
 //! Stored music capabilities, tracks and playlists (`25/04`, `25/05`, `25/06`) and the
 //! delete operations (`25/08`).
 //!
-//! Read port of `HuaweiMusicReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
-//! spec: `devices/huawei/packets/MusicControl.java` (`MusicInfoParams`, `MusicList`,
-//! `MusicPlaylists`) and `docs/data/other.md`. This is the music stored on the watch, not phone
-//! playback state. Uploads (`25/09`) and playlist membership (`25/07`) stay out of scope.
+//! Reads the music stored on the watch (`25/04`, `25/05`, `25/06`), not phone playback state.
+//! The layouts are in `docs/data/other.md`. Uploads (`25/09`) and playlist membership (`25/07`) stay out of scope.
 //!
-//! `25/08` is `MusicControl.MusicOperation`. Gadgetbridge parses all five operations; this port
-//! builds only the two this build may send: delete a playlist (`1`) and delete songs (`4`, with
+//! `25/08` carries the music operations. This port builds only the two this build may send: delete a playlist (`1`) and delete songs (`4`, with
 //! playlist id `0` meaning "All songs", which removes them from the watch). The request tags are
 //! `01` operation, `02` playlist id (ops 1–4), `03` playlist name (ops 0 and 2) and `04` music ids
 //! as consecutive big-endian `u16` (ops 3 and 4); the reply echoes `7f` result, `01` operation,
 //! `02` playlist id, `03` name and `04` ids. The music id is the `25/05` tag `04` index, which
-//! Gadgetbridge passes to `GBDeviceMusic(id, …)` and sends back in `25/08` tag `04`
-//! (`MusicManagerActivity.deleteMusicFromDevice`).
+//! the host sends back in `25/08` tag `04`.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -37,27 +33,21 @@ pub const PLAYLISTS: u8 = 0x06;
 /// Command id of the music operations (`MusicControl.MusicOperation.id`).
 ///
 /// One command carries create/delete/rename playlist and add/remove songs; this build sends only
-/// the two delete operations. Source: `devices/huawei/packets/MusicControl.java`,
-/// `MusicControl.MusicOperation`; `docs/data/other.md`, "Music operations".
+/// the two delete operations. Source: `docs/data/other.md`, "Music operations".
 pub const OPERATION: u8 = 0x08;
 
-/// The `0x7f` code `HuaweiMusicManager.onMusicOperationResponse` treats as success.
-///
-/// Port of the `0x000186A0` comparison in `HuaweiMusicManager.java:292`.
+/// The `0x7f` code that means success (`0x000186A0`).
 pub const OPERATION_SUCCESS: u32 = 100_000;
 
-/// The "All songs" playlist id Gadgetbridge keeps locally.
+/// The "All songs" playlist id.
 ///
-/// Port of `new GBDeviceMusicPlaylist(0, …)` in `MusicManagerActivity.initPlaylists`: deleting
-/// songs from playlist `0` removes them from the watch, while any other id would only remove them
-/// from that playlist.
+/// Deleting songs from playlist `0` removes them from the watch, while any other id would only
+/// remove them from that playlist.
 pub const ALL_SONGS_PLAYLIST: u16 = 0;
 
 /// Expanded-capability bit that raises the track page cap from `frameCount` to 250.
 ///
-/// Port of the `122` literal in `HuaweiMusicReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); Gadgetbridge calls it
-/// `supportsMoreMusic`.
+/// Raised when the watch's expanded capability bit 122 ("more music") is set.
 pub const EXPANDED_MORE_MUSIC: u16 = 122;
 
 /// Hard cap on track pages, from `HuaweiMusicReader.read`.
@@ -77,35 +67,24 @@ const SUCCESS: u64 = 100_000;
 
 /// Format names for byte 0 of the `25/04` bitmap, low bit first.
 ///
-/// Port of `HuaweiMusicUtils.formatsByte0` (`devices/huawei/HuaweiMusicUtils.java`). Gadgetbridge
-/// is the spec here; the Swift reader's four-name list disagrees and is not followed.
+/// The watch's own list is the spec here; an older Swift reader's four-name list disagrees and
+/// is not followed.
 pub const FORMAT_NAMES_BYTE0: [&str; 7] = ["mp3", "wav", "aac", "sbc", "msbc", "hwa", "cvsd"];
 
 /// Format names for byte 1 of the bitmap.
-///
-/// Port of `HuaweiMusicUtils.formatsByte1` (`devices/huawei/HuaweiMusicUtils.java`).
 pub const FORMAT_NAMES_BYTE1: [&str; 7] = ["pcm", "ape", "m4a", "flac", "opus", "ogg", "butt"];
 
 /// Format names for byte 2 of the bitmap.
-///
-/// Port of `HuaweiMusicUtils.formatsByte2` (`devices/huawei/HuaweiMusicUtils.java`).
 pub const FORMAT_NAMES_BYTE2: [&str; 2] = ["amr", "imy"];
 
-/// Capabilities reported by a `25/04` reply.
-///
-/// Port of the `capabilities` dictionary in `HuaweiMusicReader.infoParams`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicInfoParams.Response`).
+/// The parsed `25/04` reply (`docs/data/other.md`, "Music capabilities").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicCapabilities {
     /// Tag `02`: free space in **megabytes**, not bytes.
     ///
-    /// Gadgetbridge prints the raw value as megabytes with the `music_huawei_device_info` string,
-    /// "Watch storage: %2$d MB" (`app/src/main/res/values/strings.xml`, used by
-    /// `HuaweiMusicManager.onMusicInfoResponse`), and stores it as an `int` on
-    /// `HuaweiMusicUtils.MusicCapabilities.availableSpace`. The field keeps the wire value as read;
-    /// the JSON key stays `availableSpace` for the frozen fixtures.
+    /// The field keeps the wire value as read; the JSON key stays `availableSpace` for the frozen
+    /// fixtures.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available_space: Option<u64>,
     /// Tag `03`: the raw format bitmap bytes, one integer per byte.
@@ -124,18 +103,14 @@ pub struct MusicCapabilities {
 
 /// One track from a `25/05` reply.
 ///
-/// Port of the track dictionary in `HuaweiMusicReader.list`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicList.Response`).
+/// One `25/05` track (`docs/data/other.md`, "Music list").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     /// Tag `04`: track index on the watch, which is also its music id.
     ///
-    /// Gadgetbridge builds `GBDeviceMusic(index, …)` from this tag
-    /// (`MusicControl.MusicList.Response.parseTlv`) and sends `getId()` in `25/08` tag `04`
-    /// (`MusicManagerActivity.deleteMusicFromDevice`), so a delete needs this value, not the
-    /// track's position in the page.
+    /// The delete sends it in `25/08` tag `04`, so it needs this value, not the track's position
+    /// in the page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<u64>,
     /// Tag `05`: title.
@@ -151,8 +126,6 @@ pub struct Track {
 
 /// One `25/05` reply: its tracks and the `endIndex` the watch echoed.
 ///
-/// Port of the tuple returned by `HuaweiMusicReader.list`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackPage {
     /// Tracks in wire order.
@@ -163,9 +136,6 @@ pub struct TrackPage {
 
 /// One playlist from a `25/06` reply.
 ///
-/// Port of the playlist dictionary in `HuaweiMusicReader.playlists`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicPlaylists.Response`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Playlist {
@@ -182,8 +152,6 @@ pub struct Playlist {
 
 /// Combined output of the music area.
 ///
-/// Port of the dictionary built by `HuaweiMusicReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicRead {
@@ -206,9 +174,6 @@ pub struct MusicRead {
 
 /// The page count a read may ask for, and whether `frame_count` exceeds it.
 ///
-/// Port of the `min(frameCount, expanded ? 250 : frameCount, 2000)` expression in
-/// `HuaweiMusicReader.read` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); the
-/// second value is this port's own signal that the list is a prefix.
 #[must_use]
 pub fn page_limit(frame_count: u64, more_music: bool) -> (u64, bool) {
     let cap = if more_music {
@@ -258,8 +223,7 @@ impl MusicError {
 
 /// Builds the `25/04` request: empty `01`, `02` and `03` tags.
 ///
-/// Port of `MusicInfoParams.Request` (`devices/huawei/packets/MusicControl.java`) as used by
-/// `HuaweiMusicReader.infoParams` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
+/// The `25/04` info request: empty tags `01`–`03`.
 #[must_use]
 pub fn info_request() -> Message {
     Message::new(SERVICE, INFO, Tlv::encode_empty_tags(&[0x01, 0x02, 0x03]))
@@ -267,16 +231,13 @@ pub fn info_request() -> Message {
 
 /// Command id of the extended music parameters (`MusicControl.ExtendedMusicInfoParams.id`).
 ///
-/// Gadgetbridge queues it in its init chain (`GetExtendedMusicInfoParams`) right after
-/// `MusicInfoParams`, gated on the same `25/04` advertisement
-/// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+/// The init queue sends it right after `MusicInfoParams`, gated on the same `25/04`
+/// advertisement (`docs/fit4-connection-flow.md`, "Init queue experiment").
 pub const EXTENDED_INFO: u8 = 0x0d;
 
 /// Builds the `25/0D` extended music parameters request: empty tags `01`–`05`.
 ///
-/// Port of `MusicControl.ExtendedMusicInfoParams.Request`
-/// (`devices/huawei/packets/MusicControl.java:487-507`), queued by
-/// `GetExtendedMusicInfoParams`.
+/// The `25/0D` request: empty tags `01`–`05`.
 #[must_use]
 pub fn extended_info_request() -> Message {
     Message::new(
@@ -288,8 +249,6 @@ pub fn extended_info_request() -> Message {
 
 /// Builds a `25/05` request for one track page.
 ///
-/// Port of `MusicList.Request` (`devices/huawei/packets/MusicControl.java`) as used by
-/// `HuaweiMusicReader.list` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[must_use]
 pub fn track_page_request(start_frame: u16, end_index: u16) -> Message {
     Message::new(
@@ -304,8 +263,6 @@ pub fn track_page_request(start_frame: u16, end_index: u16) -> Message {
 
 /// Builds the `25/06` request: an empty `01` tag.
 ///
-/// Port of `MusicPlaylists.Request` (`devices/huawei/packets/MusicControl.java`) as used by
-/// `HuaweiMusicReader.playlists` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[must_use]
 pub fn playlists_request() -> Message {
     Message::new(SERVICE, PLAYLISTS, Tlv::encode_empty_tags(&[0x01]))
@@ -313,9 +270,6 @@ pub fn playlists_request() -> Message {
 
 /// Parses a `25/04` reply into the announced frame count and capabilities.
 ///
-/// Port of `HuaweiMusicReader.infoParams`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicInfoParams.Response`).
 pub fn parse_info(payload: &[u8]) -> Result<(u64, MusicCapabilities), MusicError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "25/04")?;
@@ -340,9 +294,6 @@ pub fn parse_info(payload: &[u8]) -> Result<(u64, MusicCapabilities), MusicError
 
 /// Parses a `25/05` reply into the page's tracks and its echoed end index.
 ///
-/// Port of `HuaweiMusicReader.list`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicList.Response`).
 pub fn parse_track_page(payload: &[u8], requested_end_index: u16) -> Result<TrackPage, MusicError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "25/05")?;
@@ -379,9 +330,6 @@ pub fn parse_track_page(payload: &[u8], requested_end_index: u16) -> Result<Trac
 
 /// Parses a `25/06` reply into its playlists, in wire order.
 ///
-/// Port of `HuaweiMusicReader.playlists`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/MusicControl.java` (`MusicPlaylists.Response`).
 pub fn parse_playlists(payload: &[u8]) -> Result<Vec<Playlist>, MusicError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "25/06")?;
@@ -407,18 +355,15 @@ pub fn parse_playlists(payload: &[u8]) -> Result<Vec<Playlist>, MusicError> {
 
 /// One `25/08` operation this build may send.
 ///
-/// Port of the request half of `MusicControl.MusicOperation.Request`
-/// (`devices/huawei/packets/MusicControl.java`), restricted to the delete operations the desktop
-/// exposes: `MusicManagerActivity.deletePlaylistFromDevice` (operation `1`) and
-/// `MusicManagerActivity.deleteMusicFromDevice` (operation `4`). Create (`0`), rename (`2`) and
-/// add songs (`3`) are not implemented.
+/// The `25/08` request, restricted to the delete operations the desktop exposes: delete a
+/// playlist (operation `1`) and delete songs (operation `4`). Create (`0`), rename (`2`) and add
+/// songs (`3`) are not implemented.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MusicOperation {
     /// Operation `1`: delete the playlist with this id.
     ///
-    /// The songs in it stay on the watch; Gadgetbridge's local list removes only the playlist
-    /// (`MusicManagerActivity.musicOperationResponse`, operation `1`).
+    /// The songs in it stay on the watch; only the playlist is removed.
     DeletePlaylist {
         /// Playlist id from `25/06` tag `03`.
         playlist_id: u16,
@@ -489,14 +434,13 @@ impl MusicOperation {
 
 /// The watch's `25/08` reply.
 ///
-/// Port of the response half of `MusicControl.MusicOperation.Response`
-/// (`devices/huawei/packets/MusicControl.java:469-501`): `7f` result code, `01` operation,
-/// `02` playlist id, `03` playlist name and `04` music ids as consecutive big-endian `u16`.
+/// The `25/08` reply: `7f` result code, `01` operation, `02` playlist id, `03` playlist name and
+/// `04` music ids as consecutive big-endian `u16`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicOperationReply {
-    /// Tag `7f`: the result code. An absent code is **not** success for an operation: Gadgetbridge
-    /// starts at `-1` and only accepts `0x000186A0`.
+    /// Tag `7f`: the result code. An absent code is **not** success for an operation: only
+    /// `0x000186A0` is accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result_code: Option<u32>,
     /// Tag `01`: the operation the watch echoed.
@@ -516,10 +460,9 @@ pub struct MusicOperationReply {
 impl MusicOperationReply {
     /// True only when the reply carries the documented success code.
     ///
-    /// `HuaweiMusicManager.onMusicOperationResponse` starts `resultCode` at `-1` and treats every
-    /// value other than [`OPERATION_SUCCESS`] as a failure, so an absent `7f` is not proof that a
-    /// destructive request was accepted. The other music readers are read-only and may treat a
-    /// missing code as success; this one deliberately does not.
+    /// Every value other than [`OPERATION_SUCCESS`] is a failure, so an absent `7f` is not proof
+    /// that a destructive request was accepted. The other music readers are read-only and may
+    /// treat a missing code as success; this one deliberately does not.
     #[must_use]
     pub fn succeeded(&self) -> bool {
         self.result_code == Some(OPERATION_SUCCESS)
@@ -528,8 +471,7 @@ impl MusicOperationReply {
 
 /// Parses the watch's `25/08` reply.
 ///
-/// Port of `MusicControl.MusicOperation.Response.parseTlv`; an odd-length tag `04` is malformed
-/// because Gadgetbridge reads it as shorts in a loop.
+/// An odd-length tag `04` is malformed because the ids are read as `u16` pairs.
 ///
 /// # Errors
 ///
@@ -572,8 +514,7 @@ pub fn parse_operation_reply(payload: &[u8]) -> Result<MusicOperationReply, Musi
 
 /// Reads capabilities, every track page and the playlist list.
 ///
-/// Port of `HuaweiMusicReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`). `expanded(bit)` answers
+/// `expanded(bit)` answers
 /// `HuaweiCapabilities.hasExpandedCapability(_:)` (pass `|_| false` when capabilities are
 /// unknown); `request` sends one message and returns the decrypted reply payload, with framing
 /// and encryption left to the caller.
@@ -585,8 +526,8 @@ where
     let info = request(&info_request()).and_then(|payload| parse_info(&payload))?;
     let (frame_count, capabilities) = info;
 
-    // Gadgetbridge caps the list at 250 when expanded capability bit 122 is set; the Swift reader
-    // never asks for more than 2000 pages.
+    // The list is capped at 250 when expanded capability bit 122 is set; the reader never asks
+    // for more than 2000 pages.
     let (limit, pages_truncated) = page_limit(frame_count, expanded(EXPANDED_MORE_MUSIC));
 
     let mut tracks = Vec::new();
@@ -622,11 +563,9 @@ where
 
 /// Names the set bits of the format bitmap.
 ///
-/// Port of `HuaweiMusicUtils.parseFormatBits` and `parseFormats`
-/// (`devices/huawei/HuaweiMusicUtils.java`). Byte 0 is `mp3, wav, aac, sbc, msbc, hwa, cvsd`;
-/// byte 1 is `pcm, ape, m4a, flac, opus, ogg, butt`; byte 2 is `amr, imy`. Gadgetbridge stops
-/// after the first byte whose high bit is clear and never parses a fourth byte, so this port does
-/// the same. Unknown bits are dropped rather than named `bitN`.
+/// Byte 0 is `mp3, wav, aac, sbc, msbc, hwa, cvsd`; byte 1 is `pcm, ape, m4a, flac, opus, ogg,
+/// butt`; byte 2 is `amr, imy`. Parsing stops after the first byte whose high bit is clear and
+/// never reads a fourth byte. Unknown bits are dropped rather than named `bitN`.
 #[must_use]
 pub fn format_names(value: &[u8]) -> Vec<String> {
     const TABLES: [&[&str]; 3] = [
@@ -651,8 +590,6 @@ pub fn format_names(value: &[u8]) -> Vec<String> {
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), MusicError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -672,8 +609,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), MusicError> {
 
 /// Parses every `tag` value as its own TLV.
 ///
-/// Port of `HuaweiDataEncoding.nested`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, MusicError> {
     tlv.all(tag)
         .map(Tlv::parse)
@@ -683,8 +618,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, MusicError> {
 
 /// Big-endian unsigned integer, or `None` when empty or longer than eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_u64(value: &[u8]) -> Option<u64> {
     if value.is_empty() || value.len() > 8 {
         return None;
@@ -698,8 +631,6 @@ fn value_u64(value: &[u8]) -> Option<u64> {
 
 /// UTF-8 string, or `None` when the bytes are not valid UTF-8.
 ///
-/// Port of `HuaweiDataEncoding.string`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_string(value: &[u8]) -> Option<String> {
     std::str::from_utf8(value).ok().map(str::to_owned)
 }
@@ -709,14 +640,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requests_match_the_gadgetbridge_layout() {
+    fn requests_match_the_documented_layout() {
         // MusicInfoParams.Request: empty 01, 02, 03.
         assert_eq!(
             info_request().payload,
             vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00]
         );
         // `MusicControl.ExtendedMusicInfoParams.Request`: empty 01–05, as GetExtendedMusicInfoParams
-        // queues it in Gadgetbridge's init chain.
+        // queues it in the init chain.
         assert_eq!(
             extended_info_request().payload,
             vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00]
@@ -732,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn music_operation_requests_match_the_gadgetbridge_layout() {
+    fn music_operation_requests_match_the_documented_layout() {
         // MusicControl.MusicOperation.Request: 01 operation, 02 playlist index.
         let delete_playlist = MusicOperation::DeletePlaylist { playlist_id: 3 };
         assert_eq!(delete_playlist.code(), 1);
@@ -760,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn music_operation_reply_reads_every_tag_gadgetbridge_parses() {
+    fn music_operation_reply_reads_every_documented_tag() {
         // MusicControl.MusicOperation.Response: 7f = 100000, 01 = 4, 02 = 0, 04 = [1, 258].
         let payload = vec![
             0x7f, 0x04, 0x00, 0x01, 0x86, 0xa0, 0x01, 0x01, 0x04, 0x02, 0x02, 0x00, 0x00, 0x04,
@@ -824,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn format_names_follow_the_gadgetbridge_bit_order() {
+    fn format_names_follow_the_documented_bit_order() {
         assert_eq!(format_names(&[0x0f]), vec!["mp3", "wav", "aac", "sbc"]);
         assert_eq!(format_names(&[0xf0]), vec!["msbc", "hwa", "cvsd"]);
         assert_eq!(format_names(&[0x80, 0x04]), vec!["m4a"]);

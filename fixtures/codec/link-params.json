@@ -9,7 +9,7 @@
         "service" : 1
       },
       "name" : "request",
-      "source" : "ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout"
+      "source" : "link-parameters frame layout"
     },
     {
       "expected" : {

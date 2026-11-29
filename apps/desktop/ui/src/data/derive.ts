@@ -414,9 +414,9 @@ export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
 /* -------------------------------------------------------------------- sleep */
 
 /**
- * The label for a raw sleep stage code. Only `0x06` (light) and `0x07` (deep) are named by
- * Gadgetbridge; the Fit 4 returns 1, 2, 3 and TruSleep returns its own values, so those stay raw.
- * Spec: `docs/data/sleep.md`, `HuaweiTrueSleepSequenceDataParser.java`.
+ * The label for a raw sleep stage code. Only `0x06` (light) and `0x07` (deep) are named; the
+ * Fit 4 returns 1, 2, 3 and TruSleep returns its own values, so those stay raw.
+ * Spec: `docs/data/sleep.md`.
  */
 export function stageLabel(code: number, source: "truSleep" | "basic"): string {
   if (source === "basic") {
@@ -424,8 +424,7 @@ export function stageLabel(code: number, source: "truSleep" | "basic"): string {
     if (code === 7) return "Deep";
     return `Stage ${code}`;
   }
-  // The dictionary's numbers, named as Gadgetbridge names them
-  // (`HuaweiSleepSessionProvider.sleepStageToActivityKind`): 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
+  // The dictionary's numbers: 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
   switch (code) {
     case 1:
       return "Light";

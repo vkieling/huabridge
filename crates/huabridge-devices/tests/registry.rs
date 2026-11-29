@@ -1,7 +1,7 @@
-//! Registry behaviour, checked against the names Gadgetbridge's coordinators accept.
+//! Registry behaviour, checked against the documented model names.
 //!
-//! Every expectation here comes from `devices/huawei/HuaweiConstants.java`'s name constants and
-//! the matching rule in `devices/AbstractDeviceCoordinator.supports` (full-name,
+//! Every expectation here comes from the documented name prefixes and the matching rule
+//! (full-name,
 //! case-insensitive regex `<prefix>.*`), which is why each real name below is spelled
 //! `<prefix>-<serial>`.
 //!
@@ -56,10 +56,9 @@ fn id_for<'a>(registry: &'a Registry, name: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn table_has_one_row_per_gadgetbridge_watch_or_band_coordinator() {
+fn table_has_one_row_per_known_watch_or_band_model() {
     let registry = Registry::new();
-    // 53 watch and band coordinators under devices/huawei/ (headphones excluded); the Fit 4 Pro
-    // has its own row although Gadgetbridge serves it from the Fit 4 coordinator.
+    // 53 watch and band models (headphones excluded); the Fit 4 Pro has its own row.
     assert_eq!(registry.entries().len(), 54);
 
     let mut ids = HashSet::new();
@@ -91,7 +90,7 @@ fn table_has_one_row_per_gadgetbridge_watch_or_band_coordinator() {
 }
 
 #[test]
-fn every_entry_has_gadgetbridge_provenance_and_a_usable_pattern() {
+fn every_entry_has_provenance_and_a_usable_pattern() {
     let registry = Registry::new();
     for entry in registry.entries() {
         let source = entry.source;
@@ -115,7 +114,7 @@ fn every_entry_has_gadgetbridge_provenance_and_a_usable_pattern() {
             );
             assert!(
                 pattern.ends_with('-'),
-                "{} pattern {pattern:?} must keep Gadgetbridge's trailing dash",
+                "{} pattern {pattern:?} must keep the trailing dash",
                 entry.profile.id
             );
             assert_eq!(
@@ -200,8 +199,8 @@ fn headphones_and_headset_names_do_not_match() -> Result<(), String> {
 #[test]
 fn unknown_names_resolve_to_an_unknown_device() -> Result<(), String> {
     let registry = Registry::new();
-    // Gadgetbridge needs the trailing dash: a watch advertised without a serial suffix is not
-    // recognised there either, and claiming it here would be a guess.
+    // The trailing dash is required: a watch advertised without a serial suffix is not
+    // recognised, and claiming it here would be a guess.
     for name in ["HUAWEI WATCH FIT 3", "HUAWEI", "Speaker-1A2B", ""] {
         assert_eq!(registry.lookup(name), None, "{name:?}");
         match registry.resolve(name) {
@@ -494,8 +493,8 @@ fn auth_hints_only_claim_what_a_source_states() {
             .map(|profile| profile.auth_hint),
         Some(AuthHint::HiChainClassic)
     );
-    // Honor PAKE models: Gadgetbridge's supportsHiChainPake() has no AuthHint variant, so the
-    // table must not claim classic HiChain for them.
+    // Honor PAKE models: `AuthHint` has no PAKE variant, so the table must not claim classic
+    // HiChain for them.
     for name in [
         "honor watch 5-1A2B",
         "honor watch 5 pro-1A2B",

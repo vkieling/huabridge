@@ -1,9 +1,5 @@
 //! `rrisqi_data.bin` stress parser.
 //!
-//! Port of `HuaweiFileParsers.parseStress`
-//! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-//! `devices/huawei/HuaweiStressParser.java` (`parseRri`) and the layout in `docs/data/files.md`.
-//!
 //! The header and the entry fields are big-endian; the twelve feature floats are little-endian,
 //! as the Swift reference reads them. The Fit 4 sends an unparsed version (3584), so an unknown
 //! version is a typed result rather than an error that aborts the files area.
@@ -18,20 +14,17 @@ pub const HEADER_LENGTH: usize = 48;
 /// Length of one version-3 entry.
 pub const ENTRY_LENGTH: usize = 66;
 
-/// The version Gadgetbridge parses.
+/// The version this parser accepts.
 pub const SUPPORTED_VERSION: u16 = 3;
 
 /// Note the Swift parser attaches to any other version.
-pub const UNSUPPORTED_NOTE: &str = "only version 3 is parsed by Gadgetbridge";
+pub const UNSUPPORTED_NOTE: &str = "only version 3 is parsed";
 
 /// Error the Swift parser reports for a file shorter than its header.
 pub const SHORT_FILE_ERROR: &str = "stress file is shorter than its header";
 
 /// The `fileSize`, `bitmap` and `version` fields every version carries.
 ///
-/// Port of the header fields `HuaweiFileParsers.parseStress` reports
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiStressParser.java` (`parseRri`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StressHeader {
@@ -45,9 +38,7 @@ pub struct StressHeader {
 
 /// One version-3 stress entry.
 ///
-/// Port of the `StressData` dictionary built by `HuaweiFileParsers.parseStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiStressParser.java` (`StressData`). JSON keys match the Swift output.
+/// JSON keys match the Swift output.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StressEntry {
@@ -83,8 +74,6 @@ pub struct StressEntry {
 
 /// The parsed contents of a version-3 file.
 ///
-/// Port of the `fileData` dictionary `HuaweiFileParsers.parseStress` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StressFile {
     /// The header the entries belong to.
@@ -95,8 +84,7 @@ pub struct StressFile {
 
 /// The result of parsing `rrisqi_data.bin`.
 ///
-/// Port of the three dictionaries `HuaweiFileParsers.parseStress` can return
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`). It serializes to those exact JSON
+/// It serializes to those exact JSON
 /// shapes, so the files area can pass it straight through: a short file becomes `{"error": …}`,
 /// any other version becomes the header plus a `note`, and version 3 becomes its entries.
 ///
@@ -106,7 +94,7 @@ pub struct StressFile {
 pub enum StressParse {
     /// Version 3 entries.
     Parsed(StressFile),
-    /// Any other version, with the note Gadgetbridge's parser documents.
+    /// Any other version, with the documented note.
     UnsupportedVersion {
         /// The file header.
         header: StressHeader,
@@ -146,10 +134,6 @@ impl StressParse {
 
 /// Parses a `rrisqi_data.bin` file.
 ///
-/// Port of `HuaweiFileParsers.parseStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiStressParser.java` (`parseRri`). Entries without both a start and an end
-/// are skipped, and entries keep file order (Gadgetbridge additionally sorts them by end time).
 #[must_use]
 pub fn parse(data: &[u8]) -> StressParse {
     let Some(header) = parse_header(data) else {
@@ -175,8 +159,6 @@ pub fn parse(data: &[u8]) -> StressParse {
 
 /// Reads the three header fields, or `None` when the file is shorter than the header.
 ///
-/// Port of the header reads in `HuaweiFileParsers.parseStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`).
 fn parse_header(data: &[u8]) -> Option<StressHeader> {
     if data.len() < HEADER_LENGTH {
         return None;
@@ -190,9 +172,6 @@ fn parse_header(data: &[u8]) -> Option<StressHeader> {
 
 /// Reads one 66-byte entry, or `None` when the watch recorded no interval.
 ///
-/// Port of the entry reads in `HuaweiFileParsers.parseStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiStressParser.java` (`parseRri`).
 fn parse_entry(data: &[u8], offset: usize) -> Option<StressEntry> {
     let start = u32::from_be_bytes(data.get(offset..offset + 4)?.try_into().ok()?);
     let end = u32::from_be_bytes(data.get(offset + 4..offset + 8)?.try_into().ok()?);
@@ -232,7 +211,6 @@ fn parse_entry(data: &[u8], offset: usize) -> Option<StressEntry> {
 
 /// Formats epoch seconds as `ISO8601DateFormatter` does with its default options.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn iso_timestamp(seconds: i64) -> Option<String> {
     chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)

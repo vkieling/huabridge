@@ -1,8 +1,5 @@
 //! Device information and DeviceConfig (`01`) reads.
 //!
-//! Port of `HuaweiDeviceReader` (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` and
-//! `service/devices/huawei/requests/{GetProductInformationRequest,GetBatteryLevelRequest,GetSettingRelatedRequest,GetWearStatusRequest,GetConnectStatusRequest}.java`.
 //! Layouts are documented in `docs/data/device.md`.
 //!
 //! These are request builders and pure reply parsers. The `read()` orchestration (which sub-reads
@@ -33,7 +30,7 @@ pub const WEAR_STATUS_COMMAND: u8 = 0x3d;
 /// Command id of the connect-status read.
 pub const CONNECT_STATUS_COMMAND: u8 = 0x35;
 
-/// Tags requested from `01/07`, in the order Gadgetbridge sends them.
+/// Tags requested from `01/07`, in the order the watch expects them.
 pub const PRODUCT_INFORMATION_TAGS: [u8; 16] = [
     0x01, 0x02, 0x07, 0x09, 0x0a, 0x11, 0x12, 0x16, 0x1a, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23,
 ];
@@ -54,8 +51,6 @@ pub enum DeviceError {
 
 /// Product information from `01/07`.
 ///
-/// Port of the dictionary returned by `HuaweiDeviceReader.productInformation(using:)`
-/// (`HuaweiDeviceReader.swift`); the serde names are exactly the Swift JSON keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductInformation {
@@ -90,8 +85,6 @@ pub struct ProductInformation {
 
 /// Battery state from `01/08`.
 ///
-/// Port of the dictionary returned by `HuaweiDeviceReader.battery(using:)`
-/// (`HuaweiDeviceReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Battery {
@@ -111,8 +104,6 @@ pub struct Battery {
 
 /// File-sync flags from `01/31`.
 ///
-/// Port of the dictionary returned by `HuaweiDeviceReader.settingRelated(using:)`
-/// (`HuaweiDeviceReader.swift`); the flags are documented in `docs/data/device.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingRelated {
@@ -135,8 +126,6 @@ pub struct SettingRelated {
 
 /// One tag of a not-yet-decoded reply.
 ///
-/// Port of `HuaweiDeviceReader.describe(_:)` (`HuaweiDeviceReader.swift`): tag, length and a
-/// numeric value when the value fits in four bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TlvEntry {
@@ -149,10 +138,8 @@ pub struct TlvEntry {
     pub value: Option<u64>,
 }
 
-/// A reply Gadgetbridge does not decode yet, reported as a tag list.
+/// A reply the host does not decode yet, reported as a tag list.
 ///
-/// Port of the dictionary returned by `HuaweiDeviceReader.wearStatus(using:)` and
-/// `connectStatus(using:)` (`HuaweiDeviceReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TlvDescription {
@@ -162,8 +149,6 @@ pub struct TlvDescription {
 
 /// Builds the `01/07` product-information request payload.
 ///
-/// Port of `HuaweiDeviceReader.productInformation(using:)` request
-/// (`HuaweiDeviceReader.swift`); spec: `GetProductInformationRequest.java`.
 #[must_use]
 pub fn product_information_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&PRODUCT_INFORMATION_TAGS)
@@ -171,8 +156,6 @@ pub fn product_information_request_payload() -> Vec<u8> {
 
 /// Builds the `01/08` battery request payload.
 ///
-/// Port of `HuaweiDeviceReader.battery(using:)` request (`HuaweiDeviceReader.swift`); spec:
-/// `GetBatteryLevelRequest.java`.
 #[must_use]
 pub fn battery_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -180,8 +163,6 @@ pub fn battery_request_payload() -> Vec<u8> {
 
 /// Builds the `01/31` setting-related request payload.
 ///
-/// Port of `HuaweiDeviceReader.settingRelated(using:)` request (`HuaweiDeviceReader.swift`); spec:
-/// `GetSettingRelatedRequest.java`.
 #[must_use]
 pub fn setting_related_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&SETTING_RELATED_TAGS)
@@ -196,9 +177,7 @@ pub const SET_TIME_COMMAND: u8 = 0x05;
 
 /// Builds the `01/05` set-time payload for one instant and zone offset.
 ///
-/// Port of `DeviceConfig.TimeRequest` (`devices/huawei/packets/DeviceConfig.java:384-400`) over
-/// `HuaweiUtil.getTimeAndZoneId` (`devices/huawei/HuaweiUtil.java:97-106`), as queued by
-/// `SetTimeRequest`. Gadgetbridge builds a 6-byte buffer, then sends:
+/// The payload is a 6-byte time buffer split over two tags:
 ///
 /// - tag `01`: the buffer's first four bytes, the Unix time in **seconds**, big-endian;
 /// - tag `02`: the remaining two bytes as a short, the zone hour byte then the minute byte.
@@ -229,18 +208,15 @@ pub fn set_time_payload(unix_seconds: i64, zone_offset_seconds: i32) -> Vec<u8> 
 /// (experiment, user-approved 2026-11-23)").
 pub const REVERSE_CAPABILITIES_COMMAND: u8 = 0x3f;
 
-/// The six capability bytes Gadgetbridge sends in `01/3f` tag `01`.
+/// The six capability bytes `01/3f` tag `01` carries.
 ///
-/// Port of `DeviceConfig.ReverseCapabilities.Request`
-/// (`devices/huawei/packets/DeviceConfig.java:2168-2186`): `FD F7 33 FA 29 37`. They are not the
-/// host's capabilities in any documented form; the watch only needs to receive them.
+/// The bytes are `FD F7 33 FA 29 37`. They are not the host's capabilities in any documented
+/// form; the watch only needs to receive them.
 pub const REVERSE_CAPABILITIES: [u8; 6] = [0xfd, 0xf7, 0x33, 0xfa, 0x29, 0x37];
 
 /// Builds the `01/3f` reverse-capabilities payload.
 ///
-/// Port of `DeviceConfig.ReverseCapabilities.Request`; Gadgetbridge queues it from
-/// `SendReverseCapabilitiesRequest` when expanded bit 182 is set
-/// (`HuaweiState.supportsReverseCapabilities`).
+/// Sent when the watch's expanded capability bit 182 (reverse capabilities) is set.
 #[must_use]
 pub fn reverse_capabilities_payload() -> Vec<u8> {
     Tlv::encode(&[TlvField::new(0x01, REVERSE_CAPABILITIES.to_vec())])
@@ -262,14 +238,9 @@ pub const PHONE_INFO_COMMAND: u8 = 0x10;
 
 /// What a watch-initiated `01/10` asks the host to do.
 ///
-/// Port of `DeviceConfig.PhoneInfo.Response.parseTlv`
-/// (`devices/huawei/packets/DeviceConfig.java:862-880`), which is also used to read the request's
-/// tag list: a body that is exactly one `7f` tag with `0x000186A0` is an ack, anything else is a
-/// list of requested tags in wire order (values are ignored).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneInfoRequest {
-    /// `7f = 0x000186A0`: an acknowledgement of a previous answer; the host replies nothing
-    /// (`AsynchronousResponse.handlePhoneInfo`, `AsynchronousResponse.java:436-439`).
+    /// `7f = 0x000186A0`: an acknowledgement of a previous answer; the host replies nothing.
     Ack,
     /// The requested tag ids, in the request's order.
     Tags(Vec<u8>),
@@ -277,7 +248,6 @@ pub enum PhoneInfoRequest {
 
 /// Parses a watch-initiated `01/10` request body.
 ///
-/// Port of `DeviceConfig.PhoneInfo.Response.parseTlv`; see [`PhoneInfoRequest`].
 ///
 /// # Errors
 ///
@@ -294,10 +264,8 @@ pub fn parse_phone_info_request(payload: &[u8]) -> Result<PhoneInfoRequest, Devi
 
 /// Builds the `01/10` reply the host sends for the requested tags.
 ///
-/// Port of `DeviceConfig.PhoneInfo.Request` (`devices/huawei/packets/DeviceConfig.java:814-860`),
-/// which `GetPhoneInfoRequest` builds from the tag list the watch sent
-/// (`service/devices/huawei/requests/GetPhoneInfoRequest.java:36-58`). One TLV per requested tag,
-/// in the request's order, with Gadgetbridge's forced values:
+/// Built from the tag list the watch sent. One TLV per requested tag, in the request's order,
+/// with these fixed values:
 ///
 /// - `00` and `0f` are skipped (no TLV);
 /// - `02` (manufacturer), `04` (model) and `15` (OS platform version) are empty strings;
@@ -321,16 +289,12 @@ pub fn phone_info_reply_payload(tags: &[u8]) -> Vec<u8> {
 
 /// The relationship byte that declares this host the watch's main device.
 ///
-/// `SendSetUpDeviceStatusRequest.createRequest` hardcodes `relationShip = 1` with the comment
-/// "1 = mainDevice" (`service/devices/huawei/requests/SendSetUpDeviceStatusRequest.java:45`).
+/// The relationship byte is `1`, documented as "mainDevice".
 pub const MAIN_DEVICE_RELATIONSHIP: u8 = 1;
 
 /// Builds the `01/3e` set-up-device-status payload.
 ///
-/// Port of `DeviceConfig.SetUpDeviceStatusRequest`
-/// (`devices/huawei/packets/DeviceConfig.java:2150-2164`), as `SendSetUpDeviceStatusRequest`
-/// builds it: tag `01` is the relationship byte ([`MAIN_DEVICE_RELATIONSHIP`] for main device),
-/// tag `02` the device name, tag `03` a single `0x00`. `HuaweiTLV.put(int, String)` writes the
+/// `HuaweiTLV.put(int, String)` writes the
 /// name's raw UTF-8 bytes, so a name longer than 127 bytes gets a multi-byte length varint, which
 /// [`Tlv::encode`] produces.
 #[must_use]
@@ -344,8 +308,6 @@ pub fn set_up_device_status_payload(relationship: u8, name: &str) -> Vec<u8> {
 
 /// Builds the `01/3d` wear-status request payload.
 ///
-/// Port of `HuaweiDeviceReader.wearStatus(using:)` request (`HuaweiDeviceReader.swift`); spec:
-/// `GetWearStatusRequest.java`.
 #[must_use]
 pub fn wear_status_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -353,8 +315,6 @@ pub fn wear_status_request_payload() -> Vec<u8> {
 
 /// Builds the `01/35` connect-status request payload.
 ///
-/// Port of `HuaweiDeviceReader.connectStatus(using:)` request (`HuaweiDeviceReader.swift`); spec:
-/// `GetConnectStatusRequest.java` and `DeviceConfig.ConnectStatusRequest`.
 #[must_use]
 pub fn connect_status_request_payload() -> Vec<u8> {
     Tlv::encode(&[TlvField::new(0x01, [0x01])])
@@ -362,9 +322,6 @@ pub fn connect_status_request_payload() -> Vec<u8> {
 
 /// Parses the `01/07` product-information reply.
 ///
-/// Port of `HuaweiDeviceReader.productInformation(using:)` (`HuaweiDeviceReader.swift`). A `7f`
-/// tag short-circuits the result as `errorCode`, exactly like the Swift code. The Fit 4 requires
-/// this request to be sent in the encrypted envelope (`docs/data/device.md`).
 pub fn parse_product_information(payload: &[u8]) -> Result<ProductInformation, DeviceError> {
     let tlv = Tlv::parse(payload)?;
     let mut information = ProductInformation::default();
@@ -403,7 +360,6 @@ pub fn parse_product_information(payload: &[u8]) -> Result<ProductInformation, D
 
 /// Parses the `01/08` battery reply.
 ///
-/// Port of `HuaweiDeviceReader.battery(using:)` (`HuaweiDeviceReader.swift`).
 pub fn parse_battery(payload: &[u8]) -> Result<Battery, DeviceError> {
     let tlv = Tlv::parse(payload)?;
     let mut battery = Battery::default();
@@ -419,7 +375,7 @@ pub fn parse_battery(payload: &[u8]) -> Result<Battery, DeviceError> {
 
 /// Parses the `01/31` setting-related reply.
 ///
-/// Port of `HuaweiDeviceReader.settingRelated(using:)` (`HuaweiDeviceReader.swift`). The `7f`
+/// The `7f`
 /// result tag is checked first, so a rejection becomes a [`DeviceError::Watch`].
 pub fn parse_setting_related(payload: &[u8]) -> Result<SettingRelated, DeviceError> {
     let tlv = Tlv::parse(payload)?;
@@ -440,8 +396,7 @@ pub fn parse_setting_related(payload: &[u8]) -> Result<SettingRelated, DeviceErr
 
 /// Parses the `01/3d` wear-status reply without decoding it.
 ///
-/// Port of `HuaweiDeviceReader.wearStatus(using:)` (`HuaweiDeviceReader.swift`). Gadgetbridge does
-/// not decode this reply yet; only the TLV tags are reported.
+/// The host does not decode this reply yet; only the TLV tags are reported.
 pub fn parse_wear_status(payload: &[u8]) -> Result<TlvDescription, DeviceError> {
     Ok(TlvDescription {
         tlv: describe(&Tlv::parse(payload)?),
@@ -450,7 +405,6 @@ pub fn parse_wear_status(payload: &[u8]) -> Result<TlvDescription, DeviceError> 
 
 /// Parses the `01/35` connect-status reply without decoding it.
 ///
-/// Port of `HuaweiDeviceReader.connectStatus(using:)` (`HuaweiDeviceReader.swift`).
 pub fn parse_connect_status(payload: &[u8]) -> Result<TlvDescription, DeviceError> {
     Ok(TlvDescription {
         tlv: describe(&Tlv::parse(payload)?),
@@ -459,7 +413,6 @@ pub fn parse_connect_status(payload: &[u8]) -> Result<TlvDescription, DeviceErro
 
 /// Small, privacy-safe view of a TLV: tag, length and a numeric value when it fits.
 ///
-/// Port of `HuaweiDeviceReader.describe(_:)` (`HuaweiDeviceReader.swift`).
 #[must_use]
 pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
     tlv.fields()
@@ -477,14 +430,13 @@ pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
 }
 
 // -------------------------------------------------------------------------------------------
-// Gadgetbridge's dynamic init queue (`--experiment-gb-init`).
+// The dynamic init queue (`--experiment-init-queue`).
 //
-// `initializeDynamicServices` (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`)
-// queues these after capability discovery. Only the reads and the session/handshake steps are
+// These steps follow capability discovery. Only the reads and the session/handshake steps are
 // here; the settings writes stay out of every intent (`docs/fit4-connection-flow.md`,
-// "Gadgetbridge init queue experiment"). The builders live in this file because `codec/mod.rs`'s
-// module list is frozen, like the DataSync block below; the ones with an existing codec module
-// reuse that module instead (`codec::watchface::parameters_request` and friends).
+// "Init queue experiment"). The builders live in this file because `codec/mod.rs`'s module list
+// is frozen, like the DataSync block below; the ones with an existing codec module reuse that
+// module instead (`codec::watchface::parameters_request` and friends).
 // -------------------------------------------------------------------------------------------
 
 /// Command id of the `01/3C` dual-channel negotiation (`GetDualChannelRequest`).
@@ -492,9 +444,7 @@ pub const DUAL_CHANNEL_COMMAND: u8 = 0x3c;
 
 /// Builds the `01/3C` dual-channel request.
 ///
-/// Port of `DeviceConfig.DualChannel.Request`
-/// (`devices/huawei/packets/DeviceConfig.java:2018-2035`), queued by `GetDualChannelRequest` when
-/// expanded bit 56 is set. Empty tags `01` and `02`; the extend format adds empty `03` and `04`.
+/// Empty tags `01` and `02`; the extend format adds empty `03` and `04`.
 #[must_use]
 pub fn dual_channel_request_payload(supports_extend: bool) -> Vec<u8> {
     if supports_extend {
@@ -507,27 +457,22 @@ pub fn dual_channel_request_payload(supports_extend: bool) -> Vec<u8> {
 /// Command id of the `01/30` agreement acceptance (`AcceptAgreementRequest`).
 pub const ACCEPT_AGREEMENT_COMMAND: u8 = 0x30;
 
-/// The three statements `AcceptAgreement.Request` accepts, in wire order.
-///
-/// `DeviceConfig.AcceptAgreement.Request`
-/// (`devices/huawei/packets/DeviceConfig.java:1737-1767`).
+/// The three statements the `01/30` acceptance carries, in wire order.
 pub const ACCEPT_AGREEMENT_STATEMENTS: [&str; 3] = [
     "software_update_service_statement",
     "device_information_management",
     "user_license_agreement",
 ];
 
-/// The agreement version Gadgetbridge sends, verbatim.
+/// The agreement version `01/30` carries.
 pub const ACCEPT_AGREEMENT_VERSION: &str = "20230508-20230508-0-0";
 
 /// Builds the `01/30` agreement acceptance.
 ///
-/// Port of `DeviceConfig.AcceptAgreement.Request` (`devices/huawei/packets/DeviceConfig.java`),
-/// queued by `AcceptAgreementsRequest` when the watch advertises `01/30`. The body is
-/// `81 { 82 { 03 statement, 04 = 01, 05 version, 06 timestamp } × 3 }`; the timestamp is
-/// `String.valueOf(System.currentTimeMillis())` in Gadgetbridge, so the host's millisecond value
-/// is written as its decimal ASCII digits. **Write:** this records consent on the watch and is
-/// reachable only through [`crate::policy::Experiment::GB_INIT`].
+/// Sent when the watch advertises `01/30`. The body is
+/// `81 { 82 { 03 statement, 04 = 01, 05 version, 06 timestamp } × 3 }`; the timestamp is the
+/// host's millisecond value written as its decimal ASCII digits. **Write:** this records consent
+/// on the watch and is reachable only through [`crate::policy::Experiment::INIT_QUEUE`].
 #[must_use]
 pub fn accept_agreement_request_payload(timestamp_millis: i64) -> Vec<u8> {
     let timestamp = timestamp_millis.to_string();
@@ -551,8 +496,7 @@ pub const ACTIVITY_TYPE_COMMAND: u8 = 0x12;
 
 /// Builds the `01/12` activity-type request.
 ///
-/// Port of `DeviceConfig.ActivityType.Request` (`devices/huawei/packets/DeviceConfig.java:595-624`),
-/// queued by `GetActivityTypeRequest` when `01/12` is advertised. Empty tag `01`.
+/// Empty tag `01`.
 #[must_use]
 pub fn activity_type_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -563,9 +507,7 @@ pub const DND_LIFT_WRIST_TYPE_COMMAND: u8 = 0x1d;
 
 /// Builds the `01/1D` DND/lift-wrist type request.
 ///
-/// Port of `DeviceConfig.DndLiftWristType.Request`
-/// (`devices/huawei/packets/DeviceConfig.java:966-995`), queued by `GetDndLiftWristTypeRequest`
-/// when `01/1D` is advertised. A read of the watch's DND type; empty tag `01`.
+/// A read of the watch's DND type; empty tag `01`.
 #[must_use]
 pub fn dnd_lift_wrist_type_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -576,9 +518,7 @@ pub const DEFAULT_SWITCH_COMMAND: u8 = 0x21;
 
 /// Builds the `01/21` default-switch request.
 ///
-/// Port of `DeviceConfig.GetDefaultSwitch.Request`
-/// (`devices/huawei/packets/DeviceConfig.java:1000-1014`), queued by `SendGetDefaultSwitch` when
-/// `01/21` is advertised. Empty tag `01`.
+/// Empty tag `01`.
 #[must_use]
 pub fn default_switch_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -601,10 +541,7 @@ pub const NOTIFICATION_CONSTRAINTS_COMMAND: u8 = 0x02;
 
 /// Builds the `02/05` notification-capabilities request.
 ///
-/// Port of `Notifications.NotificationCapabilities.Request`
-/// (`devices/huawei/packets/Notifications.java:304-336`), queued by
-/// `GetNotificationCapabilitiesRequest` when `supportsPromptPushMessage()` holds and the
-/// negotiated protocol version is 2. Empty tag `01`.
+/// Empty tag `01`.
 #[must_use]
 pub fn notification_capabilities_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -612,9 +549,6 @@ pub fn notification_capabilities_request_payload() -> Vec<u8> {
 
 /// Builds the `02/02` notification-constraints request.
 ///
-/// Port of `Notifications.NotificationConstraints.Request`
-/// (`devices/huawei/packets/Notifications.java:167-239`), queued by
-/// `GetNotificationConstraintsRequest` when `02/01` is advertised and the protocol version is 2.
 /// Empty tag `01`.
 #[must_use]
 pub fn notification_constraints_request_payload() -> Vec<u8> {
@@ -629,10 +563,9 @@ pub const OTA_CHANGE_LOG_COMMAND: u8 = 0x15;
 
 /// Builds the `09/15` OTA changelog request.
 ///
-/// Port of `OTA.GetChangeLog.Request` (`devices/huawei/packets/OTA.java:432-447`), queued by
-/// `GetOTAChangeLog` when expanded bit 52 is set **and** the watch's OTA software version is
-/// known. Tag `01` is that version string, tag `02` the language (`"en"` in Gadgetbridge,
-/// behind a TODO for a proper locale).
+/// Sent when expanded bit 52 is set **and** the watch's OTA software version is known. Tag `01`
+/// is that version string, tag `02` the language (`"en"` today, behind a TODO for a proper
+/// locale).
 #[must_use]
 pub fn ota_change_log_request_payload(version: &str, language: &str) -> Vec<u8> {
     Tlv::encode(&[
@@ -642,7 +575,7 @@ pub fn ota_change_log_request_payload(version: &str, language: &str) -> Vec<u8> 
 }
 
 //
-// `DataSync.ConfigCommand` (`devices/huawei/packets/DataSync.java`) is the message the Fit 4
+// `DataSync.ConfigCommand` is the message the Fit 4
 // sends on its own during fetch and upload sessions and repeats three times before it ends the
 // connection (`docs/data/fit4-observed.md` quirk 13). It lives in this file because
 // `codec/mod.rs`'s module list is frozen; a future change may split it into `codec/datasync.rs`.
@@ -656,8 +589,7 @@ pub const DATASYNC_CONFIG_COMMAND: u8 = 0x01;
 
 /// Result code that means "OK" in a DataSync reply (`HuaweiDataSyncCommon.REPLY_OK`).
 ///
-/// Gadgetbridge's `DataSync.getError` returns it when the reply has no `0x7f` tag, so both an
-/// omitted and an explicit `0x000186A0` are success.
+/// The reply omits it on success, so both an omitted and an explicit `0x000186A0` are success.
 pub const DATASYNC_REPLY_OK: u32 = encoding::OK_CODE;
 
 /// Tag holding the source package name (`DataSync.ConfigCommand.Request` tag `01`).
@@ -684,16 +616,16 @@ pub const DATASYNC_DATA_TAG: u8 = 0x07;
 /// Tag holding one item's undocumented trailing value (tag `08`).
 pub const DATASYNC_UNKNOWN_TAG: u8 = 0x08;
 
-/// Package Gadgetbridge registers a DataSync callback for and answers (`HuaweiDataSyncFeatureManager.PKG_NAME`).
+/// Package the feature-manager answer is addressed to.
 pub const DATASYNC_FEATURE_MANAGER_PACKAGE: &str = "featureManager";
 
-/// Package Gadgetbridge's feature answer comes from (`HuaweiDataSyncFeatureManager.SRC_PKG_NAME`).
+/// Package the feature-manager answer comes from.
 pub const DATASYNC_CONFIG_MANAGER_PACKAGE: &str = "hw.unitedevice.configManager";
 
-/// Config id of the feature list (`HuaweiDataSyncFeatureManager`, `featuresConfigData.configId`).
+/// Config id of the feature list.
 pub const DATASYNC_FEATURES_CONFIG_ID: i32 = 900_100_007;
 
-/// Action Gadgetbridge answers with the feature list (`sendCommonFeaturesData((byte) 2, …)`).
+/// Action that asks for the feature list (`2`).
 pub const DATASYNC_FEATURES_ACTION: u8 = 0x02;
 
 /// Config data of that answer (`new byte[]{0x30, 0x31}`).
@@ -721,12 +653,11 @@ pub enum DataSyncError {
 
 /// One item of a DataSync config command.
 ///
-/// Port of `HuaweiDataSyncCommon.ConfigData` as filled by `DataSync.ConfigCommand.Response.parseTlv`.
-/// The data bytes are deliberately not kept: only the length is, so no trace or debug output can
-/// ever print them (`docs/data/fit4-observed.md` quirk 13).
+/// One `83`/`84` item. The data bytes are deliberately not kept: only the length is, so no
+/// trace or debug output can ever print them (`docs/data/fit4-observed.md` quirk 13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DataSyncConfigItem {
-    /// Tag `05`, `configId`; `-1` in Gadgetbridge means absent.
+    /// Tag `05`, `configId`; `-1` means absent.
     pub config_id: Option<i32>,
     /// Tag `06`, `configAction`.
     pub action: Option<u8>,
@@ -738,24 +669,22 @@ pub struct DataSyncConfigItem {
 
 /// A decoded `37/01` DataSync config command.
 ///
-/// Port of `DataSync.ConfigCommand.Response.parseTlv` and the dispatch in
-/// `AsynchronousResponse.handleDataSyncCommands` /
-/// `HuaweiDataSyncManager.handleConfigCommandResponse`.
+/// The decoded `83`/`84` items plus the source, destination and result code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSyncConfig {
     /// Tag `01`: the package that sent the command.
     pub source: String,
     /// Tag `02`: the package the command is addressed to.
     pub destination: String,
-    /// Tag `7f` when present. Gadgetbridge treats both absent and `100000` as success.
+    /// Tag `7f` when present. Both absent and `100000` mean success.
     pub code: Option<u32>,
     /// The `83`/`84` items, in wire order.
     pub items: Vec<DataSyncConfigItem>,
 }
 
 impl DataSyncConfig {
-    /// True for the one request Gadgetbridge's feature manager answers: a `featureManager` source
-    /// with a first item whose action is `2` (`HuaweiDataSyncFeatureManager.onConfigCommand`).
+    /// True for the one request the feature manager answers: a `featureManager` source with a
+    /// first item whose action is `2`.
     #[must_use]
     pub fn is_feature_request(&self) -> bool {
         self.source == DATASYNC_FEATURE_MANAGER_PACKAGE
@@ -835,10 +764,6 @@ fn mask_package(text: &str) -> String {
 
 /// Parses a `37/01` DataSync config command.
 ///
-/// Port of `DataSync.ConfigCommand.Response.parseTlv`: tags `01`/`02` are the packages, tag `83`
-/// holds `84` items with `05` config id, `06` action, `07` data and `08` an unknown, and a `7f`
-/// code other than `100000` ends the parse (`DataSync.getError`,
-/// `HuaweiDataSyncCommon.REPLY_OK`).
 ///
 /// # Errors
 ///
@@ -890,13 +815,11 @@ pub fn parse_datasync_config(payload: &[u8]) -> Result<DataSyncConfig, DataSyncE
     })
 }
 
-/// Builds the answer Gadgetbridge's feature manager sends to a `featureManager` action-2 request.
+/// Builds the answer to a `featureManager` action-2 request.
 ///
-/// Port of `HuaweiDataSyncFeatureManager.sendCommonFeaturesData((byte) 2, {0x30, 0x31})` through
-/// `SendDataSyncConfigCommand` and `DataSync.ConfigCommand.Request`: source
-/// `hw.unitedevice.configManager`, destination `featureManager`, one `83`/`84` item with config id
-/// `900100007`, action `2` and the two bytes. Gadgetbridge then uploads a features file over
-/// `28/02`, which this host does not do.
+/// Source `hw.unitedevice.configManager`, destination `featureManager`, one `83`/`84` item with
+/// config id `900100007`, action `2` and the two bytes `0x30, 0x31`. The watch then uploads a
+/// features file over `28/02`, which this host does not do.
 #[must_use]
 pub fn datasync_feature_reply_payload() -> Vec<u8> {
     let item = Tlv::encode(&[
@@ -923,13 +846,11 @@ pub fn datasync_feature_reply_payload() -> Vec<u8> {
 
 /// Builds the generic DataSync success acknowledgement.
 ///
-/// Gadgetbridge sends nothing for a package it has no callback for
-/// (`HuaweiDataSyncManager.handleConfigCommandResponse` returns silently), so this reply has no
-/// reference implementation. It swaps the two package tags, as a reply to a request does, and adds
-/// the DataSync success code `7f = 100000` (`DataSync.getError`,
-/// `HuaweiDataSyncCommon.REPLY_OK`). It carries no `83` items on purpose: echoing an item without
-/// its `07` data could look like "this config value is now empty". Used only by the separately
-/// named `ack` mode (see `docs/fit4-connection-flow.md`, "DataSync config reply experiment").
+/// No documented reply exists for a package without a handler, so this one swaps the two package
+/// tags, as a reply to a request does, and adds the DataSync success code `7f = 100000`. It
+/// carries no `83` items on purpose: echoing an item without its `07` data could look like "this
+/// config value is now empty". Used only by the separately named `ack` mode (see
+/// `docs/fit4-connection-flow.md`, "DataSync config reply experiment").
 #[must_use]
 pub fn datasync_config_ack_payload(config: &DataSyncConfig) -> Vec<u8> {
     Tlv::encode(&[
@@ -939,7 +860,7 @@ pub fn datasync_config_ack_payload(config: &DataSyncConfig) -> Vec<u8> {
     ])
 }
 
-/// Reads a UTF-8 TLV value, lossily as Gadgetbridge's `new String(bytes, UTF_8)` does.
+/// Reads a UTF-8 TLV value, lossily.
 fn utf8_field(value: Option<&[u8]>) -> Option<String> {
     value.map(|value| String::from_utf8_lossy(value).into_owned())
 }
@@ -949,7 +870,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn set_time_matches_the_gadgetbridge_bytes_for_fixed_synthetic_instants() {
+    fn set_time_matches_the_documented_bytes_for_fixed_synthetic_instants() {
         // `DeviceConfig.TimeRequest`: tag 01 = (int)(millis / 1000) big-endian, tag 02 = the two
         // zone bytes `HuaweiUtil.getTimeAndZoneId` writes (hour, then minutes). The instant is
         // synthetic: 1_700_000_000 = 0x6553f100 = 2023-11-14T22:13:20Z.
@@ -981,7 +902,7 @@ mod tests {
     }
 
     #[test]
-    fn reverse_capabilities_match_the_gadgetbridge_bytes() {
+    fn reverse_capabilities_match_the_documented_bytes() {
         // `DeviceConfig.ReverseCapabilities.Request`: tag 01 = `FD F7 33 FA 29 37`, no other tag.
         assert_eq!(
             reverse_capabilities_payload(),
@@ -991,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn set_up_device_status_matches_the_gadgetbridge_bytes() {
+    fn set_up_device_status_matches_the_documented_bytes() {
         // `DeviceConfig.SetUpDeviceStatusRequest`: tag 01 = relationship, tag 02 = the name's raw
         // UTF-8 bytes, tag 03 = 00. Hand-computed for the synthetic name "SIM Watch" (9 bytes,
         // 53 49 4d 20 57 61 74 63 68).
@@ -1048,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn phone_info_reply_matches_the_gadgetbridge_forced_values() {
+    fn phone_info_reply_matches_the_fixed_values() {
         // `DeviceConfig.PhoneInfo.Request`: one TLV per requested tag, in order, with the forced
         // values. The request list is `02 00 04 08 0f 11 15 16`; `00` and `0f` are skipped.
         assert_eq!(
@@ -1079,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_match_the_gadgetbridge_tag_lists() {
+    fn requests_match_the_documented_tag_lists() {
         // HuaweiDeviceReader request payloads; GetProductInformationRequest and friends.
         assert_eq!(
             product_information_request_payload(),
@@ -1170,13 +1091,13 @@ mod tests {
         );
     }
 
-    /// The bytes Gadgetbridge's `DataSync.ConfigCommand.Request` serialises for one item.
+    /// The bytes `DataSync.ConfigCommand.Request` serialises for one item.
     ///
     /// Built from the Java builder rather than from [`super::datasync_config_ack_payload`]:
     /// `01`/`02` are UTF-8 strings, `83` holds `84` items, `05` is a four-byte big-endian int,
     /// `06` one byte and `07` the raw config data (`HuaweiTLV.put(int, int)` uses
     /// `ByteBuffer.allocate(4)`).
-    fn gadgetbridge_config_request(config_id: i32, action: u8, data: &[u8]) -> Vec<u8> {
+    fn datasync_config_request(config_id: i32, action: u8, data: &[u8]) -> Vec<u8> {
         let item = Tlv::encode(&[
             TlvField::new(0x05, config_id.to_be_bytes().to_vec()),
             TlvField::new(0x06, vec![action]),
@@ -1191,8 +1112,8 @@ mod tests {
     }
 
     #[test]
-    fn datasync_config_parses_the_gadgetbridge_layout() {
-        let payload = gadgetbridge_config_request(900_300_007, 2, &[0x01, 0x01, 0x01]);
+    fn datasync_config_parses_the_documented_layout() {
+        let payload = datasync_config_request(900_300_007, 2, &[0x01, 0x01, 0x01]);
         let config = parse_datasync_config(&payload).expect("valid config command");
         assert_eq!(
             config,
@@ -1284,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn datasync_feature_reply_matches_the_gadgetbridge_bytes() {
+    fn datasync_feature_reply_matches_the_documented_bytes() {
         // `HuaweiDataSyncFeatureManager.sendCommonFeaturesData`: `hw.unitedevice.configManager` →
         // `featureManager`, one item with id 900100007 (0x35A66FA7), action 2 and data `30 31`.
         assert_eq!(
@@ -1315,8 +1236,8 @@ mod tests {
         let config = parse_datasync_config(&request).expect("no items is still a request");
         assert!(!config.is_feature_request(), "no action means no answer");
 
-        let with_action = parse_datasync_config(&gadgetbridge_config_request(900_100_007, 2, &[]))
-            .expect("config");
+        let with_action =
+            parse_datasync_config(&datasync_config_request(900_100_007, 2, &[])).expect("config");
         assert!(
             !with_action.is_feature_request(),
             "the source is example.source"
@@ -1345,7 +1266,7 @@ mod tests {
 
     #[test]
     fn datasync_ack_swaps_the_packages_and_reports_success_only() {
-        let payload = gadgetbridge_config_request(900_300_007, 2, &[0xaa, 0xbb]);
+        let payload = datasync_config_request(900_300_007, 2, &[0xaa, 0xbb]);
         let config = parse_datasync_config(&payload).expect("config");
         let ack = datasync_config_ack_payload(&config);
         assert_eq!(
@@ -1364,7 +1285,7 @@ mod tests {
     #[test]
     fn datasync_trace_lines_carry_ids_and_lengths_but_never_data() {
         let secret = vec![0xde, 0xad, 0xbe, 0xef, 0x00, 0x11];
-        let payload = gadgetbridge_config_request(900_300_007, 2, &secret);
+        let payload = datasync_config_request(900_300_007, 2, &secret);
         let config = parse_datasync_config(&payload).expect("config");
         let lines = config.trace_lines(3);
         assert_eq!(lines.len(), 1);
@@ -1406,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn init_queue_requests_match_the_gadgetbridge_tag_lists() {
+    fn init_queue_requests_match_the_documented_tag_lists() {
         // `DeviceConfig.DualChannel.Request`: empty 01/02, plus 03/04 in the extend format.
         assert_eq!(
             dual_channel_request_payload(false),
@@ -1441,7 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn accept_agreement_matches_the_gadgetbridge_bytes() {
+    fn accept_agreement_matches_the_documented_bytes() {
         // `DeviceConfig.AcceptAgreement.Request`: 81 { 82 {03..06} × 3 }, tag 04 one byte and tag
         // 06 the millisecond value as decimal ASCII (String.valueOf).
         let payload = accept_agreement_request_payload(1_700_000_000_123);

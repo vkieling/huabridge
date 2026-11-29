@@ -1,12 +1,7 @@
 //! Sleep-area responder.
 //!
-//! Port of `HuaweiActivityReader.readSleep`/`sleepRecords`/`parseSleepContainer`
-//! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-//! `devices/huawei/packets/FitnessData.java` (`MessageData.SleepResponse`) and
-//! `docs/data/sleep.md`.
-//!
 //! Only the basic `07/0C`/`07/0D` periods live here; TruSleep files belong to the `files` area.
-//! Night-time periods use the only codes Gadgetbridge names as sleep (`0x06` light, `0x07` deep);
+//! Night-time periods use the only codes named as sleep (`0x06` light, `0x07` deep);
 //! a few short daytime periods carry 1/2/3 so the consumer's sleep filter is exercised
 //! (`docs/data/fit4-observed.md` quirk 5).
 

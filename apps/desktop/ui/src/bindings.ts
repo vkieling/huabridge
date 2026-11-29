@@ -228,7 +228,7 @@ export const commands = {
 	 *
 	 *  The webview has no native file-dialog plugin in this app, so the screen passes the selected
 	 *  file's bytes rather than a path. `title` and `artist` fall back to the file stem and
-	 *  "Unknown artist", which is what Gadgetbridge does when a file has no tags.
+	 *  "Unknown artist", which is the fallback when a file has no tags.
 	 *
 	 *  A real watch needs `confirmed` from the screen's "This writes to your watch" dialog. Demo mode
 	 *  targets the in-process simulator and needs no confirmation. This command is never run against a
@@ -1425,7 +1425,7 @@ export type DeviceSummary = {
 export type DeviceSupport =
 /**  Real hardware confirmed the profile end to end. */
 "verified" |
-/**  Shipped by Gadgetbridge as experimental and modelled on a verified family member. */
+/**  Shipped as experimental and modelled on a verified family member. */
 "experimental" |
 /**  No source states the model's behaviour; watch writes stay blocked. */
 "unverified";
@@ -1613,9 +1613,8 @@ export type MusicTrackInfo = {
 	/**
 	 *  Index the watch assigned the track.
 	 *
-	 *  This is also the music id a delete sends: Gadgetbridge builds `GBDeviceMusic(index, …)` from
-	 *  the `25/05` tag `04` value and sends `getId()` in `25/08` tag `04`
-	 *  (`MusicManagerActivity.deleteMusicFromDevice`). A track without one cannot be deleted.
+	 *  This is also the music id a delete sends: the `25/05` tag `04` value goes back in `25/08`
+	 *  tag `04`. A track without one cannot be deleted.
 	 */
 	index: number | null,
 	/**  Title. */

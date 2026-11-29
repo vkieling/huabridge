@@ -471,8 +471,8 @@ struct WorkoutMinuteSamples {
 ///
 /// Heart rate is the mean of the valid readings in the minute (zero and values outside a byte are
 /// ignored), steps is the mean step rate in steps per minute, and kcal is the sum of the samples'
-/// per-sample calories. Gadgetbridge's `HuaweiWorkoutGbParser` adds those same per-sample calories
-/// into the workout total in kcal, so they are increments rather than a running total.
+/// per-sample calories. Those per-sample calories are increments into the workout total in kcal,
+/// not a running total.
 ///
 /// Samples are clipped to `[start, end)`; a workout with no stored samples contributes nothing.
 /// These minutes never overwrite `detail_minutes`; the screen draws them only where the daily
@@ -756,9 +756,7 @@ fn stage_label(code: i64, source: &str) -> String {
             other => format!("Stage {other}"),
         };
     }
-    // The dictionary's stage numbers are named by Gadgetbridge's
-    // `HuaweiSleepSessionProvider.sleepStageToActivityKind`
-    // (`devices/huawei/HuaweiSleepSessionProvider.kt`): 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
+    // The dictionary's stage numbers are 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
     match code {
         1 => "Light".to_owned(),
         2 => "REM".to_owned(),
@@ -831,7 +829,7 @@ fn dictionary_night(night: &TruSleepNight) -> SleepNight {
         stages,
         notes: vec![
             "The night comes from the watch's detailed sleep file.".to_owned(),
-            "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap."
+            "Stages are named from this file's numbers: light, REM, deep, awake and nap."
                 .to_owned(),
         ],
     }
@@ -1505,8 +1503,7 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
             .collect(),
-        // The `25/04` tag `02` value is already megabytes, as Gadgetbridge's
-        // `music_huawei_device_info` string reads it.
+        // The `25/04` tag `02` value is already megabytes.
         available_space_mb: i64::try_from(read.capabilities.available_space.unwrap_or_default())
             .unwrap_or_default(),
     })

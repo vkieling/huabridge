@@ -403,7 +403,7 @@ struct SimOpener {
     main_device: Option<MainDeviceModel>,
     experiment_datasync_reply: DataSyncReply,
     datasync_config: Option<DataSyncConfigModel>,
-    experiment_gb_init: bool,
+    experiment_init_queue: bool,
     /// The per-connection account submission (`1a/05`); on unless a test turns it off.
     submit_account: bool,
     /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
@@ -430,7 +430,7 @@ impl SimOpener {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
-            experiment_gb_init: false,
+            experiment_init_queue: false,
             submit_account: true,
             session_limit: None,
             unreachable: Vec::new(),
@@ -467,9 +467,9 @@ impl SimOpener {
         self
     }
 
-    /// Runs the approved Gadgetbridge init queue on every connection.
-    fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
-        self.experiment_gb_init = gb_init;
+    /// Runs the approved init queue on every connection.
+    fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
+        self.experiment_init_queue = enabled;
         self
     }
 
@@ -545,8 +545,8 @@ impl SessionOpener for SimOpener {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
-        if self.experiment_gb_init {
-            config = config.with_experiment_gb_init(true);
+        if self.experiment_init_queue {
+            config = config.with_experiment_init_queue(true);
         }
         if let Some(limit) = self.session_limit {
             config = config.with_session_limit(limit);
@@ -572,7 +572,7 @@ impl SessionOpener for SimOpener {
                 .with_experiment_configure(self.experiment_configure)
                 .with_experiment_main_device(self.experiment_main_device)
                 .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                .with_experiment_gb_init(self.experiment_gb_init)
+                .with_experiment_init_queue(self.experiment_init_queue)
                 .with_submit_account(self.submit_account),
         )
         .await
@@ -841,10 +841,7 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
         files["sleep"]["sleeps"].as_array().map(Vec::len),
         Some(TRU_SLEEP_RECORD_COUNT)
     );
-    assert_eq!(
-        files["stress"]["note"],
-        "only version 3 is parsed by Gadgetbridge"
-    );
+    assert_eq!(files["stress"]["note"], "only version 3 is parsed");
     assert_eq!(
         files["ecg"]["skipped"],
         "expanded capability 106 (ECG) is not set"
@@ -1938,7 +1935,7 @@ async fn the_main_device_declaration_runs_before_the_area_commands() {
         assert!(reverse < declare, "reverse capabilities come first");
         assert!(declare < area, "the declaration precedes the area read");
         // The watch asks for phone information right after the declaration; the host answers
-        // Gadgetbridge's forced values while the area request is outstanding.
+        // fixed values while the area request is outstanding.
         let answer = handle
             .phone_info_answer()
             .expect("the phone-info request was answered");
@@ -1980,8 +1977,8 @@ async fn the_main_device_declaration_runs_before_the_area_commands() {
 
 /// The approved post-auth configure experiment, from `docs/fit4-connection-flow.md`.
 ///
-/// Gadgetbridge queues `01/07`, `01/05` and `01/08` right after authentication
-/// (`HuaweiSupportProvider.initializeDeviceConfigure`) and this host normally sends none of them.
+/// `01/07`, `01/05` and `01/08` follow authentication in the reference flow, and this host
+/// normally sends none of them.
 /// With the switch on they must arrive first, in that order, before capability discovery, and the
 /// area must still be read.
 #[tokio::test]
@@ -2007,7 +2004,7 @@ async fn the_configure_experiment_sends_three_commands_before_capability_discove
         assert_eq!(
             served.get(..3),
             Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
-            "the configure step must come first, in Gadgetbridge's order: {served:?}"
+            "the configure step must come first, in documented order: {served:?}"
         );
         assert_eq!(
             served.get(3).copied(),
@@ -2144,7 +2141,7 @@ async fn without_the_datasync_reply_a_long_fetch_needs_many_connections() {
 
 /// A fetch with both new switches on reads exactly the same data and completes.
 #[tokio::test]
-async fn a_fetch_with_the_gadgetbridge_init_experiment_still_completes() {
+async fn a_fetch_with_the_init_queue_experiment_still_completes() {
     let areas = [Area::Device, Area::Activity];
     let mut plain = SimOpener::new(Scenario::Default);
     let baseline = fetch_areas(
@@ -2155,7 +2152,7 @@ async fn a_fetch_with_the_gadgetbridge_init_experiment_still_completes() {
     )
     .await;
 
-    let mut opener = SimOpener::new(Scenario::Default).with_experiment_gb_init(true);
+    let mut opener = SimOpener::new(Scenario::Default).with_experiment_init_queue(true);
     let report = fetch_areas(
         &mut opener,
         &areas,

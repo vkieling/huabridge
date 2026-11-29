@@ -5,9 +5,6 @@ use crate::tlv::Tlv;
 
 /// A decoded Huawei message.
 ///
-/// Port of `HuaweiMessage` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-/// `devices/huawei/HuaweiPacket.java` (`serviceId`, `commandId`, TLV body).
-///
 /// The Swift type keeps the raw wire bytes for `--capture`; the Rust model deliberately drops
 /// them because captures are written by the transport layer before decoding.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -32,8 +29,6 @@ impl Message {
 
     /// Parses the payload as TLV, as every Huawei command body is encoded.
     ///
-    /// Port of `HuaweiMessage.payload` readers plus `HuaweiTLV.parse`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn tlv(&self) -> Result<Tlv, ProtoError> {
         Tlv::parse(&self.payload)
     }

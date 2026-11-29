@@ -1,5 +1,5 @@
 //! Command codecs: link, security, device, capability and account codecs, plus the data-area
-//! codecs. Each file documents the Gadgetbridge sources it follows.
+//! codecs. Each file documents the wire layout it implements.
 
 pub mod account;
 pub mod activity;

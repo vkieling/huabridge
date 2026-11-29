@@ -277,7 +277,7 @@ to fit.
 The cut below was real, but it was the watch's **account judgment**, not a firmware limit. With
 `1a/05` submitted after capability discovery (now the default on every connection,
 `--no-submit-account` turns it off), the same 880,266-byte file uploaded **completely in
-one 48.2 s connection at 17.8 KB/s**, and the trace showed `gb-init step=1a/05 ok=true`. Gadgetbridge
+one 48.2 s connection at 17.8 KB/s**, and the trace showed `init-queue step=1a/05 ok=true`. Gadgetbridge
 sends that command on every connection (`HuaweiSupportProvider.initializeDynamicServices`); this
 host sent it only in `pair`, which is why the watch treated the upload connection as an unverified
 peer. `docs/fit4-observed.md` quirk 8 and

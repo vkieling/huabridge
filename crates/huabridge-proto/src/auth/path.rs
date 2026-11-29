@@ -1,11 +1,5 @@
 //! Authentication-path selection and shared authentication types.
 //!
-//! Port of `HuaweiAuthenticationPathSelector`, `HuaweiAuthenticationPath` and
-//! `HuaweiStoredAuthenticationMode`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`, `HuaweiCredentials.swift`) and of
-//! `HuaweiPairingIntent` (`HuaweiPairingIntent.swift`); spec: `HuaweiBRSupport` /
-//! `HuaweiSupportProvider` (`service/devices/huawei/`) and
-//! `devices/huawei/HuaweiCrypto.java`.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,7 +9,7 @@ use crate::crypto::primitives::{AuthToken, SessionKey};
 
 /// Which authentication exchange the watch and the host agreed on.
 ///
-/// Port of `HuaweiAuthenticationPath` (`HuaweiAuthentication.swift`). The serialised form matches
+/// The serialised form matches
 /// the Swift `rawValue`, which the auth fixtures record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuthPath {
@@ -44,11 +38,9 @@ impl AuthPath {
 
 /// Path selection rejected the device parameters.
 ///
-/// Port of the throwing branches of `HuaweiAuthenticationPathSelector.select`
-/// (`HuaweiAuthentication.swift`).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PathError {
-    /// The link parameters advertised a support type Gadgetbridge cannot dispatch.
+    /// The link parameters advertised a support type the host cannot dispatch.
     #[error("Unsupported Huawei authentication support mode 0x{0:02x}.")]
     UnsupportedMode(u8),
     /// The negotiation reply carried a type that maps to no implemented exchange.
@@ -91,12 +83,10 @@ impl From<AuthenticationPath> for AuthPath {
     }
 }
 
-/// Classifies Gadgetbridge's dispatch choice.
+/// Classifies the dispatch choice.
 ///
-/// Port of `HuaweiAuthenticationPathSelector.select(deviceSupportType:negotiatedAuthType:)`
-/// (`HuaweiAuthentication.swift`); spec: Gadgetbridge's `isHiChain3` XOR rule in
-/// `HuaweiBRSupport`/`HuaweiSupportProvider`. Support type `0x00` is always legacy; `0x01`–`0x04`
-/// need a negotiated type and route `0x0186a0`, `0x01 ^ 0x04` and `0x02 ^ 0x04` to classic HiChain.
+/// Support type `0x00` is always legacy; `0x01`–`0x04` need a negotiated type and route
+/// `0x0186a0`, `0x01 ^ 0x04` and `0x02 ^ 0x04` to classic HiChain.
 ///
 /// The rule itself lives in [`crate::codec::security::select_authentication_path`]; this wrapper
 /// gives the auth modules their own path type and error.
@@ -116,7 +106,7 @@ pub fn select(
 
 /// The pairing action the caller asked for.
 ///
-/// Port of `HuaweiPairingIntent` (`HuaweiPairingIntent.swift`). The serialised form matches the
+/// The serialised form matches the
 /// fixture input values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PairingIntent {
@@ -145,7 +135,7 @@ impl PairingIntent {
 
 /// The authentication parameters a stored credential is bound to.
 ///
-/// Port of `HuaweiStoredAuthenticationMode` (`HuaweiCredentials.swift`). The credential lifecycle
+/// The credential lifecycle
 /// refuses a reconnect when the freshly negotiated mode differs from the stored one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +180,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selector_routes_the_gadgetbridge_hi_chain3_xor_values() {
+    fn selector_routes_the_hi_chain3_xor_values() {
         // HuaweiAuthenticationPathSelector.select; codec.security-negotiation fixtures.
         assert_eq!(select(0x00, None), Ok(AuthPath::Legacy));
         assert_eq!(select(0x01, Some(0x0001_86a0)), Ok(AuthPath::HiChain));
