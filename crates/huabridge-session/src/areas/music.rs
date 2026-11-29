@@ -112,7 +112,15 @@ pub async fn read_upload_view(session: &mut AuthenticatedSession) -> Result<Musi
     let more_music = capabilities.has_bit(music::EXPANDED_MORE_MUSIC);
 
     let request = music::info_request();
-    let payload = exchange(session, request.service, request.command, &request.payload).await?;
+    // The Fit 4 pushes unrelated messages (`34/01`, DataSync events) around these reads; a read
+    // skips them instead of ending the connection the upload is about to use.
+    let payload = session
+        .request(
+            EncryptedRequest::new(request.service, request.command, &request.payload)
+                .ignore_unsolicited(),
+        )
+        .await?
+        .payload;
     let (frame_count, capabilities) = music::parse_info(&payload)?;
 
     let (limit, pages_truncated) = music::page_limit(frame_count, more_music);
@@ -135,7 +143,8 @@ pub async fn read_upload_view(session: &mut AuthenticatedSession) -> Result<Musi
             .request(
                 EncryptedRequest::new(request.service, request.command, &request.payload)
                     .with_correlation(&ordinal)
-                    .with_decrypted_matcher(&matcher),
+                    .with_decrypted_matcher(&matcher)
+                    .ignore_unsolicited(),
             )
             .await?;
         let page = music::parse_track_page(&reply.payload, end_index)?;
