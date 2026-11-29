@@ -13,6 +13,8 @@
 import { commands, events } from "../bindings";
 import type {
   AccountStatus,
+  AlarmManageResult,
+  AlarmUpdateRequest,
   AppleMusicDownloadRequest,
   AppleMusicDownloadResult,
   AppleMusicResolveProgress,
@@ -494,6 +496,17 @@ export const tauriSource: DataSource = {
         request.operation,
         request.confirmed,
         request.experimentalConfirmed,
+      ),
+    );
+  },
+
+  async updateAlarm(request: AlarmUpdateRequest): Promise<AlarmManageResult> {
+    return call(
+      commands.updateAlarm(
+        request.index,
+        request.expected,
+        request.updated,
+        request.confirmed,
       ),
     );
   },

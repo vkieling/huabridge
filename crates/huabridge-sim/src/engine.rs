@@ -541,6 +541,16 @@ pub struct SimConfig {
     /// The default is [`other::watchfaces`](crate::areas::other::watchfaces); a test can seed a
     /// user face (no factory bit) for a successful delete or another flag mix.
     pub watchfaces: Vec<crate::areas::other::Watchface>,
+    /// The event alarms `08/03` reports and `08/01` replaces.
+    ///
+    /// Empty is the observed Fit 4. Tests seed items to prove a one-alarm write preserves its
+    /// siblings and their unknown fields.
+    pub event_alarms: Vec<crate::areas::other::EventAlarmModel>,
+    /// What a valid `08/01` does (see [`other::AlarmWriteModel`]).
+    pub alarm_write: crate::areas::other::AlarmWriteModel,
+    /// Whether `01/03` advertises `08/01`. The observed Fit 4 command table does; a test turns it
+    /// off to prove the client's write gate fails closed.
+    pub alarm_write_advertised: bool,
     /// Ends a connection after this many served post-authentication commands unless `1a/05`
     /// arrived on it.
     ///
@@ -588,6 +598,9 @@ impl Default for SimConfig {
             watchface_operation: crate::areas::other::WatchfaceOperationModel::default(),
             watchface_reread_fault: false,
             watchfaces: crate::areas::other::watchfaces(),
+            event_alarms: Vec::new(),
+            alarm_write: crate::areas::other::AlarmWriteModel::default(),
+            alarm_write_advertised: true,
             session_limit: None,
             ignore_command: None,
             auth_pushes: None,
@@ -621,6 +634,9 @@ impl std::fmt::Debug for SimConfig {
             .field("watchface_operation", &self.watchface_operation)
             .field("watchface_reread_fault", &self.watchface_reread_fault)
             .field("watchfaces", &self.watchfaces.len())
+            .field("event_alarms", &self.event_alarms.len())
+            .field("alarm_write", &self.alarm_write)
+            .field("alarm_write_advertised", &self.alarm_write_advertised)
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .field("auth_pushes", &self.auth_pushes)
@@ -822,6 +838,27 @@ impl SimConfig {
         self
     }
 
+    /// Replaces the event alarms `08/03` reports and `08/01` replaces.
+    #[must_use]
+    pub fn with_event_alarms(mut self, alarms: Vec<crate::areas::other::EventAlarmModel>) -> Self {
+        self.event_alarms = alarms;
+        self
+    }
+
+    /// Sets what a valid `08/01` does (see [`other::AlarmWriteModel`]).
+    #[must_use]
+    pub const fn with_alarm_write(mut self, model: crate::areas::other::AlarmWriteModel) -> Self {
+        self.alarm_write = model;
+        self
+    }
+
+    /// Whether `01/03` advertises the `08/01` event-alarm write.
+    #[must_use]
+    pub const fn with_alarm_write_advertised(mut self, advertised: bool) -> Self {
+        self.alarm_write_advertised = advertised;
+        self
+    }
+
     /// Name the virtual watch advertises.
     #[must_use]
     pub fn device_name(&self) -> &'static str {
@@ -966,6 +1003,11 @@ impl SimWatch {
             SimDataset::generate(config.seed ^ config.model.dataset_seed_offset(), now);
         config.model.apply_to_dataset(&mut dataset);
         config.scenario.apply_to_dataset(&mut dataset);
+        if !config.alarm_write_advertised
+            && let Some(commands) = dataset.capabilities.commands.get_mut(&0x08)
+        {
+            commands.remove(&0x01);
+        }
         let dataset = Arc::new(dataset);
         let peer =
             HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
@@ -1164,6 +1206,12 @@ impl SimWatch {
     #[must_use]
     pub fn watchfaces(&self) -> &[areas::other::Watchface] {
         self.other.watchfaces()
+    }
+
+    /// The event alarms this connection holds after any `08/01` writes.
+    #[must_use]
+    pub fn event_alarms(&self) -> &[areas::other::EventAlarmModel] {
+        self.other.event_alarms()
     }
 
     /// The slice size replies are framed at.
@@ -1725,6 +1773,8 @@ fn responders(
             .with_music_page_fault(config.music_page_fault)
             .with_watchfaces(config.watchfaces.clone())
             .with_watchface_operation(config.watchface_operation)
-            .with_watchface_reread_fault(config.watchface_reread_fault),
+            .with_watchface_reread_fault(config.watchface_reread_fault)
+            .with_event_alarms(config.event_alarms.clone())
+            .with_alarm_write(config.alarm_write),
     )
 }

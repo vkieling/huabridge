@@ -321,6 +321,15 @@ chevron opens the area menu.
 | `watchfaces` | off | Watchfaces screen; Watch settings count |
 | `apps` | off | Watch settings: installed apps |
 
+Watch settings shows each event alarm's time, enabled flag and repeat days, and a next-alarm line
+computed from the repeat mask rather than assuming tomorrow. A one-shot alarm has no date in the
+watch's data, so the screen says that instead of inventing one. The alarm editor changes exactly one
+existing event alarm's time, enabled flag and repeat days on the verified Watch Fit 4. **Live editing
+is disabled until the hardware verification run**, and the screen says so; the simulator/demo path
+stays editable. The backend enforces the live gate, model/capability/stale gates and returns an
+unconfirmed error for a timeout or any full-list readback mismatch. It compares every sibling by
+index, not just the target, because `08/01` replaces the list; see `docs/data/other.md`, "Alarms".
+
 `p2p` is deliberately absent: it returns temperature, HRV, emotion and apnea, but no desktop screen
 renders those, so offering it would only add a connection. `contacts` is not selectable either; Watch
 settings shows its capacity from the reads it already has. The six standard areas are the old

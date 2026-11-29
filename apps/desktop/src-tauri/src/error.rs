@@ -108,6 +108,12 @@ pub enum CommandError {
     /// The watchface operation failed or its target is unusable.
     #[error("The watchface change failed: {0}")]
     Watchface(String),
+    /// Changing an alarm on a real watch needs the explicit confirmation the dialog provides.
+    #[error("Changing an alarm on a real watch needs the confirmation dialog.")]
+    AlarmConfirmationRequired,
+    /// The alarm change failed, was stale or could not be confirmed.
+    #[error("{0}")]
+    Alarm(String),
     /// The selected model has no verified profile, so watch writes stay off.
     ///
     /// Reads, pairing and connecting remain available; see `docs/architecture.md`, "Selection at
@@ -145,6 +151,11 @@ pub enum CommandError {
         "A watchface change is already running. Wait for it to finish before using the watch again."
     )]
     WatchfaceAlreadyRunning,
+    /// An alarm change is already running.
+    #[error(
+        "An alarm change is already running. Wait for it to finish before using the watch again."
+    )]
+    AlarmAlreadyRunning,
     /// Pairing is already running.
     #[error("A pairing is already running. Wait for it to finish before using the watch again.")]
     PairingAlreadyRunning,

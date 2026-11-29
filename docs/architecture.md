@@ -131,7 +131,8 @@ sequence.
 ### Command policy (`huabridge-proto::policy`)
 
 ```rust
-pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage, WatchfaceManage }
+pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage,
+                  WatchfaceManage, AlarmManage }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
@@ -153,14 +154,18 @@ nothing else (`docs/data/other.md`, "Music operations"), and is offered only whe
 advertises `25/04`, the same gate as the music-management screen. `WatchfaceManage` allows the
 `27/01`, `27/02` and `27/06` reads plus `27/03` in both directions, and only for operation `1`
 (activate) or `2` (delete) through `is_allowed_watchface_operation`
-(`docs/data/watchfaces.md` §1.5); the `28` upload and `27/05` stay out. None of the write intents
-can read, upload or touch another service. All write intents never bind (no stored credential
+(`docs/data/watchfaces.md` §1.5); the `28` upload and `27/05` stay out. `AlarmManage` allows exactly
+the `08/03` read (before and after the write) and `08/01` in both directions; the smart-alarm
+commands `08/02`/`08/04` stay out, and the session applies the verified-Fit-4, capability, stale and
+full-list readback rules in `docs/data/other.md`, "Alarms". Live editing stays behind a deliberately
+false hardware-verification constant; only the simulator writes until that run is complete. None of
+the write intents can read, upload or touch another service. All write intents never bind (no stored credential
 means `CredentialRequired`), and no `Fetch` intent can send their commands. `Diagnose` allows
 nothing because it never opens RFCOMM. Every outgoing command in the session and the CLI passes
 through `is_allowed` before it reaches the transport.
 
-Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`)
-carries the `1a/05` account submission and its reply. It is not an account switch: the reference client sends it
+Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`,
+`AlarmManage`) carries the `1a/05` account submission and its reply. It is not an account switch: the reference client sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
 (`docs/data/fit4-observed.md` quirk 8). The CLI's diagnostics-only `--no-submit-account` flag turns
 the step off for one invocation without changing the policy; no environment variable can.

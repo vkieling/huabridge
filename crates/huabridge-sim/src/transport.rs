@@ -149,6 +149,12 @@ impl SimWatchHandle {
         self.lock().watchfaces().to_vec()
     }
 
+    /// The event alarms this connection holds after any `08/01` writes.
+    #[must_use]
+    pub fn event_alarms(&self) -> Vec<crate::areas::other::EventAlarmModel> {
+        self.lock().event_alarms().to_vec()
+    }
+
     /// Whether the engine closed the link.
     #[must_use]
     pub fn is_closed(&self) -> bool {

@@ -320,6 +320,10 @@ pub struct OtherResponder {
     watchface_reread_fault: bool,
     /// Set when a `27/03` was answered and the next `27/02` must be malformed.
     watchface_reread_pending: bool,
+    /// Event alarms this watch reports through `08/03` and replaces through `08/01`.
+    event_alarms: Vec<EventAlarmModel>,
+    /// What this watch does with a valid `08/01`.
+    alarm_write: AlarmWriteModel,
 }
 
 /// In-flight `28` upload state.
@@ -393,6 +397,8 @@ impl OtherResponder {
             watchface_operation: WatchfaceOperationModel::default(),
             watchface_reread_fault: false,
             watchface_reread_pending: false,
+            event_alarms: Vec::new(),
+            alarm_write: AlarmWriteModel::default(),
         }
     }
 
@@ -486,6 +492,26 @@ impl OtherResponder {
         &self.faces
     }
 
+    /// Replaces the event alarms `08/03` reports and `08/01` replaces.
+    #[must_use]
+    pub fn with_event_alarms(mut self, alarms: Vec<EventAlarmModel>) -> Self {
+        self.event_alarms = alarms;
+        self
+    }
+
+    /// Sets what this watch does with a valid `08/01` ([`AlarmWriteModel`]).
+    #[must_use]
+    pub const fn with_alarm_write(mut self, model: AlarmWriteModel) -> Self {
+        self.alarm_write = model;
+        self
+    }
+
+    /// The event alarms after any `08/01` this connection applied.
+    #[must_use]
+    pub fn event_alarms(&self) -> &[EventAlarmModel] {
+        &self.event_alarms
+    }
+
     /// Pushes the engine appends to the `1a/05` reply's batch.
     #[must_use]
     pub fn account_pushes(&self) -> Vec<Message> {
@@ -559,6 +585,98 @@ pub fn watchfaces() -> Vec<Watchface> {
     (0..WATCHFACE_COUNT).map(Watchface::synthetic).collect()
 }
 
+/// One event alarm the virtual watch holds, kept as its ordered TLV fields.
+///
+/// The simulator stores what a `08/01` write carried rather than a decoded copy, so a test can
+/// prove the host preserved an unchanged item byte for byte, including tags the simulator itself
+/// does not understand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventAlarmModel {
+    /// Item fields, in wire order.
+    pub fields: Vec<TlvField>,
+}
+
+impl EventAlarmModel {
+    /// Builds a canonical `03`/`04`/`05`/`06`/`07` item.
+    #[must_use]
+    pub fn new(index: u8, enabled: bool, hour: u8, minute: u8, repeat: u8, name: &str) -> Self {
+        Self {
+            fields: vec![
+                TlvField::new(0x03, vec![index]),
+                TlvField::new(0x04, vec![u8::from(enabled)]),
+                TlvField::new(0x05, vec![hour, minute]),
+                TlvField::new(0x06, vec![repeat]),
+                TlvField::new(0x07, name.as_bytes().to_vec()),
+            ],
+        }
+    }
+
+    /// Appends one field the client must preserve but not interpret.
+    #[must_use]
+    pub fn with_extra(mut self, tag: u8, value: impl Into<Vec<u8>>) -> Self {
+        self.fields.push(TlvField::new(tag, value));
+        self
+    }
+
+    /// Tag `03`: alarm slot index.
+    #[must_use]
+    pub fn index(&self) -> Option<u8> {
+        self.fields
+            .iter()
+            .find(|field| field.tag == 0x03)
+            .and_then(|field| field.value.first().copied())
+    }
+
+    /// The item's encoded TLV body.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        Tlv::encode(&self.fields)
+    }
+}
+
+/// What this watch does with a valid `08/01` full-list write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlarmWriteModel {
+    /// Apply the list and answer `7f = 100000`.
+    #[default]
+    Success,
+    /// Apply the list but never answer, so the client's write request times out.
+    TimeoutApplied,
+    /// Answer `7f = 100000` but keep the old list, so the readback disagrees.
+    SuccessNotApplied,
+    /// Answer `7f = 100000` after dropping the last sibling, so the target matches but a sibling is
+    /// missing.
+    SuccessSiblingRemoved,
+    /// Answer `7f = 100000` after adding an unknown field to the last sibling, so the target
+    /// matches but a sibling changed.
+    SuccessSiblingChanged,
+    /// Answer `7f = 100000` after reversing the list, so index-addressed items are unchanged but
+    /// wire order is not.
+    SuccessReordered,
+    /// Answer a non-success `7f` and keep the old list.
+    Refused,
+}
+
+impl AlarmWriteModel {
+    /// Whether this model applies the list.
+    const fn applies(self) -> bool {
+        !matches!(self, Self::SuccessNotApplied | Self::Refused)
+    }
+
+    /// The reply this model sends, if any.
+    fn reply(self, request: &Message) -> Option<Message> {
+        match self {
+            Self::Success
+            | Self::SuccessNotApplied
+            | Self::SuccessSiblingRemoved
+            | Self::SuccessSiblingChanged
+            | Self::SuccessReordered => Some(error_reply(request, RESULT_OK)),
+            Self::Refused => Some(error_reply(request, RESULT_NO_DATA)),
+            Self::TimeoutApplied => None,
+        }
+    }
+}
+
 /// One installed application from `2A/03`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
@@ -610,7 +728,7 @@ impl Responder for OtherResponder {
     fn handle(&mut self, request: &Message, context: &mut SimContext) -> Option<Vec<Message>> {
         let owned = match request.service {
             0x02 => [0x02, 0x05].contains(&request.command),
-            0x08 => [0x03, 0x04].contains(&request.command),
+            0x08 => [0x01, 0x03, 0x04].contains(&request.command),
             0x27 => [0x01, 0x02, 0x03, 0x06].contains(&request.command),
             0x2a => [0x03, 0x06].contains(&request.command),
             0x25 => [0x04, 0x05, 0x06, 0x08, 0x09, 0x0d].contains(&request.command),
@@ -641,7 +759,8 @@ impl Responder for OtherResponder {
         }
 
         let reply = match (request.service, request.command) {
-            (0x08, 0x03) => event_alarms(),
+            (0x08, 0x01) => return Some(self.set_event_alarms(request)),
+            (0x08, 0x03) => self.event_alarms_reply(),
             (0x08, 0x04) => self.smart_alarm(request),
             (0x27, 0x01) => watchface_parameters(context.model),
             (0x27, 0x02) => self.installed_watchfaces(),
@@ -1013,6 +1132,71 @@ impl OtherResponder {
         Vec::new()
     }
 
+    /// `08/03`: the event-alarm list this connection holds.
+    fn event_alarms_reply(&self) -> Message {
+        let items: Vec<TlvField> = self
+            .event_alarms
+            .iter()
+            .map(|alarm| container(0x82, &alarm.fields))
+            .collect();
+        Message::new(0x08, 0x03, Tlv::encode(&[container(0x81, &items)]))
+    }
+
+    /// `08/01`: replace the whole list, then answer according to [`AlarmWriteModel`].
+    ///
+    /// The simulator keeps every item field it receives, so a client that rewrites an unchanged
+    /// item with different bytes is visible to the test.
+    fn set_event_alarms(&mut self, request: &Message) -> Vec<Message> {
+        if !self.dataset.capabilities.supports_command(0x08, 0x01) {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        }
+        let Some(body) = request_tlv(request) else {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        };
+        let Some(container_body) = body.first(0x81) else {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        };
+        let Ok(container) = Tlv::parse(container_body) else {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        };
+        let mut alarms = Vec::new();
+        for item in container.all(0x82) {
+            let Ok(fields) = Tlv::parse(item) else {
+                return vec![error_reply(request, RESULT_NO_DATA)];
+            };
+            if fields.first(0x03).is_none() {
+                return vec![error_reply(request, RESULT_NO_DATA)];
+            }
+            alarms.push(EventAlarmModel {
+                fields: fields.fields().to_vec(),
+            });
+        }
+        if self.alarm_write.applies() {
+            match self.alarm_write {
+                AlarmWriteModel::SuccessSiblingRemoved => {
+                    if alarms.len() > 1 {
+                        alarms.pop();
+                    }
+                }
+                AlarmWriteModel::SuccessSiblingChanged => {
+                    if alarms.len() > 1
+                        && let Some(sibling) = alarms.last_mut()
+                    {
+                        sibling
+                            .fields
+                            .push(TlvField::new(0x09, b"simulator-changed".to_vec()));
+                    }
+                }
+                AlarmWriteModel::SuccessReordered => alarms.reverse(),
+                _ => {}
+            }
+            self.event_alarms = alarms;
+        }
+        self.alarm_write
+            .reply(request)
+            .map_or_else(Vec::new, |reply| vec![reply])
+    }
+
     /// `08/04`: only served when the capability map advertises it; the Fit 4 does not.
     fn smart_alarm(&self, request: &Message) -> Message {
         if !self.dataset.capabilities.supports_command(0x08, 0x04) {
@@ -1191,11 +1375,6 @@ struct UploadChunk {
     file_id: u8,
     offset: u32,
     data: Vec<u8>,
-}
-
-/// `08/03`: an empty `81` container; the observed watch has no event alarms.
-fn event_alarms() -> Message {
-    Message::new(0x08, 0x03, Tlv::encode(&[container(0x81, &[])]))
 }
 
 /// `27/01`: watchface parameters.

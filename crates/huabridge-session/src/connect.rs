@@ -78,6 +78,9 @@ pub enum SessionIntent {
     /// `watchfaces activate|delete`: reconnect with a verified credential, read the installed
     /// faces and send one `27/03` operation.
     WatchfaceManage,
+    /// `alarms update`: reconnect with a verified credential, read the event-alarm list, send one
+    /// full-list `08/01` and read the list again.
+    AlarmManage,
 }
 
 /// Explicit consent for a first bind.
@@ -99,6 +102,7 @@ impl SessionIntent {
             Self::UploadMusic => Intent::UploadMusic,
             Self::MusicManage => Intent::MusicManage,
             Self::WatchfaceManage => Intent::WatchfaceManage,
+            Self::AlarmManage => Intent::AlarmManage,
         }
     }
 
@@ -117,6 +121,7 @@ impl SessionIntent {
             Self::UploadMusic => "upload-music",
             Self::MusicManage => "delete-music",
             Self::WatchfaceManage => "manage-watchface",
+            Self::AlarmManage => "manage-alarm",
         }
     }
 }
@@ -881,7 +886,7 @@ async fn connect_inner<T: Transport + 'static>(
     // service/command cannot leave two replies in flight.
     channel.set_allows_repeated_requests(matches!(
         run.intent,
-        SessionIntent::MusicManage | SessionIntent::WatchfaceManage
+        SessionIntent::MusicManage | SessionIntent::WatchfaceManage | SessionIntent::AlarmManage
     ));
     channel.set_min_request_interval(run.request_spacing);
     if !run.submit_account {
@@ -1200,6 +1205,7 @@ fn choose_intent(
         SessionIntent::UploadMusic => Err(ConnectError::CredentialRequired),
         SessionIntent::MusicManage => Err(ConnectError::CredentialRequired),
         SessionIntent::WatchfaceManage => Err(ConnectError::CredentialRequired),
+        SessionIntent::AlarmManage => Err(ConnectError::CredentialRequired),
     }
 }
 
