@@ -146,8 +146,9 @@ cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the p
 session skips: `01/3d`, `37/04` and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
 watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
 are refused for every intent. `UploadMusic` allows exactly the
-`28/02`–`28/08` music file transfer and the `25/09` metadata exchange
-(`docs/data/music-upload.md`); `MusicManage` allows exactly `25/08` in both directions and
+`28/02`–`28/08` music file transfer, the `25/09` metadata exchange and the `25/04`/`25/05`
+pre-upload check the CLI now reads on the upload connection (`docs/data/music-upload.md`); the
+playlist list `25/06` stays out. `MusicManage` allows exactly `25/08` in both directions and
 nothing else (`docs/data/other.md`, "Music operations"), and is offered only when the watch
 advertises `25/04`, the same gate as the music-management screen. `WatchfaceManage` allows the
 `27/01`, `27/02` and `27/06` reads plus `27/03` in both directions, and only for operation `1`
@@ -309,7 +310,7 @@ and is sealed iff `transactions_encrypted`. `device::read_request` no longer exi
 | `2a/03`, `2a/06` apps; `03/02` contacts; `25/04`, `25/05`, `25/06`, `25/08`, `25/09` music; `34/01` P2P | `true` (default; `Contacts` sets `true` explicitly) | Sealed iff `transactions_encrypted` |
 | `2c/01`, `2c/03`, `2c/04`, `2c/06` new-sync files | `true` (default), except `2c/04`: `FileDownloadService2C.RequestBlock` uses `isEncrypted = !noEncrypt` from the `2c/03` reply's tag `05` | Same: `2c/04` is sealed unless the watch's info reply sets `no_encrypt`; every other request is sealed |
 | `0a/01`–`0a/06` legacy files | `true` (default) | Sealed iff `transactions_encrypted` |
-| `28/02`, `28/03`, `28/04`, `28/06`, `28/07` music upload | `true` (default); the consult ack and chunk writes carry the consult's `no_encrypt` flag | Same: `EncryptedChannel::send(..., encrypted)` honours that flag |
+| `28/02`, `28/03`, `28/04`, `28/06`, `28/07` music upload | `true` (default); the consult ack and chunk writes carry the consult's `no_encrypt` flag | Same: `EncryptedChannel::send(..., encrypted)` honours that flag, and `send_batch` seals each `28/06` payload of a round independently before concatenating the frames |
 
 No other packet we send has an `isEncrypted = false` in the reference client. The 2026-11-26 audit that
 produced this table is why the Fit 4's `7F = 0x000186AA` on a plaintext `01/07` is a **Fit 4**

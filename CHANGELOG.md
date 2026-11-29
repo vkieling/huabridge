@@ -53,6 +53,13 @@ explicit acknowledgement before any write.
   with the visible map area.
 - `--no-submit-account` is the only connection diagnostics switch; the former environment
   switches and experiment flags are gone.
+- Music uploads write one `28/05` round's `28/06` frames in a single transport write
+  (`HUABRIDGE_UPLOAD_BATCH=0` restores the old path), read the `25/04`/`25/05` pre-upload check on
+  the upload connection instead of a second one, skip the post-completion metadata wait when the
+  watch already asked during the transfer and otherwise wait 3 s
+  (`HUABRIDGE_UPLOAD_METADATA_WAIT_MS`), and scale the overall deadline with the file size. The
+  macOS helper's RFCOMM fragment window stays at 1 unless `HUABRIDGE_HELPER_WRITE_WINDOW` sets
+  2–4 for an A/B.
 - Documentation for the protocol, data layouts, the Fit 4 connection flow, debugging, the
   simulator, the desktop app and the device-verification runbook.
 

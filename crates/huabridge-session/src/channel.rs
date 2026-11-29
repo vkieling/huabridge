@@ -537,6 +537,66 @@ impl Channel {
         result
     }
 
+    /// Writes several commands in one transport write.
+    ///
+    /// Every command is policy-checked, framed and traced on its own, exactly as [`Self::send`]
+    /// would do it; the frames are then concatenated in message order and written once. The byte
+    /// stream is therefore identical to one [`Self::send`] per message, and only the grouping of
+    /// the transport's writes changes (the helper and RFCOMM still slice at their own MTU).
+    ///
+    /// Nothing is written when any message is refused or cannot be framed: the whole batch is
+    /// prepared first. A transport failure closes the channel like [`Self::send`] does, so a
+    /// failed batch is fatal for the session.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Closed`], [`ChannelError::Refused`], a frame or transport failure, or the
+    /// one deadline for the whole batch.
+    pub async fn send_batch(&mut self, messages: &[(u8, u8, &[u8])]) -> Result<(), ChannelError> {
+        let result = self.send_batch_inner(messages).await;
+        if result.is_err() {
+            self.close().await;
+        }
+        result
+    }
+
+    /// Checks a batch's policy without writing anything.
+    ///
+    /// [`Self::send_batch`] runs this itself; [`EncryptedChannel::send_batch`] calls it before it
+    /// seals, so a refused tail cannot advance the envelope counter for a message that is never
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Closed`] or [`ChannelError::Refused`] for the first message the intent may
+    /// not send.
+    pub fn check_batch(&self, messages: &[(u8, u8, &[u8])]) -> Result<(), ChannelError> {
+        self.check_open()?;
+        for &(service, command, _) in messages {
+            self.check_allowed(service, command)?;
+        }
+        Ok(())
+    }
+
+    async fn send_batch_inner(&mut self, messages: &[(u8, u8, &[u8])]) -> Result<(), ChannelError> {
+        self.check_batch(messages)?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let mut bytes = Vec::new();
+        for &(service, command, payload) in messages {
+            let message = Message::new(service, command, payload);
+            let frames = encode_frames(&message, self.slice_size)?;
+            trace::emit(Direction::HostToWatch, &message);
+            for frame in frames {
+                bytes.extend_from_slice(&frame);
+            }
+        }
+        self.pace().await;
+        let deadline = self.deadline(None);
+        self.write_bytes(&bytes, deadline).await
+    }
+
     /// Reads the next decoded message, including watch-initiated pushes.
     ///
     /// A deadline is a timeout, not a close, so the caller can treat silence as the end of a
@@ -804,7 +864,15 @@ impl Channel {
     }
 
     async fn write_frame(&mut self, frame: &[u8], deadline: Instant) -> Result<(), ChannelError> {
-        match timeout_at(deadline, self.transport.write(frame)).await {
+        self.write_bytes(frame, deadline).await
+    }
+
+    /// Writes one transport buffer under the command's single deadline.
+    ///
+    /// The transport contract is "writes all bytes", so one call is one write on the link; the
+    /// helper slices a large buffer at the RFCOMM MTU itself.
+    async fn write_bytes(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), ChannelError> {
+        match timeout_at(deadline, self.transport.write(bytes)).await {
             Err(_) => Err(ChannelError::Timeout),
             Ok(Err(error)) => Err(ChannelError::Transport(error)),
             Ok(Ok(())) => Ok(()),
@@ -1164,6 +1232,44 @@ impl EncryptedChannel {
             payload.to_vec()
         };
         self.wire.send(service, command, &sealed).await
+    }
+
+    /// Seals and frames each command on its own, then writes the concatenated frames once.
+    ///
+    /// Each message is sealed independently, so the envelope counter advances once per message
+    /// exactly as a series of [`Self::send`] calls would, and the frames are identical. Use it
+    /// when a batch of messages belongs to one watch request (a music upload's `28/06`
+    /// sub-packets): the link sees the same bytes in the same order, in one transport write.
+    ///
+    /// # Errors
+    ///
+    /// A seal failure before any byte is written, or every [`ChannelError`] the framing write can
+    /// produce; the channel is closed on a write failure.
+    pub async fn send_batch(
+        &mut self,
+        messages: &[(u8, u8, &[u8])],
+        encrypted: bool,
+    ) -> Result<(), ChannelError> {
+        // Policy first: sealing advances the envelope counter, so a refused tail must not seal.
+        if let Err(error) = self.wire.check_batch(messages) {
+            self.wire.close().await;
+            return Err(error);
+        }
+        let seal = encrypted && self.transactions_encrypted;
+        let mut sealed: Vec<(u8, u8, Vec<u8>)> = Vec::with_capacity(messages.len());
+        for &(service, command, payload) in messages {
+            let wire = if seal {
+                self.envelope.seal(payload)?
+            } else {
+                payload.to_vec()
+            };
+            sealed.push((service, command, wire));
+        }
+        let view: Vec<(u8, u8, &[u8])> = sealed
+            .iter()
+            .map(|(service, command, payload)| (*service, *command, payload.as_slice()))
+            .collect();
+        self.wire.send_batch(&view).await
     }
 
     /// The next watch message, decrypted when it is an envelope.
@@ -1790,6 +1896,243 @@ mod tests {
         );
         // Decoding and counting still happen: the trace is read-only.
         assert_eq!(channel.wire().datasync_request_copies(), vec![1]);
+    }
+
+    /// Collects the exact buffers one channel writes, without a peer.
+    struct CaptureTransport {
+        writes: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+        fail_after: Option<usize>,
+    }
+
+    impl CaptureTransport {
+        fn new(writes: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) -> Self {
+            Self {
+                writes,
+                fail_after: None,
+            }
+        }
+
+        fn failing(writes: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>, after: usize) -> Self {
+            Self {
+                writes,
+                fail_after: Some(after),
+            }
+        }
+    }
+
+    impl Transport for CaptureTransport {
+        async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+            self.writes
+                .lock()
+                .expect("capture lock")
+                .push(bytes.to_vec());
+            if let Some(after) = self.fail_after
+                && self.writes.lock().expect("capture lock").len() > after
+            {
+                return Err(TransportError::Closed);
+            }
+            Ok(())
+        }
+
+        async fn read(&mut self) -> Option<Vec<u8>> {
+            None
+        }
+
+        async fn close(&mut self) {}
+    }
+
+    fn flattened(writes: &[Vec<u8>]) -> Vec<u8> {
+        writes.iter().flatten().copied().collect()
+    }
+
+    /// The batch writes exactly the bytes one `send` per message would, in one transport write.
+    #[tokio::test]
+    async fn a_batch_writes_the_same_bytes_as_sequential_sends_in_one_write() {
+        let messages: Vec<(u8, u8, Vec<u8>)> = vec![
+            (0x28, 0x06, vec![0x01, 0x00, 0xaa]),
+            (0x28, 0x06, vec![0x01, 0x01, 0xbb, 0xcc]),
+            (0x28, 0x06, vec![0x01, 0x02]),
+        ];
+
+        let sequential = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut channel = Channel::new(
+            CaptureTransport::new(sequential.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        for (service, command, payload) in &messages {
+            channel
+                .send(*service, *command, payload)
+                .await
+                .expect("send");
+        }
+        let sequential_writes = sequential.lock().expect("capture lock").clone();
+
+        let batched = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut channel = Channel::new(
+            CaptureTransport::new(batched.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let view: Vec<(u8, u8, &[u8])> = messages
+            .iter()
+            .map(|(service, command, payload)| (*service, *command, payload.as_slice()))
+            .collect();
+        channel.send_batch(&view).await.expect("batch");
+        let batched_writes = batched.lock().expect("capture lock").clone();
+
+        assert_eq!(sequential_writes.len(), 3, "one write per command");
+        assert_eq!(batched_writes.len(), 1, "one write for the whole batch");
+        assert_eq!(
+            flattened(&sequential_writes),
+            flattened(&batched_writes),
+            "the link sees the same frames in the same order"
+        );
+    }
+
+    /// Every message is policy-checked before the first byte: a refused tail writes nothing.
+    #[tokio::test]
+    async fn a_refused_message_in_a_batch_writes_nothing() {
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut channel = Channel::new(
+            CaptureTransport::new(writes.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let payload = [0x01_u8, 0x00];
+        let error = channel
+            .send_batch(&[(0x28, 0x06, &payload), (0x01, 0x05, &[])])
+            .await
+            .expect_err("set-time is denied");
+        assert!(matches!(
+            error,
+            ChannelError::Refused {
+                service: 0x01,
+                command: 0x05,
+                ..
+            }
+        ));
+        assert!(
+            writes.lock().expect("capture lock").is_empty(),
+            "no prefix of a refused batch reaches the link"
+        );
+        assert!(channel.is_closed());
+    }
+
+    /// A failed batch write closes the channel, so the next send cannot continue it.
+    #[tokio::test]
+    async fn a_failed_batch_closes_the_channel() {
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut channel = Channel::new(
+            CaptureTransport::failing(writes.clone(), 0),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let error = channel
+            .send_batch(&[(0x28, 0x06, &[0x01, 0x00])])
+            .await
+            .expect_err("the write failed");
+        assert!(matches!(error, ChannelError::Transport(_)));
+        assert!(channel.is_closed());
+        let later = channel.send(0x28, 0x06, &[0x01, 0x01]).await;
+        assert!(matches!(later, Err(ChannelError::Closed)));
+        assert_eq!(writes.lock().expect("capture lock").len(), 1);
+    }
+
+    /// The encrypted batch seals each payload independently, with the same wire bytes and order.
+    #[tokio::test]
+    async fn an_encrypted_batch_matches_sequential_encrypted_sends() {
+        let messages: Vec<(u8, u8, Vec<u8>)> = vec![
+            (0x28, 0x06, vec![0x01, 0x00, 0x11, 0x12]),
+            (0x28, 0x06, vec![0x01, 0x01, 0x21]),
+            (0x28, 0x06, vec![0x01, 0x02, 0x31, 0x32, 0x33]),
+        ];
+
+        let sequential = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let wire = Channel::new(
+            CaptureTransport::new(sequential.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let mut channel = EncryptedChannel::new(
+            wire,
+            vec![0x42_u8; 32],
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+        for (service, command, payload) in &messages {
+            channel
+                .send(*service, *command, payload, true)
+                .await
+                .expect("send");
+        }
+        let sequential_writes = sequential.lock().expect("capture lock").clone();
+
+        let batched = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let wire = Channel::new(
+            CaptureTransport::new(batched.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let mut channel = EncryptedChannel::new(
+            wire,
+            vec![0x42_u8; 32],
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+        let view: Vec<(u8, u8, &[u8])> = messages
+            .iter()
+            .map(|(service, command, payload)| (*service, *command, payload.as_slice()))
+            .collect();
+        channel.send_batch(&view, true).await.expect("batch");
+        let batched_writes = batched.lock().expect("capture lock").clone();
+
+        assert_eq!(sequential_writes.len(), 3);
+        assert_eq!(batched_writes.len(), 1);
+        assert_eq!(
+            flattened(&sequential_writes),
+            flattened(&batched_writes),
+            "seal counter, frames and order are unchanged"
+        );
+    }
+
+    /// A refused tail is caught before sealing, so the envelope counter does not move.
+    #[tokio::test]
+    async fn a_refused_encrypted_batch_seals_nothing_and_keeps_the_counter() {
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let wire = Channel::new(
+            CaptureTransport::new(writes.clone()),
+            Duration::from_secs(1),
+            Intent::UploadMusic,
+        );
+        let mut channel = EncryptedChannel::new(
+            wire,
+            vec![0x42_u8; 32],
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+        let before = channel.counter();
+        let payload = [0x01_u8, 0x00, 0xaa];
+        let error = channel
+            .send_batch(&[(0x28, 0x06, &payload), (0x01, 0x05, &[])], true)
+            .await
+            .expect_err("set-time is denied");
+        assert!(matches!(error, ChannelError::Refused { .. }));
+        assert_eq!(channel.counter(), before, "nothing was sealed");
+        assert!(writes.lock().expect("capture lock").is_empty());
+        assert!(channel.wire().is_closed());
     }
 
     #[test]

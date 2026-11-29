@@ -47,7 +47,23 @@ answers whatever request arrives next. `25/09` is expected after the completion 
 
 Steps 4 repeats until the watch's `02` offset reaches the file size. The host never sends `28/05`;
 the watch asks for every range. The host keeps the connection open after the `28/07` ack for
-`25/09`, which is step 6 and normally the last exchange of the session.
+`25/09`, which is step 6 and normally the last exchange of the session, but only when the watch has
+not already asked during the transfer.
+
+### One connection for the check and the upload
+
+The CLI used to open a second, read-only connection before the upload for the `25/04` capabilities
+and the `25/05` track count, then close it and open the upload connection. It now reads those two
+commands on the **upload connection**, before `28/02`, so a successful CLI upload opens one link
+instead of two. The upload intent therefore allows `25/04` and `25/05` in both directions
+(`huabridge_proto::policy`, `Intent::UploadMusic`); the playlist list (`25/06`) stays out because an
+upload never needs it, and every `fetch` intent still refuses the `28` upload.
+
+The desktop already checks a cached library instead of opening that extra connection, so it does not
+send the reads; the policy grant is what makes the CLI's in-connection check legal. A watch that
+refuses `25/04`/`25/05` on an upload connection would fail the check before the first upload byte,
+which is the same safe refusal the old read-only connection produced.
+
 
 ### 1. File info (`28/02`)
 
@@ -113,6 +129,15 @@ bytes 6..     file bytes
 length, and starts the packet index at zero for every `28/05`. Each sub-packet is written as its own
 frame batch, so the host sends one `28/06` message per sub-packet.
 
+**Write batching.** The sub-packets of one `28/05` round are still sealed, framed, policy-checked
+and traced one by one, but the frames are concatenated and handed to the transport in a **single
+write** (`Channel::send_batch`). The link sees the identical bytes in the identical order; only the
+helper/IPC writes are fewer (one per round instead of one per message). The helper still slices the
+buffer at the negotiated RFCOMM MTU, so an RFCOMM fragment may now span two `28/06` frames; the
+receiver reassembles the byte stream. The host never sends beyond the requested `28/05` range, and a
+failed batch fails the upload like a failed single write. `HUABRIDGE_UPLOAD_BATCH=0` restores one
+write per message for an A/B; any other value keeps batching on.
+
 The inner payload is encrypted separately from the normal transaction envelope:
 `encrypted = fileUploadParams.no_encrypt == 0 && paramsProvider.areTransactionsCrypted()`. When
 encrypted, `HuaweiTLV.encryptRaw` wraps the raw chunk in the usual envelope tags (`7c = 01`,
@@ -155,11 +180,13 @@ gone; it does not prove that the window is exactly there. The exchange supports 
 
 The reference client's connection also stays open after the completion, so it answers a `25/09` that
 arrives after `28/07`. Our host closed at once, which is why the track has no metadata. The upload
-therefore keeps the connection open for `UPLOAD_METADATA_WAIT` (10 s) after its `28/07` ack, answers
+therefore keeps the connection open for `UPLOAD_METADATA_WAIT` after its `28/07` ack, answers
 `25/09` whenever it comes (before or after the completion), skips pushes such as `01/10`, and
-closes afterwards. If no `25/09`
-arrives, the upload still finishes successfully with `metadata_sent: false`, and the CLI and the
-desktop say the watch did not ask for the title and artist.
+closes afterwards. The wait is **adaptive**: a `25/09` already answered during the transfer needs no
+wait, and the default is 3 s (`HUABRIDGE_UPLOAD_METADATA_WAIT_MS` overrides it for one run; 10000
+reproduces the old ten seconds). If no `25/09` arrives, the upload still finishes successfully with
+`metadata_sent: false`, and the CLI and the desktop say the watch did not ask for the title and
+artist.
 
 #### The file name in `28/02`, and the name match
 
@@ -225,7 +252,8 @@ gate.
    in → `28/04` ack out → one or more `28/05` in / `28/06` out pairs → `28/07` in → `28/07` ack
    out → `25/09` metadata request in → `25/09` metadata out. A `28/08` at any point is a refusal.
    The metadata request is expected **after** the completion (2026-11-23: none arrived before the
-   host closed); the host keeps the connection open for it for up to 10 s and closes afterwards.
+   host closed); the host keeps the connection open for it for up to the metadata wait (3 s by
+   default, skipped when the watch already asked during the transfer) and closes afterwards.
 3. **Success on the watch:** the Music app lists the track with the title and artist sent in
    `25/09`, the track count increases, and the uploaded file appears in the watch's storage list.
    The desktop shows "Uploaded … The watch stored …", and, when the watch asked, the name it stored
@@ -339,8 +367,11 @@ after the `28/04` ack and before the first chunk. It is diagnostic only, never a
 ### Live policy: one connection
 
 Live uploads use `UploadOptions::new()`: `session_budget: None`, `max_connections: 1`, no pause.
-The per-file overall deadline is 900 seconds (15 minutes); the 10-second wait for the next watch
-message is separate.
+The per-file overall deadline scales with the file: 180 seconds plus one second per 20 KiB
+(`overall_upload_timeout`, `UPLOAD_TIMEOUT_BASE` + `UPLOAD_TIMEOUT_RATE_BYTES_PER_SECOND`), so the
+880,266-byte live file gets 223 s and a 128 MiB file about 1.9 h. The desktop no longer caps an
+upload's size, so a fixed deadline would eventually undercut a legitimate large transfer. The 10-second
+step timeout for the next watch message is separate, and the metadata wait is shorter still.
 The default stays one connection because the watch restarts an upload from zero on a reconnect, not
 because of a size limit. The watch decides when the connection ends:
 
@@ -383,7 +414,8 @@ model both behaviours. It is opt-in through `UploadOptions`:
    deleted and no command outside `28/02`–`28/08` and `25/09` is sent.
 5. A connection that stores no bytes is retried once, then the upload stops with "no bytes were
    stored on that connection" — never an endless reconnect loop. At most
-   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 900 s.
+   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the size-scaled overall deadline
+   still bounds the whole run.
 
 The command set is unchanged: `huabridge_proto::policy` still allows exactly `28/02`–`28/08` and
 `25/09` for `Intent::UploadMusic` (plus the `1a/05` account submission every authenticated intent
@@ -417,7 +449,7 @@ handshake messages are not included, so 507 host messages = 504 chunks + `28/02`
 The metadata wait after the completion prints:
 
 ```
-waiting for the track metadata request after completion  connection=1 wait_ms=10000 answered=true
+waiting for the track metadata request after completion  connection=1 wait_ms=3000 answered=true
 the watch reports another name for the uploaded file     connection=1 announced_len=13 watch_len=41
 ```
 
@@ -452,6 +484,7 @@ The session summary line is:
 upload timing conn=1 outcome=complete data_ms=… rounds=… frames=… bytes=… rate_kib_s=…
 chunk_send_total_ms=… chunk_send_max_ms=… gap_total_ms=… gap_max_ms=… gaps=…
 final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_bytes_max=…
+writes=… metadata_ms=… metadata_wait_ms=…
 ```
 
 | Field | Boundary and meaning |
@@ -460,11 +493,14 @@ final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_byte
 | `rounds` | `28/05` requests in the data phase. |
 | `frames` / `bytes` | `28/06` messages and the file bytes they carried (the 6-byte chunk header and envelope excluded). |
 | `rate_kib_s` | `bytes` over `data_ms`, in binary kibibytes per second. It is a data-phase rate, not the old end-to-end connection average. |
-| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send` await for **`28/06` frames only**: seal, framing, helper write result and stdio. This is the Rust-observed chunk write cost, not the radio time. |
+| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send`/`send_batch` awaits for **`28/06` frames only**: seal, framing, helper write result and stdio. This is the Rust-observed chunk write cost, not the radio time. |
 | `gap_total_ms` / `gap_max_ms` / `gaps` | Sum and maximum of the tail from the last `28/06` completion of one round to the next `28/05`, plus the count of those intermediate tails. It includes receive, decode and dispatch, so it is **not** proof of watch processing time. |
 | `final_wait_ms` | Last `28/06` completion to the `28/07` receipt. The final wait is separate from the intermediate tails. `none` means the completion never arrived. |
 | `local_residual_ms` | `data_ms − chunk_send_total − gap_total − final_wait`: parse, chunk slicing, scheduling and the parts of dispatch outside the send await. It is labelled as a residual because it is measured by subtraction. |
 | `unit_size` / `req_bytes_min` / `req_bytes_max` | The consult's `unit_size` and the smallest/largest `28/05` request seen. These are observed per run; the Fit 4's historical 935-byte unit and 7,480-byte request are not assumed. |
+| `writes` | `28/06` write awaits in the data phase. With batching on it is one per round (`frames / 8` on the Fit 4); with `HUABRIDGE_UPLOAD_BATCH=0` it equals `frames`. `chunk_send_total_ms` is comparable between the two. |
+| `metadata_ms` | `28/07` receipt to the `25/09` request, when the watch asked after the completion; `before` when it already asked during the transfer; `absent` when it never asked. It is the field the shorter adaptive wait is tuned against. |
+| `metadata_wait_ms` | The post-completion wait this connection armed: the default 3000, the `HUABRIDGE_UPLOAD_METADATA_WAIT_MS` value, or zero when a `25/09` was already answered during the transfer. `absent` only on a failure that never reached the completion. |
 
 On the macOS helper the same switch also adds an optional `timing` object to a **successful**
 `write` result: `{"command_us":…,"fragment_us":…,"fragments":…}`. It is additive within helper
@@ -516,6 +552,10 @@ processing.
 - Attribution of the helper times to `28/06` alone would need a chunk-write marker in the transport;
   that is the next experiment if the all-write comparison shows helper/IPC dominates.
 
+Batching and the metadata wait change the write grouping and the post-completion idle, never a
+command, frame or byte. `HUABRIDGE_UPLOAD_BATCH=0` restores one write per message and
+`HUABRIDGE_UPLOAD_METADATA_WAIT_MS=10000` the old wait for an A/B
+([`../desktop-music.md`](../desktop-music.md#upload-speed-ab-round-batching-and-the-rfcomm-window)).
 Nothing here adds a command, a retry, a wait or a byte, and normal runs print nothing new. The
 2026-11-23 `17.8 KiB/s` connection average is an end-to-end baseline and is not comparable with
 `rate_kib_s`; the later 71.0 KB/s running average was observed after the event-driven helper removed
@@ -581,7 +621,8 @@ These are gaps in the sources, not guessed behaviour:
 - **The metadata request comes after the completion on the Fit 4** (2026-11-23: none arrived
   before or during the transfer, and the host closed too early to see it afterwards). The sources
   allow it at any point (`AsynchronousResponse` is asynchronous), so the host answers a `25/09`
-  whenever it comes and waits `UPLOAD_METADATA_WAIT` (10 s) after the `28/07` ack. Whether the live
+  whenever it comes and waits `UPLOAD_METADATA_WAIT` (3 s by default, skipped when it already
+  answered during the transfer) after the `28/07` ack. Whether the live
   `25/09` carries the announced name or the stored UUID name is **not observed**; the host answers
   both, because only one upload is ever in flight.
 - **Title/artist extraction is Android-specific** (`MediaMetadataRetriever`). The desktop passes
@@ -600,14 +641,18 @@ These are gaps in the sources, not guessed behaviour:
   `TransferProgress`, `UploadCutStatus`, `UploadProgress.connection`/`elapsed`, the per-connection
   `ConnectionTally`), the diagnostic `HUABRIDGE_UPLOAD_STALL_MS` idle
   (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`), the opt-in bounded timing summary
-  (`HUABRIDGE_UPLOAD_TIMING=1`, "Timing the remaining bottleneck") and the post-completion metadata
-  wait (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
-  and `watch_file_name`).
+  (`HUABRIDGE_UPLOAD_TIMING=1`, "Timing the remaining bottleneck"), the post-completion metadata
+  wait (`UPLOAD_METADATA_WAIT` = 3 s, `UPLOAD_METADATA_WAIT_ENV`,
+  `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent` and `watch_file_name`), the
+  size-scaled deadline (`overall_upload_timeout`) and the round batch (`channel.send_batch`,
+  `UploadOptions::with_batched_chunks`, `UPLOAD_BATCH_ENV`).
 - `apps/cli/src/commands.rs`: `huabridge-fit music upload <file> --confirm-upload`, which reads the
-  music capabilities live, applies the shared check and prints step, bytes and KB/s.
+  `25/04`/`25/05` check on the upload connection itself, applies the shared check and prints step,
+  bytes and KB/s.
 - `crates/huabridge-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
-  the table and nothing else. Every `fetch` intent still refuses them. Deletion uses the separate
-  `Intent::MusicManage` (`25/08` only; [`other.md`](other.md), "Music operations").
+  the table (plus the two pre-upload reads) and nothing else. Every `fetch` intent still refuses the
+  upload. Deletion uses the separate `Intent::MusicManage` (`25/08` only; [`other.md`](other.md),
+  "Music operations").
 - `crates/huabridge-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`. `UploadCutoff` ends a
   connection with the plaintext `28/06` `7f` burst, and `UploadResume` (`Continue`/`Restart`/
@@ -615,7 +660,8 @@ These are gaps in the sources, not guessed behaviour:
   `MusicMetadataTiming` puts the `25/09` request after the completion (the observed default), before
   the consult, or never, and `MusicStoredName` makes it report the announced name or the watch's own
   UUID; `UploadedMusic` records the name it asked about and the metadata it got, or the defaults it
-  kept when none arrived.
+  kept when none arrived. `SimConfig::with_upload_round(UploadRound::FIT_4)` makes it ask for
+  8 × 935-byte rounds like the live Fit 4.
 - `apps/desktop/src-tauri`: the `upload_music` command, its progress event (bytes, total, elapsed),
   the `metadataSent`/`watchFileName` fields of its result and the Diagnostics trace lines it pushes
   to the same ring a sync uses. The upload never opens a second connection afterwards; the Music

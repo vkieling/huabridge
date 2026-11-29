@@ -1731,6 +1731,9 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
         "unit_size=",
         "req_bytes_min=",
         "req_bytes_max=",
+        "writes=",
+        "metadata_ms=",
+        "metadata_wait_ms=",
     ] {
         assert!(summary.contains(field), "missing {field}: {summary}");
     }
@@ -1774,6 +1777,72 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
         !plain_stderr.contains("huawei frame"),
         "a normal run stays quiet: {plain_stderr}"
     );
+}
+
+/// The pre-upload check reads `25/04`/`25/05` on the upload connection, so a successful upload
+/// opens exactly one link: one link-parameters exchange, not a read connection plus the upload.
+#[test]
+fn music_upload_reads_capabilities_on_the_upload_connection() {
+    let home = TempHome::new("music-one-connection");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
+
+    let output = command(&home)
+        .env("HUABRIDGE_TRACE", "1")
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload with trace");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["connections"], 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // One authentication handshake means one connection; the old path opened a second one for the
+    // capability read. `01/01` is sent once per link (service 1, command 1).
+    let handshakes = stderr
+        .lines()
+        .filter(|line| {
+            line.contains("huawei frame")
+                && line.contains("direction=send")
+                && line.contains("service=1 command=1")
+        })
+        .count();
+    assert_eq!(handshakes, 1, "one connection, not two: {stderr}");
+
+    // The capability read went out before the first `28/02`, on that same connection.
+    let position = |needle: &str| {
+        stderr
+            .lines()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle} in:\n{stderr}"))
+    };
+    let info = position("service=37 command=4");
+    let announce = position("service=40 command=2");
+    assert!(info < announce, "25/04 must precede 28/02: {stderr}");
+    // The default virtual library is empty, so its capability read sends no track page; when one
+    // is sent (`frameCount > 0`) it also precedes the announcement.
+    if let Some(tracks) = stderr
+        .lines()
+        .position(|line| line.contains("service=37 command=5"))
+    {
+        assert!(tracks < announce, "25/05 must precede 28/02: {stderr}");
+    }
+    // The playlist read is not part of an upload.
+    assert!(
+        !stderr.contains("service=37 command=6"),
+        "an upload never sends 25/06: {stderr}"
+    );
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
 }
 
 #[test]

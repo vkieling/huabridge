@@ -14,6 +14,7 @@ usage() {
     cat <<'EOF'
 usage: scripts/music-verify.sh fixture [OUTPUT_DIR] [SUFFIX]
        scripts/music-verify.sh summary LOG...
+       scripts/music-verify.sh ab [OUTPUT_DIR] [ADDRESS]
        scripts/music-verify.sh selftest
 
 fixture   Generate or verify the equal-payload MP3 pair with distinct names.
@@ -22,6 +23,9 @@ fixture   Generate or verify the equal-payload MP3 pair with distinct names.
 summary   Print normalized `upload timing` / `write timing` lines. Only
           allowlisted metric keys with numeric or known enum values are
           emitted; other fields are omitted and malformed lines are rejected.
+ab        Print the four-arm live measurement commands (baseline, batched,
+          window 2, window 4). This mode only prints: it never runs a command,
+          opens Bluetooth or touches a watch. ADDRESS is required by the CLI.
 selftest  Run the offline adversarial log test for `summary` with fake
           address and token values.
 EOF
@@ -116,12 +120,19 @@ summary_log() {
             if (key == "final_wait_ms") {
                 return value == "none" || is_num(value)
             }
+            if (key == "metadata_ms") {
+                return value == "before" || value == "absent" || is_num(value)
+            }
+            if (key == "metadata_wait_ms") {
+                return value == "absent" || is_num(value)
+            }
             if (key == "unit_size" || key == "req_bytes_min" || key == "req_bytes_max") {
                 return is_dash_uint(value)
             }
             if (key == "conn" || key == "rounds" || key == "frames" || key == "bytes" ||
-                key == "gaps" || key == "helper_samples" || key == "helper_fragments" ||
-                key == "rust_writes" || key == "rust_ok" || key == "rust_failed") {
+                key == "gaps" || key == "writes" || key == "helper_samples" ||
+                key == "helper_fragments" || key == "rust_writes" || key == "rust_ok" ||
+                key == "rust_failed") {
                 return is_uint(value)
             }
             return is_num(value)
@@ -130,7 +141,7 @@ summary_log() {
             printf "run %s: %s\n", run, message > "/dev/stderr"
         }
         BEGIN {
-            upload_n = split("conn outcome data_ms rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max", upload_keys, " ")
+            upload_n = split("conn outcome data_ms rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max writes metadata_ms metadata_wait_ms", upload_keys, " ")
             write_n = split("helper_samples helper_command_total_ms helper_command_max_ms helper_fragment_total_ms helper_fragments rust_writes rust_ok rust_failed rust_ok_await_total_ms rust_ok_await_max_ms", write_keys, " ")
         }
         {
@@ -250,6 +261,43 @@ summary() {
     [ "$found" -gt 0 ] || fail "no valid timing lines in the supplied logs"
 }
 
+# Prints the four-arm live procedure. Nothing here runs a command or opens Bluetooth: the owner
+# approves each arm, and each arm is one attempt with a distinct synthetic file name.
+ab() {
+    out=${1:-"$ROOT/target/music-verification/fixtures"}
+    address=${2:-"AA:BB:CC:DD:EE:FF"}
+    cli="target/HuaBridge.app/Contents/MacOS/huabridge-fit"
+
+    cat <<EOF
+# One-connection A/B measurement. Nothing below runs from this script.
+# Prepare (offline; two fixture runs give four distinct file names):
+scripts/music-verify.sh fixture "$out"
+scripts/music-verify.sh fixture "$out" -r2
+scripts/build-cli-app.sh
+
+# One attempt per arm, in this order, with the owner present. Rebuild once, then run each line.
+# Arm 1 - baseline: one write per 28/06 message.
+HUABRIDGE_UPLOAD_TIMING=1 HUABRIDGE_UPLOAD_BATCH=0 \\
+  $cli music upload "$out/fit4-time-a.mp3" --device $address --confirm-upload \\
+  > "$out/arm1-baseline.json" 2> "$out/arm1-baseline.log"
+# Arm 2 - batched: one write per 28/05 round (8 frames on the Fit 4).
+HUABRIDGE_UPLOAD_TIMING=1 \\
+  $cli music upload "$out/fit4-time-b.mp3" --device $address --confirm-upload \\
+  > "$out/arm2-batched.json" 2> "$out/arm2-batched.log"
+# Arm 3 - batched with two RFCOMM fragments in flight.
+HUABRIDGE_UPLOAD_TIMING=1 HUABRIDGE_HELPER_WRITE_WINDOW=2 \\
+  $cli music upload "$out/fit4-time-a-r2.mp3" --device $address --confirm-upload \\
+  > "$out/arm3-window2.json" 2> "$out/arm3-window2.log"
+# Arm 4 - batched with four RFCOMM fragments in flight.
+HUABRIDGE_UPLOAD_TIMING=1 HUABRIDGE_HELPER_WRITE_WINDOW=4 \\
+  $cli music upload "$out/fit4-time-b-r2.mp3" --device $address --confirm-upload \\
+  > "$out/arm4-window4.json" 2> "$out/arm4-window4.log"
+
+# Sanitized metric sheet (addresses, account ids and names never reach stdout):
+scripts/music-verify.sh summary "$out"/arm*-*.log
+EOF
+}
+
 selftest() {
     need mktemp
     need grep
@@ -260,7 +308,7 @@ selftest() {
     fake_token="FAKE_TOKEN_DO_NOT_USE"
     fake_account="FAKE_ACCOUNT_DO_NOT_USE"
 
-    upload_fields="conn=1 outcome=complete data_ms=1.0 rounds=1 frames=1 bytes=1 rate_kib_s=1.0 chunk_send_total_ms=1.0 chunk_send_max_ms=1.0 gap_total_ms=0.0 gap_max_ms=0.0 gaps=0 final_wait_ms=0.0 local_residual_ms=0.0 unit_size=1 req_bytes_min=1 req_bytes_max=1"
+    upload_fields="conn=1 outcome=complete data_ms=1.0 rounds=1 frames=1 bytes=1 rate_kib_s=1.0 chunk_send_total_ms=1.0 chunk_send_max_ms=1.0 gap_total_ms=0.0 gap_max_ms=0.0 gaps=0 final_wait_ms=0.0 local_residual_ms=0.0 unit_size=1 req_bytes_min=1 req_bytes_max=1 writes=1 metadata_ms=before metadata_wait_ms=0.0"
     write_fields="helper_samples=1 helper_command_total_ms=1.0 helper_command_max_ms=1.0 helper_fragment_total_ms=1.0 helper_fragments=1 rust_writes=1 rust_ok=1 rust_failed=0 rust_ok_await_total_ms=1.0 rust_ok_await_max_ms=1.0"
 
     {
@@ -320,6 +368,10 @@ case "$command" in
     summary)
         shift
         summary "$@"
+        ;;
+    ab)
+        shift
+        ab "$@"
         ;;
     selftest)
         selftest

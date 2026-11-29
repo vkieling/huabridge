@@ -273,10 +273,20 @@ public final class HuaweiBluetoothSession: NSObject {
     /// Additive for `huabridge-bt-helper`: the helper reads it while handling the completion and
     /// attaches it to the successful `write` result only when the timing switch is on.
     public private(set) var lastWriteStatistics: RFCOMMWriteStatistics?
+    /// How many RFCOMM fragments one write keeps in flight.
+    ///
+    /// `1` (the shipped default, and exactly the old behaviour) submits a fragment only after the
+    /// previous completion. `2...4` overlap them so IOBluetooth can drain its own queue; ordering,
+    /// the whole-write deadline and the poison-on-failure rules are unchanged. Resolved from
+    /// `HUABRIDGE_HELPER_WRITE_WINDOW` when the session opens, so a live A/B needs no rebuild.
+    public var writeWindow: Int
 
     public init(device: IOBluetoothDevice, timeout: TimeInterval) {
         self.device = device
         self.timeout = timeout
+        self.writeWindow = RFCOMMWriteWindow.resolved(
+            ProcessInfo.processInfo.environment[RFCOMMWriteWindow.environmentVariable]
+        )
     }
 
     /// Additive API for `huabridge-bt-helper` (lane E): whether this session holds an open RFCOMM
@@ -448,6 +458,7 @@ public final class HuaweiBluetoothSession: NSObject {
         } else {
             queue = RFCOMMWriteQueue(
                 mtu: mtu,
+                window: writeWindow,
                 submitFragment: { [weak self] fragment, done in
                     self?.submitFragment(fragment, completion: done) ?? kIOReturnNotOpen
                 }

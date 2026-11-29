@@ -59,6 +59,14 @@ use crate::connect::{AuthenticatedSession, ConnectError};
 /// Deadline for one watch-initiated upload step.
 pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Environment variable that turns the per-round `28/06` batch off.
+///
+/// Read once per upload. Batched is the default and the shipped behaviour: the `28/06` messages of
+/// one `28/05` round are framed independently and written in one transport write. The literal
+/// value `0` restores the one-write-per-message path, so a live A/B can compare the two without a
+/// rebuild and without changing any message. Any other value (or unset) keeps batching on.
+pub const UPLOAD_BATCH_ENV: &str = "HUABRIDGE_UPLOAD_BATCH";
+
 /// How long the connection stays open after the `28/07` ack, waiting for the `25/09` metadata.
 ///
 /// The first live upload (2026-11-23) completed its transfer without any `25/09` and the host closed
@@ -66,16 +74,46 @@ pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// request is expected after the completion, while the connection stays open; this loop waits this
 /// long before it gives up and reports
 /// `metadata_sent: false` (`docs/data/music-upload.md`, "Track metadata").
-pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(10);
+///
+/// The wait is **adaptive**: a `25/09` answered during the transfer needs no wait at all, and the
+/// short default keeps the connection open for far less than the observed late request needs. Tune
+/// it here or per run with [`UPLOAD_METADATA_WAIT_ENV`] after the live measurement.
+pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(3);
+
+/// Environment variable that overrides [`UPLOAD_METADATA_WAIT`] for one run, in milliseconds.
+///
+/// Read once per upload; unset, empty, non-numeric or zero keeps the default, values above
+/// [`MAX_UPLOAD_METADATA_WAIT`] are capped. Diagnostic and live-tuning only: a normal run never
+/// sets it. `HUABRIDGE_UPLOAD_METADATA_WAIT_MS=10000` reproduces the old ten-second wait for an
+/// A/B.
+pub const UPLOAD_METADATA_WAIT_ENV: &str = "HUABRIDGE_UPLOAD_METADATA_WAIT_MS";
 
 /// Hard cap on the metadata wait, so a caller cannot hold the link open indefinitely.
 ///
-/// The overall upload deadline ([`UPLOAD_OVERALL_TIMEOUT`]) bounds the wait as well; this cap only
+/// The overall upload deadline ([`overall_upload_timeout`]) bounds the wait as well; this cap only
 /// keeps a mistyped option from idling for minutes.
 pub const MAX_UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(30);
 
-/// Deadline for the whole upload, reconnects included.
-pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(900);
+/// Fixed part of the overall upload deadline: setup, the metadata wait and slack for a slow link.
+pub const UPLOAD_TIMEOUT_BASE: Duration = Duration::from_secs(180);
+
+/// Conservative transfer rate the overall deadline assumes, in bytes per second (20 KiB/s).
+///
+/// The 2026-11-23 live run averaged 17.8 KiB/s end to end, so this is a floor rather than a
+/// prediction: a file that needs longer than this is not refused, it only gets a longer deadline.
+pub const UPLOAD_TIMEOUT_RATE_BYTES_PER_SECOND: u64 = 20 * 1024;
+
+/// The overall upload deadline for a file of `size` bytes, reconnects included.
+///
+/// `UPLOAD_TIMEOUT_BASE + size / UPLOAD_TIMEOUT_RATE_BYTES_PER_SECOND`, rounded up to the next
+/// second. The desktop no longer caps an upload's size, so a fixed deadline would eventually be
+/// shorter than a legitimate large transfer; scaling it keeps the bound meaningful without
+/// touching a single wire message.
+#[must_use]
+pub fn overall_upload_timeout(size: u64) -> Duration {
+    let transfer = size.div_ceil(UPLOAD_TIMEOUT_RATE_BYTES_PER_SECOND);
+    UPLOAD_TIMEOUT_BASE + Duration::from_secs(transfer)
+}
 
 /// Per-connection time budget for a resume test or a diagnostic bisect.
 ///
@@ -166,9 +204,11 @@ struct UploadTiming {
     /// Smallest and largest `28/05` `next_chunk_size` in the phase.
     request_bytes_min: Option<u32>,
     request_bytes_max: Option<u32>,
-    /// Sum and maximum of the `channel.send` awaits for `28/06` frames.
+    /// Sum and maximum of the `channel.send`/`send_batch` awaits for `28/06` writes.
     send_total: Duration,
     send_max: Duration,
+    /// `28/06` write awaits: one per message when batching is off, one per round when it is on.
+    writes: u32,
     /// Sum and maximum of the intermediate last-frame-to-next-`28/05` tails.
     gap_total: Duration,
     gap_max: Duration,
@@ -177,6 +217,12 @@ struct UploadTiming {
     last_chunk_done: Option<Instant>,
     /// Last-frame-to-`28/07` tail, only when the completion arrived.
     final_wait: Option<Duration>,
+    /// Effective post-completion metadata wait this connection used.
+    metadata_wait: Option<Duration>,
+    /// True when the watch asked for its metadata before the `28/07`.
+    metadata_before_completion: bool,
+    /// `28/07` receipt to the `25/09` request, when it came after the completion.
+    metadata_after_completion: Option<Duration>,
     /// Set once the summary has been logged, so the drop fallback never duplicates it.
     logged: bool,
 }
@@ -197,11 +243,15 @@ impl UploadTiming {
             request_bytes_max: None,
             send_total: Duration::ZERO,
             send_max: Duration::ZERO,
+            writes: 0,
             gap_total: Duration::ZERO,
             gap_max: Duration::ZERO,
             gap_count: 0,
             last_chunk_done: None,
             final_wait: None,
+            metadata_wait: None,
+            metadata_before_completion: false,
+            metadata_after_completion: None,
             logged: false,
         }
     }
@@ -247,6 +297,7 @@ impl UploadTiming {
             return;
         }
         self.frames = self.frames.saturating_add(1);
+        self.writes = self.writes.saturating_add(1);
         self.send_total += duration;
         self.send_max = self.send_max.max(duration);
         self.last_chunk_done = Some(done);
@@ -255,7 +306,61 @@ impl UploadTiming {
             .saturating_add(u64::try_from(file_bytes).unwrap_or(u64::MAX));
     }
 
-    /// Closes the data phase at the `28/07` receipt and logs the one summary line.
+    /// Counts one batched write that carried `frames` `28/06` messages.
+    ///
+    /// The await covers the whole round, so it adds one write and the same file bytes the
+    /// per-message path would add; `chunk_send_total` therefore stays comparable between a batched
+    /// and a sequential run.
+    fn record_batch(
+        &mut self,
+        duration: Duration,
+        done: Instant,
+        frames: usize,
+        file_bytes: usize,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        self.frames = self
+            .frames
+            .saturating_add(u32::try_from(frames).unwrap_or(u32::MAX));
+        self.writes = self.writes.saturating_add(1);
+        self.send_total += duration;
+        self.send_max = self.send_max.max(duration);
+        self.last_chunk_done = Some(done);
+        self.bytes = self
+            .bytes
+            .saturating_add(u64::try_from(file_bytes).unwrap_or(u64::MAX));
+    }
+
+    /// Records that the metadata was answered during the transfer, before any wait decision.
+    fn metadata_before_completion(&mut self) {
+        if self.enabled {
+            self.metadata_before_completion = true;
+        }
+    }
+
+    /// Records the effective post-completion wait, including zero when it is skipped.
+    fn metadata_wait(&mut self, wait: Duration) {
+        if self.enabled {
+            self.metadata_wait = Some(wait);
+        }
+    }
+
+    /// Records when the `25/09` request arrived after the completion.
+    fn metadata_request(&mut self, at: Instant) {
+        if !self.enabled {
+            return;
+        }
+        if let Some(ended) = self.ended {
+            self.metadata_after_completion = Some(at.saturating_duration_since(ended));
+        }
+    }
+
+    /// Closes the data phase at the `28/07` receipt.
+    ///
+    /// The summary itself is logged by the caller after the metadata exchange, so the new
+    /// post-completion field is populated; the drop fallback still logs a failure path once.
     fn complete(&mut self, at: Instant) {
         if !self.enabled {
             return;
@@ -265,7 +370,6 @@ impl UploadTiming {
             self.final_wait = Some(at.saturating_duration_since(last));
         }
         self.outcome = Some("complete");
-        self.log();
     }
 
     /// Names a non-success ending; the drop fallback keeps `stopped` when this was never called.
@@ -319,11 +423,23 @@ impl UploadTiming {
         let request_max = self
             .request_bytes_max
             .map_or_else(|| "-".to_owned(), |size| size.to_string());
+        let metadata_field = if let Some(after) = self.metadata_after_completion {
+            format!("{:.1}", after.as_secs_f64() * 1_000.0)
+        } else if self.metadata_before_completion {
+            "before".to_owned()
+        } else {
+            "absent".to_owned()
+        };
+        let metadata_wait = self.metadata_wait.map_or_else(
+            || "absent".to_owned(),
+            |wait| format!("{:.1}", wait.as_secs_f64() * 1_000.0),
+        );
         format!(
             "upload timing conn={} outcome={} data_ms={:.1} rounds={} frames={} bytes={} \
              rate_kib_s={:.1} chunk_send_total_ms={:.1} chunk_send_max_ms={:.1} \
              gap_total_ms={:.1} gap_max_ms={:.1} gaps={} final_wait_ms={} \
-             local_residual_ms={:.1} unit_size={} req_bytes_min={} req_bytes_max={}",
+             local_residual_ms={:.1} unit_size={} req_bytes_min={} req_bytes_max={} \
+             writes={} metadata_ms={} metadata_wait_ms={}",
             self.connection,
             self.outcome.unwrap_or("stopped"),
             seconds * 1_000.0,
@@ -341,6 +457,9 @@ impl UploadTiming {
             unit_size,
             request_min,
             request_max,
+            self.writes,
+            metadata_field,
+            metadata_wait,
         )
     }
 }
@@ -369,11 +488,40 @@ fn parse_stall_ms(raw: Option<&str>) -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(millis).min(MAX_UPLOAD_STALL))
 }
 
-/// The metadata wait one upload uses: the option, else the live default, capped.
+/// The metadata wait one upload uses: the option, else the environment, else the default, capped.
 fn effective_metadata_wait(option: Option<Duration>) -> Duration {
     option
+        .or_else(|| {
+            // A brand-new switch has no pre-rename name, so the current name is passed twice; the
+            // helper only warns when a genuine legacy fallback is used.
+            parse_wait_ms(
+                huabridge_config::env::string(UPLOAD_METADATA_WAIT_ENV, UPLOAD_METADATA_WAIT_ENV)
+                    .as_deref(),
+            )
+        })
         .unwrap_or(UPLOAD_METADATA_WAIT)
         .min(MAX_UPLOAD_METADATA_WAIT)
+}
+
+/// Parses the metadata-wait value: milliseconds, zero or absent keeps the default.
+fn parse_wait_ms(raw: Option<&str>) -> Option<Duration> {
+    let millis: u64 = raw?.trim().parse().ok()?;
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
+/// The post-completion wait actually taken: zero once the watch already answered during transfer.
+///
+/// The `25/09` is normally requested after the `28/07`, but a watch may ask at any point; when it
+/// already did, the connection has nothing left to wait for and closing at once is safe.
+fn metadata_wait_after_completion(
+    answered_during_transfer: bool,
+    configured: Duration,
+) -> Duration {
+    if answered_during_transfer {
+        Duration::ZERO
+    } else {
+        configured
+    }
 }
 
 /// How one upload spends its connections.
@@ -401,11 +549,16 @@ pub struct UploadOptions {
     pub stall_before_first_chunk: Option<Duration>,
     /// How long to keep the connection open after the `28/07` ack for the `25/09` metadata.
     ///
-    /// `None` uses [`UPLOAD_METADATA_WAIT`], which is the live default; zero disables the wait.
-    /// Values above [`MAX_UPLOAD_METADATA_WAIT`] are capped, and the overall upload deadline bounds
-    /// it too. Tests set a short value so the offline gate does not idle; a normal upload never
-    /// sets it.
+    /// `None` uses [`UPLOAD_METADATA_WAIT`] (or [`UPLOAD_METADATA_WAIT_ENV`]); zero disables the
+    /// wait. Values above [`MAX_UPLOAD_METADATA_WAIT`] are capped, and the overall upload deadline
+    /// bounds it too. A `25/09` already answered during the transfer skips the wait entirely.
     pub metadata_wait: Option<Duration>,
+    /// Write the `28/06` messages of one `28/05` round in a single transport write.
+    ///
+    /// `None` follows [`UPLOAD_BATCH_ENV`] (batched unless it is `0`); `Some(false)` is the
+    /// one-write-per-message baseline the live A/B compares against. Every message, its frame and
+    /// its policy check are unchanged either way.
+    pub batched_chunks: Option<bool>,
 }
 
 impl UploadOptions {
@@ -423,6 +576,7 @@ impl UploadOptions {
             max_connections: 1,
             stall_before_first_chunk: None,
             metadata_wait: None,
+            batched_chunks: None,
         }
     }
 
@@ -480,6 +634,25 @@ impl UploadOptions {
         self.metadata_wait = wait;
         self
     }
+
+    /// Sets whether one `28/05` round's `28/06` messages go out in one transport write.
+    ///
+    /// `None` follows [`UPLOAD_BATCH_ENV`] and is the live default (batched); `Some(false)` is the
+    /// sequential baseline. It changes no message, policy check, frame, byte or deadline.
+    #[must_use]
+    pub const fn with_batched_chunks(mut self, batched: Option<bool>) -> Self {
+        self.batched_chunks = batched;
+        self
+    }
+}
+
+/// The batching choice one upload uses: the option, else the environment, else on.
+fn effective_batch(option: Option<bool>) -> bool {
+    option.unwrap_or_else(|| {
+        // A brand-new switch has no pre-rename name, so the current name is passed twice.
+        !huabridge_config::env::string(UPLOAD_BATCH_ENV, UPLOAD_BATCH_ENV)
+            .is_some_and(|value| value.trim() == "0")
+    })
 }
 
 impl Default for UploadOptions {
@@ -1077,10 +1250,13 @@ pub async fn upload_music<S: UploadSessions>(
     let digest = sha256(file);
     let max_connections = options.max_connections.max(1);
     let mut run = UploadRun::new(u64::from(size), max_connections);
-    let deadline = Instant::now() + UPLOAD_OVERALL_TIMEOUT;
+    // The deadline scales with the file, because a fixed one eventually undercuts a legitimate
+    // large transfer now that the desktop no longer caps the size.
+    let deadline = Instant::now() + overall_upload_timeout(u64::from(size));
     // Read the diagnostic stall once for the whole upload, never per connection.
     let stall = effective_stall(options.stall_before_first_chunk);
     let metadata_wait = effective_metadata_wait(options.metadata_wait);
+    let batched = effective_batch(options.batched_chunks);
     // Also read once per upload: no hot-path environment lookup.
     let timing_enabled = upload_timing_enabled();
 
@@ -1120,6 +1296,7 @@ pub async fn upload_music<S: UploadSessions>(
             deadline,
             stall,
             metadata_wait,
+            batched,
             timing_enabled,
             progress,
         )
@@ -1199,6 +1376,7 @@ async fn attempt_connection(
     deadline: Instant,
     stall: Duration,
     metadata_wait: Duration,
+    batched: bool,
     timing_enabled: bool,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
 ) -> Result<MusicUploadOutcome, ConnectionEnd> {
@@ -1411,29 +1589,67 @@ async fn attempt_connection(
                     data,
                 )
                 .map_err(|error| state.stopped(error.to_string(), run))?;
-                for payload in payloads {
-                    // `28/06` bypasses the normal TLV envelope. The raw chunk is sealed when
-                    // `no_encrypt` is zero and written clear otherwise.
+                // One round's sub-packets keep their own frames and policy checks; batching only
+                // changes how many transport writes carry them. The watch-requested range is
+                // never exceeded either way.
+                if batched && !payloads.is_empty() {
+                    let batch: Vec<(u8, u8, &[u8])> = payloads
+                        .iter()
+                        .map(|payload| {
+                            (
+                                music_upload::SERVICE_UPLOAD,
+                                music_upload::COMMAND_CHUNK,
+                                payload.as_slice(),
+                            )
+                        })
+                        .collect();
+                    let file_bytes: usize = payloads
+                        .iter()
+                        .map(|payload| payload.len().saturating_sub(CHUNK_HEADER_LEN))
+                        .sum();
                     let send_started = timing.enabled.then(Instant::now);
                     session
                         .channel_mut()
-                        .send(
-                            music_upload::SERVICE_UPLOAD,
-                            music_upload::COMMAND_CHUNK,
-                            &payload,
-                            !params.no_encrypt,
-                        )
+                        .send_batch(&batch, !params.no_encrypt)
                         .await
                         .map_err(|error| state.failure(error, run))?;
                     if let Some(started) = send_started {
                         let done = Instant::now();
-                        timing.record_send(
+                        timing.record_batch(
                             done.saturating_duration_since(started),
                             done,
-                            payload.len().saturating_sub(CHUNK_HEADER_LEN),
+                            payloads.len(),
+                            file_bytes,
                         );
                     }
-                    tally.chunk(payload.len().saturating_sub(CHUNK_HEADER_LEN));
+                    for payload in &payloads {
+                        tally.chunk(payload.len().saturating_sub(CHUNK_HEADER_LEN));
+                    }
+                } else {
+                    for payload in payloads {
+                        // `28/06` bypasses the normal TLV envelope. The raw chunk is sealed when
+                        // `no_encrypt` is zero and written clear otherwise.
+                        let send_started = timing.enabled.then(Instant::now);
+                        session
+                            .channel_mut()
+                            .send(
+                                music_upload::SERVICE_UPLOAD,
+                                music_upload::COMMAND_CHUNK,
+                                &payload,
+                                !params.no_encrypt,
+                            )
+                            .await
+                            .map_err(|error| state.failure(error, run))?;
+                        if let Some(started) = send_started {
+                            let done = Instant::now();
+                            timing.record_send(
+                                done.saturating_duration_since(started),
+                                done,
+                                payload.len().saturating_sub(CHUNK_HEADER_LEN),
+                            );
+                        }
+                        tally.chunk(payload.len().saturating_sub(CHUNK_HEADER_LEN));
+                    }
                 }
                 budget.completed_one();
                 state.sent = u64::from(request.bytes_uploaded) + data.len() as u64;
@@ -1454,6 +1670,7 @@ async fn attempt_connection(
                 {
                     song_index = Some(request.song_index);
                     watch_file_name = Some(request.file_name.clone());
+                    timing.metadata_before_completion();
                     progress(state.event(run, UploadStage::Metadata));
                 }
             }
@@ -1477,15 +1694,23 @@ async fn attempt_connection(
                 // connection stays open, so wait a bounded time for it.
                 if let Some(at) = received_at {
                     // Data phase ends at the watch's `28/07`, before this host acknowledges it and
-                    // before the bounded metadata wait. Logging here keeps the summary prompt.
+                    // before the bounded metadata wait.
                     timing.complete(at);
                 }
-                if song_index.is_none() {
+                // A `25/09` already answered during the transfer leaves nothing to wait for; the
+                // connection can close as soon as the completion is acknowledged.
+                let wait = metadata_wait_after_completion(song_index.is_some(), metadata_wait);
+                timing.metadata_wait(wait);
+                if song_index.is_some() {
+                    tracing::debug!(
+                        connection = run.connection,
+                        "the watch already asked for the track metadata during the transfer; not waiting after completion"
+                    );
+                } else {
                     state.step = UploadStep::Metadata;
-                    let wait =
-                        metadata_wait.min(deadline.saturating_duration_since(Instant::now()));
+                    let wait = wait.min(deadline.saturating_duration_since(Instant::now()));
                     if !wait.is_zero() {
-                        let seen = await_metadata(
+                        let seen_at = await_metadata(
                             session,
                             run,
                             &mut tally,
@@ -1497,14 +1722,20 @@ async fn attempt_connection(
                             progress,
                         )
                         .await;
+                        if let Some(at) = seen_at {
+                            timing.metadata_request(at);
+                        }
                         tracing::debug!(
                             connection = run.connection,
                             wait_ms = wait.as_millis(),
-                            answered = seen,
+                            answered = seen_at.is_some(),
                             "waiting for the track metadata request after completion"
                         );
                     }
                 }
+                // Log after the metadata exchange so the new field is populated; the Drop
+                // fallback still covers every failure path once.
+                timing.log();
                 progress(UploadProgress {
                     sent: run.total,
                     total: run.total,
@@ -1636,10 +1867,10 @@ fn metadata_name_matches(announced: &str, watch_name: &str, quirks: Quirks) -> b
 /// Waits up to `wait` for the watch's `25/09` after the `28/07` ack, and answers it.
 ///
 /// Answers the metadata for the one file this connection announced, skips unsolicited pushes the
-/// same way the main loop does (the Fit 4 keeps pushing `37/01`), and returns `true` once the
-/// request was answered. Nothing here fails the upload: the watch has already acknowledged the
-/// completed file, so a link that ends, a malformed request or a flood only means the title and
-/// artist were not sent, which the outcome reports as `metadata_sent: false`.
+/// same way the main loop does (the Fit 4 keeps pushing `37/01`), and returns the receipt time
+/// once the request was answered. Nothing here fails the upload: the watch has already
+/// acknowledged the completed file, so a link that ends, a malformed request or a flood only means
+/// the title and artist were not sent, which the outcome reports as `metadata_sent: false`.
 #[expect(
     clippy::too_many_arguments,
     reason = "the upload carries the file, metadata and progress state"
@@ -1654,12 +1885,12 @@ async fn await_metadata(
     song_index: &mut Option<u16>,
     watch_file_name: &mut Option<String>,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
-) -> bool {
+) -> Option<Instant> {
     let until = Instant::now() + wait;
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return false;
+            return None;
         }
         let message = match session.channel_mut().read_message(remaining).await {
             Ok(message) => message,
@@ -1669,7 +1900,7 @@ async fn await_metadata(
                     reason = %error,
                     "the link ended before the watch asked for the track metadata"
                 );
-                return false;
+                return None;
             }
         };
         tally.received();
@@ -1681,18 +1912,18 @@ async fn await_metadata(
                         connection = run.connection,
                         "the track metadata request could not be read"
                     );
-                    return false;
+                    return None;
                 };
                 match answer_metadata(session, run, tally, metadata, &request).await {
                     Ok(true) => {}
-                    Ok(false) => return false,
+                    Ok(false) => return None,
                     Err(error) => {
                         tracing::debug!(
                             connection = run.connection,
                             reason = %error,
                             "the track metadata answer could not be sent"
                         );
-                        return false;
+                        return None;
                     }
                 }
                 *song_index = Some(request.song_index);
@@ -1705,7 +1936,7 @@ async fn await_metadata(
                     connection: run.connection,
                     restarted: run.restarted,
                 });
-                return true;
+                return Some(Instant::now());
             }
             (service, command) => {
                 *skipped += 1;
@@ -1715,7 +1946,7 @@ async fn await_metadata(
                         limit = MAX_SKIPPED_PUSHES,
                         "stopped waiting for the track metadata after too many unsolicited messages"
                     );
-                    return false;
+                    return None;
                 }
                 session.channel_mut().record_ignored_push(service, command);
             }
@@ -1857,6 +2088,11 @@ impl UploadCapabilities {
 
 /// Reads the music capabilities and stored tracks the pre-upload check needs.
 ///
+/// Only `25/04` and `25/05` are sent: the playlist list (`25/06`) is not part of an upload. The
+/// CLI runs this on the **upload connection** itself, before `28/02`, so one connection replaces
+/// the separate capability read; `Intent::UploadMusic` therefore allows these two reads and
+/// nothing else new (`docs/data/music-upload.md`, "One connection for the check and the upload").
+///
 /// # Errors
 ///
 /// [`MusicUploadError::Area`] when the watch does not advertise the music service, a channel
@@ -1864,7 +2100,7 @@ impl UploadCapabilities {
 pub async fn read_upload_capabilities(
     session: &mut AuthenticatedSession,
 ) -> Result<UploadCapabilities, MusicUploadError> {
-    let read = crate::areas::music::read(session).await?;
+    let read = crate::areas::music::read_upload_view(session).await?;
     Ok(UploadCapabilities::from_read(&read))
 }
 
@@ -2072,12 +2308,16 @@ mod tests {
             options.metadata_wait, None,
             "None means the live metadata wait"
         );
+        assert_eq!(
+            options.batched_chunks, None,
+            "None follows the batch environment (on by default)"
+        );
         // The live wait is bounded, so a watch that never asks cannot hold the link open.
         assert_eq!(
             effective_metadata_wait(options.metadata_wait),
             UPLOAD_METADATA_WAIT
         );
-        assert_eq!(UPLOAD_METADATA_WAIT, Duration::from_secs(10));
+        assert_eq!(UPLOAD_METADATA_WAIT, Duration::from_secs(3));
         // Resume stays possible, but only when a caller asks for it.
         let resume = options
             .with_max_connections(MAX_UPLOAD_CONNECTIONS)
@@ -2102,6 +2342,87 @@ mod tests {
             MAX_UPLOAD_METADATA_WAIT
         );
         assert_eq!(MAX_UPLOAD_METADATA_WAIT, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_metadata_wait_is_skipped_when_the_watch_already_asked_during_transfer() {
+        let configured = Duration::from_secs(3);
+        assert_eq!(
+            metadata_wait_after_completion(true, configured),
+            Duration::ZERO,
+            "nothing is left to wait for"
+        );
+        assert_eq!(
+            metadata_wait_after_completion(false, configured),
+            configured
+        );
+        assert_eq!(
+            metadata_wait_after_completion(false, Duration::ZERO),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn the_metadata_wait_switch_reads_milliseconds_and_keeps_the_default_on_bad_values() {
+        assert_eq!(parse_wait_ms(None), None);
+        assert_eq!(parse_wait_ms(Some("")), None);
+        assert_eq!(parse_wait_ms(Some("0")), None);
+        assert_eq!(parse_wait_ms(Some("abc")), None);
+        assert_eq!(parse_wait_ms(Some("-5")), None);
+        assert_eq!(
+            parse_wait_ms(Some("10000")),
+            Some(Duration::from_secs(10)),
+            "the old ten-second wait is still reachable for an A/B"
+        );
+        assert_eq!(
+            effective_metadata_wait(Some(Duration::from_millis(600_000))),
+            MAX_UPLOAD_METADATA_WAIT
+        );
+        assert_eq!(
+            UPLOAD_METADATA_WAIT_ENV,
+            "HUABRIDGE_UPLOAD_METADATA_WAIT_MS"
+        );
+    }
+
+    #[test]
+    fn batching_is_on_by_default_and_only_a_literal_zero_turns_it_off() {
+        assert!(effective_batch(None));
+        assert!(effective_batch(Some(true)));
+        assert!(!effective_batch(Some(false)));
+        assert_eq!(UPLOAD_BATCH_ENV, "HUABRIDGE_UPLOAD_BATCH");
+    }
+
+    #[test]
+    fn the_overall_deadline_scales_with_the_file_and_covers_the_live_measurement() {
+        let base = overall_upload_timeout(0);
+        assert_eq!(base, UPLOAD_TIMEOUT_BASE);
+
+        // Monotonic: a larger file never gets a shorter deadline.
+        let mut previous = Duration::ZERO;
+        for size in [0_u64, 1, 1_000, 880_266, 3 * 1024 * 1024, 128 * 1024 * 1024] {
+            let timeout = overall_upload_timeout(size);
+            assert!(
+                timeout >= previous,
+                "{size} bytes must not shrink the deadline"
+            );
+            previous = timeout;
+        }
+
+        // The 2026-11-23 live run uploaded 880,266 bytes in 48.2 s, well inside the scaled budget.
+        let live = overall_upload_timeout(880_266);
+        assert!(live > Duration::from_secs(48));
+        // 20 KiB/s is the assumed floor: one second per 20 KiB above the base.
+        assert_eq!(
+            overall_upload_timeout(20 * 1024),
+            UPLOAD_TIMEOUT_BASE + Duration::from_secs(1)
+        );
+        // A size that needs a fractional second rounds up rather than truncating.
+        assert_eq!(
+            overall_upload_timeout(20 * 1024 + 1),
+            UPLOAD_TIMEOUT_BASE + Duration::from_secs(2)
+        );
+        // A file the desktop could hand over without its old cap keeps a generous bound.
+        assert!(overall_upload_timeout(128 * 1024 * 1024) > Duration::from_secs(6_000));
     }
 
     #[test]
@@ -2179,9 +2500,50 @@ mod tests {
         assert!(summary.contains("unit_size=935"), "{summary}");
         assert!(summary.contains("req_bytes_min=5000"), "{summary}");
         assert!(summary.contains("req_bytes_max=7480"), "{summary}");
+        assert!(summary.contains("writes=17"), "{summary}");
+        assert!(
+            summary.contains("metadata_ms=absent metadata_wait_ms=absent"),
+            "{summary}"
+        );
         // Privacy: the summary has only durations, counts and sizes.
         assert!(!summary.contains("glass_harbour"));
         assert!(!summary.contains("AA:BB"));
+    }
+
+    /// The new field distinguishes a `25/09` after the completion from one answered during the
+    /// transfer, and records the wait that was actually armed.
+    #[test]
+    fn the_upload_timing_summary_reports_the_metadata_latency_and_the_wait() {
+        let base = Instant::now();
+        let ms = |value: u64| Duration::from_millis(value);
+
+        let mut after = UploadTiming::new(1, true);
+        after.observe_request(Some(base), 7_480, Some(935));
+        after.record_batch(ms(10), base + ms(10), 8, 7_480);
+        after.complete(base + ms(20));
+        after.metadata_wait(ms(3_000));
+        after.metadata_request(base + ms(140));
+        let summary = after.summary();
+        assert!(summary.contains("frames=8"), "{summary}");
+        assert!(summary.contains("writes=1"), "{summary}");
+        assert!(summary.contains("metadata_ms=120.0"), "{summary}");
+        assert!(summary.contains("metadata_wait_ms=3000.0"), "{summary}");
+
+        let mut before = UploadTiming::new(1, true);
+        before.observe_request(Some(base), 7_480, Some(935));
+        before.complete(base + ms(20));
+        before.metadata_before_completion();
+        before.metadata_wait(Duration::ZERO);
+        let summary = before.summary();
+        assert!(summary.contains("metadata_ms=before"), "{summary}");
+        assert!(summary.contains("metadata_wait_ms=0.0"), "{summary}");
+
+        let mut absent = UploadTiming::new(1, true);
+        absent.complete(base);
+        absent.metadata_wait(ms(3_000));
+        let summary = absent.summary();
+        assert!(summary.contains("metadata_ms=absent"), "{summary}");
+        assert!(summary.contains("metadata_wait_ms=3000.0"), "{summary}");
     }
 
     #[test]

@@ -40,7 +40,7 @@ use huabridge_session::music_upload::{
 };
 use huabridge_sim::engine::{
     MusicMetadataTiming, MusicStoredName, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint,
-    UploadResume, UploadResumeMode,
+    UploadResume, UploadResumeMode, UploadRound,
 };
 use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huabridge_transport::{Transport, TransportError};
@@ -361,6 +361,53 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
     assert_eq!(uploaded.artist, metadata.artist);
     assert_eq!(uploaded.declared_size, file.len() as u32);
     assert_eq!(uploaded.bytes, file);
+}
+
+/// Batching changes only how the `28/06` frames of one round are written, never the bytes.
+///
+/// Both arms use the live Fit 4's round shape (935-byte sub-packets, eight per `28/05`), so a
+/// single concatenated transport write carries exactly the frames the sequential path sent one at
+/// a time. The watch must store the same file and the same SHA-256 either way.
+#[tokio::test]
+async fn batched_and_sequential_rounds_store_the_same_file_on_fit4_rounds() {
+    let mut file = track();
+    file.extend((0..30_000_u32).map(|index| (index % 241) as u8));
+    let metadata = metadata();
+    assert!(
+        file.len() > 8 * 935,
+        "the file needs several Fit 4 rounds: {} bytes",
+        file.len()
+    );
+
+    let mut hashes = Vec::new();
+    for batched in [false, true] {
+        let config = SimConfig::for_scenario(huabridge_sim::Scenario::Default)
+            .with_intent(Intent::UploadMusic)
+            .with_upload_round(UploadRound::FIT_4);
+        let options = UploadOptions::new().with_batched_chunks(Some(batched));
+        let (outcome, _, connections, uploaded) =
+            upload_with(SimSessions::new(config), &options, &file, &metadata).await;
+        let outcome = outcome.expect("upload finishes");
+        assert_eq!(
+            outcome.bytes_sent,
+            u64::try_from(file.len()).expect("size"),
+            "batched={batched}"
+        );
+        assert_eq!(outcome.connections, 1, "batched={batched}");
+        assert_eq!(connections, 1, "batched={batched}");
+        let uploaded = uploaded.expect("the watch stored the track");
+        assert_eq!(
+            uploaded.bytes, file,
+            "batched={batched} stored bytes differ"
+        );
+        assert_eq!(
+            uploaded.expected_hash,
+            huabridge_proto::crypto::primitives::sha256(&file),
+            "batched={batched} hash differs"
+        );
+        hashes.push(uploaded.expected_hash);
+    }
+    assert_eq!(hashes[0], hashes[1], "both arms stored the same file");
 }
 
 /// A `25/09` that arrives after the `28/07` ack is answered, and the watch stores what it got.
