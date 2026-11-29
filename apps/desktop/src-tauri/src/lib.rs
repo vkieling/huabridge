@@ -2532,10 +2532,10 @@ pub fn run() {
             return;
         }
     };
-    let mut builder = specta_builder();
+    let builder = specta_builder();
 
     #[cfg(debug_assertions)]
-    export_bindings(&mut builder);
+    let builder = export_bindings(builder);
 
     let invoke_handler = builder.invoke_handler();
     let providers = Arc::new(Providers::live());
@@ -2575,14 +2575,18 @@ pub fn run() {
 ///
 /// `tauri-specta` regenerates the file whenever a debug build starts, which keeps the frontend
 /// types in step with the commands. A failed export is a warning, never a crash.
+///
+/// The builder is taken by value and handed back because release builds skip this step: `run` can
+/// then keep its own `builder` binding immutable in both profiles.
 #[cfg(debug_assertions)]
-fn export_bindings(builder: &mut Builder<tauri::Wry>) {
+fn export_bindings(builder: Builder<tauri::Wry>) -> Builder<tauri::Wry> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/bindings.ts");
     if let Err(error) = builder.export(specta_typescript::Typescript::default(), path) {
         tracing::warn!(%error, "could not export the TypeScript bindings");
     } else if let Err(error) = trim_trailing_whitespace(path) {
         tracing::warn!(%error, "could not tidy the TypeScript bindings");
     }
+    builder
 }
 
 #[cfg(test)]
