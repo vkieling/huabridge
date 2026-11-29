@@ -140,7 +140,7 @@ pub enum Intent {
 /// Watch-initiated pushes that arrive between requests and which this host skips instead of
 /// failing the session.
 ///
-pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3] = [
+pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 4] = [
     // 0x01/0x3D WearStatus, pushed right after the HiChain bind completes.
     [0x01, 0x3d],
     // 0x37/0x04 DataSync DictDataCommand, pushed right after 0x1A/0x05.
@@ -148,6 +148,9 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3] = [
     // 0x37/0x01 DataSync config push, sent periodically by the Fit 4 during fetch and upload
     // (docs/data/fit4-observed.md quirk 13). Receiving it never makes the host send anything.
     [0x37, 0x01],
+    // 0x37/0x02 DataSync event push. The Fit 4 sends it unprompted on ordinary connections
+    // (2026-11-29, during the upload capability read); it is only ever skipped, never answered.
+    [0x37, 0x02],
 ];
 
 /// Const constructor for policy rows.
@@ -294,6 +297,12 @@ const PUSHES: &[PolicyRow] = &[
         "docs/fit4-connection-flow.md unsolicited pushes",
     ),
     row(0x37, 0x01, WATCH, "docs/data/fit4-observed.md quirk 9"),
+    row(
+        0x37,
+        0x02,
+        WATCH,
+        "docs/data/fit4-observed.md DataSync event push",
+    ),
 ];
 
 /// Music upload over `28` and the `25/09` metadata reply.
@@ -1337,10 +1346,10 @@ mod tests {
                 assert!(is_allowed(intent, service, command, Direction::WatchToHost));
             }
         }
-        // The first two are the watch's own handshake pushes; 0x37/0x01 was added after live runs.
+        // The first two are the watch's own handshake pushes; 0x37/0x01 and 0x37/0x02 came from live runs.
         assert_eq!(
             IGNORABLE_UNSOLICITED,
-            [[0x01, 0x3d], [0x37, 0x04], [0x37, 0x01]]
+            [[0x01, 0x3d], [0x37, 0x04], [0x37, 0x01], [0x37, 0x02]]
         );
     }
 
