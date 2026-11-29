@@ -10,7 +10,7 @@
 
 use huabridge_proto::Tlv;
 use huabridge_proto::crypto::random::ScriptedRandom;
-use test_fixtures::Case;
+use huabridge_test_fixtures::Case;
 
 /// One transcript entry, as written by `FixtureTransport`.
 #[derive(Debug, Clone, PartialEq, Eq)]

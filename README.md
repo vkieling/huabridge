@@ -269,10 +269,10 @@ The project used to be called `HuaweiFitCLI`; the rename is automatic and non-de
 | `crates/huabridge-session` | async connect → auth → capabilities → readers, credential lifecycle |
 | `crates/huabridge-store` | SQLite store, credential file, JSON export |
 | `crates/huabridge-sim` | virtual watches for offline development |
-| `crates/test-fixtures` | loader for `fixtures/*.json` |
+| `crates/huabridge-test-fixtures` | loader for `fixtures/*.json` |
 | `apps/cli` | `huabridge-fit` |
 | `apps/desktop` | Tauri 2 shell and React UI |
-| `macos/` | macOS Bluetooth helper: `HuaweiWatchMacBT` byte transport and the `HuaweiBTHelper` NDJSON process |
+| `macos/` | macOS Bluetooth helper: `HuaBridgeMacBT` byte transport and the `HuaBridgeBTHelper` NDJSON process |
 | `docs/` | protocol, data, device and desktop documentation |
 
 `docs/architecture.md` has the crate graph, the contract types and the code rules.

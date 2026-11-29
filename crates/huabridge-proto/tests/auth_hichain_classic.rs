@@ -15,8 +15,8 @@ use huabridge_proto::auth::path::{AuthEvent, PairingIntent};
 use huabridge_proto::crypto::pin::Pin;
 use huabridge_proto::crypto::primitives::{AuthToken, SessionKey};
 use huabridge_proto::tlv::{Tlv, TlvField};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 use auth_support::WireMessage;
 
@@ -494,22 +494,23 @@ fn run_bad_proof(case: &Case) -> Result<(), String> {
 
 #[test]
 fn classic_first_bind_fixture_replays() {
-    test_fixtures::load("auth", "hichain-classic-first-bind").assert_all(run_first_bind);
+    huabridge_test_fixtures::load("auth", "hichain-classic-first-bind").assert_all(run_first_bind);
 }
 
 #[test]
 fn classic_reconnect_fixture_replays() {
-    test_fixtures::load("auth", "hichain-classic-reconnect").assert_all(run_reconnect);
+    huabridge_test_fixtures::load("auth", "hichain-classic-reconnect").assert_all(run_reconnect);
 }
 
 #[test]
 fn classic_resume_bind_fixture_replays() {
-    test_fixtures::load("auth", "hichain-classic-resume-bind").assert_all(run_resume_bind);
+    huabridge_test_fixtures::load("auth", "hichain-classic-resume-bind")
+        .assert_all(run_resume_bind);
 }
 
 #[test]
 fn classic_bad_proof_fixture_replays() {
-    test_fixtures::load("auth", "hichain-classic-bad-proof").assert_all(run_bad_proof);
+    huabridge_test_fixtures::load("auth", "hichain-classic-bad-proof").assert_all(run_bad_proof);
 }
 
 #[test]
@@ -658,7 +659,7 @@ fn a_refusal_reason_keeps_the_redacted_text() {
 
 #[test]
 fn a_later_step_refusal_reports_that_step() {
-    let suite = test_fixtures::load("auth", "hichain-classic-reconnect");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-reconnect");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let random = auth_support::scripted_random(case);
@@ -725,7 +726,7 @@ fn unexpected_json_step_is_rejected() {
 
 #[test]
 fn wrong_request_id_echo_is_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let random = scripted(vec![32, 16, 16, 12, 12]);
@@ -751,7 +752,7 @@ fn wrong_request_id_echo_is_rejected() {
 
 #[test]
 fn operation_code_matches_a_zero_echo_result_frame() {
-    let suite = test_fixtures::load("auth", "hichain-classic-reconnect");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-reconnect");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let random = auth_support::scripted_random(case);
@@ -793,7 +794,7 @@ fn operation_code_matches_a_zero_echo_result_frame() {
 
 #[test]
 fn outbound_request_matches_only_its_own_reply() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let random = auth_support::scripted_random(case);

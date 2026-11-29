@@ -8,16 +8,16 @@
 //! verification report.
 //!
 //! The suites are produced by `huabridge-sim-helper export` (`docs/sim.md`), not by Swift, so they
-//! load through the ordinary `test-fixtures` loader.
+//! load through the ordinary `huabridge-test-fixtures` loader.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use huabridge_test_fixtures::{Case, Suite};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use test_fixtures::{Case, Suite};
 
 use huabridge_proto::codec::encoding;
 use huabridge_proto::tlv::Tlv;
@@ -45,7 +45,7 @@ const AREAS: [&str; 12] = [
 
 /// Loads `fixtures/sim/<area>.json`.
 fn suite(area: &str) -> Suite {
-    test_fixtures::load("sim", area)
+    huabridge_test_fixtures::load("sim", area)
 }
 
 /// The one `<area>-dataset` case every suite carries.

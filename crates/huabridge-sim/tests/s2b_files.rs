@@ -89,7 +89,7 @@ impl Peer for DownloadScript {
 }
 
 /// Reads the `test` fixture input pairs that both download cases share.
-fn fixture_script(case: &test_fixtures::Case, pushes: usize) -> DownloadScript {
+fn fixture_script(case: &huabridge_test_fixtures::Case, pushes: usize) -> DownloadScript {
     let file_id = 0x10;
     DownloadScript::new(
         case.hex_in("initPayloadHex"),
@@ -134,7 +134,7 @@ fn compare_block_requests(
 
 #[test]
 fn file_transfer_fixture_cases_replay() {
-    let suite = test_fixtures::load("data", "file-transfer");
+    let suite = huabridge_test_fixtures::load("data", "file-transfer");
     suite.assert_all(|case| match case.name.as_str() {
         "new-sync-download-two-pushes" => {
             let mut script = fixture_script(case, 2);

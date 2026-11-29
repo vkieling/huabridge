@@ -1,6 +1,6 @@
 import IOBluetooth
 import XCTest
-@testable import HuaweiWatchMacBT
+@testable import HuaBridgeMacBT
 
 /// Fragment/timer seam: no IOBluetooth objects and only synthetic bytes.
 final class RFCOMMWriteQueueTests: XCTestCase {

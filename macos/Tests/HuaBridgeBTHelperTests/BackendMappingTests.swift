@@ -1,6 +1,6 @@
-import HuaweiWatchMacBT
+import HuaBridgeMacBT
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 /// Pure mapping tests: no IOBluetooth objects are created here.
 final class BackendMappingTests: XCTestCase {

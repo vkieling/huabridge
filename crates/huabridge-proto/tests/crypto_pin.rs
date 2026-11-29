@@ -5,8 +5,8 @@
 //! ciphertext and tag `0x02` IV.
 
 use huabridge_proto::crypto::pin::{PinError, parse_pin_code};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 fn error_kind(error: &PinError) -> &'static str {
     match error {
@@ -46,7 +46,7 @@ fn expect_error(case: &Case, error: &PinError) -> Result<(), String> {
 
 #[test]
 fn pin_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "pin");
+    let suite = huabridge_test_fixtures::load("crypto", "pin");
     suite.assert_all(|case| {
         let payload = case.hex_in("payloadHex");
         let auth_version = u8::try_from(case.u64_in("authVersion"))

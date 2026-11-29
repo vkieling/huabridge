@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use huabridge_test_fixtures::Case;
 use serde_json::{Value, json};
-use test_fixtures::Case;
 
 use huabridge_proto::codec::p2p::{
     ACK_CODE, ClassOutput, DictionaryClass, DictionaryPage, MAXIMUM_PAGES, MODULE, P2P_COMMAND_ACK,
@@ -18,7 +18,7 @@ use huabridge_proto::tlv::{Tlv, TlvField};
 
 #[test]
 fn loads_every_p2p_fixture_case() {
-    let suite = test_fixtures::load("data", "p2p");
+    let suite = huabridge_test_fixtures::load("data", "p2p");
     suite.assert_all(|case| match case.name.as_str() {
         "packet-parse" => packet_parse(case),
         "read-temperature-and-hrv"

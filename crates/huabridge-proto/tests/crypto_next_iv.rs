@@ -4,7 +4,7 @@
 use huabridge_proto::crypto::envelope::{EnvelopeError, next_iv};
 use huabridge_proto::crypto::primitives::CryptoError;
 use huabridge_proto::crypto::random::{RandomError, ScriptedRandom, SecureRandom};
-use test_fixtures::Case;
+use huabridge_test_fixtures::Case;
 
 /// A source that ignores the requested length and answers with a fixed vector.
 struct WrongLengthRandom(Vec<u8>);
@@ -58,7 +58,7 @@ fn expect_error(case: &Case, error: &EnvelopeError) -> Result<(), String> {
 
 #[test]
 fn next_iv_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "next-iv");
+    let suite = huabridge_test_fixtures::load("crypto", "next-iv");
     suite.assert_all(|case| {
         let counter = u32::try_from(case.u64_in("counter"))
             .map_err(|_| format!("{}: counter does not fit u32", case.name))?;

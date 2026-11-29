@@ -1169,7 +1169,7 @@ mod tests {
     /// Swift's `JSONEncoder` key order is not stable (as the fixtures show).
     #[test]
     fn credential_file_fixture_cases() {
-        let suite = test_fixtures::load("credentials", "file-store");
+        let suite = huabridge_test_fixtures::load("credentials", "file-store");
         suite.assert_all(|case| match case.name.as_str() {
             "file-with-all-three-slots" => check_all_slots(case),
             "migration-copies-then-removes-source" => check_migration(case),
@@ -1180,7 +1180,7 @@ mod tests {
         });
     }
 
-    fn check_all_slots(case: &test_fixtures::Case) -> Result<(), String> {
+    fn check_all_slots(case: &huabridge_test_fixtures::Case) -> Result<(), String> {
         let address = case.str_in("deviceAddress");
         let account_id = case.str_in("accountID");
         let verified = case.hex_in("verifiedCredentialHex");
@@ -1404,7 +1404,7 @@ mod tests {
         Ok(())
     }
 
-    fn check_migration(case: &test_fixtures::Case) -> Result<(), String> {
+    fn check_migration(case: &huabridge_test_fixtures::Case) -> Result<(), String> {
         let address = case.str_in("deviceAddress");
         let source_directory = tempfile::tempdir().map_err(|error| error.to_string())?;
         let destination_directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -1483,7 +1483,7 @@ mod tests {
         Ok(())
     }
 
-    fn check_nothing_to_migrate(case: &test_fixtures::Case) -> Result<(), String> {
+    fn check_nothing_to_migrate(case: &huabridge_test_fixtures::Case) -> Result<(), String> {
         let address = case.str_in("deviceAddress");
         let source_directory = tempfile::tempdir().map_err(|error| error.to_string())?;
         let destination_directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -1505,7 +1505,7 @@ mod tests {
         Ok(())
     }
 
-    fn check_non_json(case: &test_fixtures::Case) -> Result<(), String> {
+    fn check_non_json(case: &huabridge_test_fixtures::Case) -> Result<(), String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
         let store = test_store(&directory);
         let hex_text = case.str_in("fileContentsHex");
@@ -1517,7 +1517,7 @@ mod tests {
         }
     }
 
-    fn check_wrong_root(case: &test_fixtures::Case) -> Result<(), String> {
+    fn check_wrong_root(case: &huabridge_test_fixtures::Case) -> Result<(), String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
         let store = test_store(&directory);
         write_hex_file(store.url(), case.str_in("fileContentsHex"));

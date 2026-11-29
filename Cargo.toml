@@ -95,4 +95,4 @@ huabridge-transport = { path = "crates/huabridge-transport" }
 huabridge-session = { path = "crates/huabridge-session" }
 huabridge-store = { path = "crates/huabridge-store" }
 huabridge-sim = { path = "crates/huabridge-sim" }
-test-fixtures = { path = "crates/test-fixtures" }
+huabridge-test-fixtures = { path = "crates/huabridge-test-fixtures" }

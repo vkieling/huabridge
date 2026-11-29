@@ -1,5 +1,5 @@
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 final class HelperMainLoopTests: XCTestCase {
     /// A real background push wakes a blocked run loop. The nested pushes happen from the

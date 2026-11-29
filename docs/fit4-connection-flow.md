@@ -323,9 +323,8 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
 
 ## Active listening (research, 2026-11-23: no gap)
 
-The reference client runs a dedicated BR read thread that blocks on the input stream and
-dispatches every message immediately, so it answers a
-watch-initiated request even while idle. This host's path is equivalent:
+A dedicated BR read thread blocks on the input stream and dispatches every message immediately,
+so a watch-initiated request is answered even while idle. This host's path is equivalent:
 
 - macOS delivers every RFCOMM chunk to `rfcommChannelData`
   which copies the borrowed buffer and
@@ -348,8 +347,8 @@ watch-initiated request even while idle. This host's path is equivalent:
 No data can pile up unread on the RFCOMM credits, and no watch-initiated message that a host
 answers is dropped mid-session. A message arriving after the host's last read is never answered,
 but the session is over by then. The one real difference found is a message this host skips and
-The reference client answers one such push: the weather request `0f/04`, which its weather handler
-answers with a weather-device reply or a "weather disabled" error. It was seen only right after
+the reference behaviour answers: the weather request `0f/04`, which gets a weather-device reply or
+a "weather disabled" error. It was seen only right after
 `1a/05` in the `pair` run, is a data exchange rather than a session signal, and needs a weather
 payload this host does not have; it is recorded here instead of behind an active-read switch.
 Because there is no gap, `HUAWEI_FIT_EXPERIMENT_ACTIVE_READ` was not built.

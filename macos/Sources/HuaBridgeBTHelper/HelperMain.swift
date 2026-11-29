@@ -7,7 +7,7 @@ import Foundation
 /// main thread handles each line in order and never polls the radio. stdout carries protocol lines
 /// only; this process writes nothing to stderr.
 @main
-struct HuaweiBTHelperMain {
+struct HuaBridgeBTHelperMain {
     static func main() {
         let output = FileHandle.standardOutput
         let engine = HelperEngine(

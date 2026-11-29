@@ -3,8 +3,8 @@
 //! The `data.file-transfer` fixture cases come from the frozen Swift exporter; the `0A` cases
 //! are built from the tables in `docs/data/files.md` because no old-sync fixture exists.
 
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 use huabridge_proto::codec::file_transfer::{
     DataBlock, FileTransferError, FileType, LegacyFileKind, LegacyParams, LegacyReassembly,
@@ -18,7 +18,7 @@ use huabridge_proto::tlv::{Tlv, TlvField};
 
 #[test]
 fn loads_every_file_transfer_fixture_case() {
-    let suite = test_fixtures::load("data", "file-transfer");
+    let suite = huabridge_test_fixtures::load("data", "file-transfer");
     suite.assert_all(|case| match case.name.as_str() {
         "new-sync-download-two-pushes" => two_pushes(case),
         "new-sync-rejects-empty-file" => empty_file(case),

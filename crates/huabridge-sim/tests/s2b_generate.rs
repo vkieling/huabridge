@@ -321,7 +321,7 @@ fn expand_stages(stages: &[Stage], origin: u32) -> Vec<u8> {
 
 #[test]
 fn sequence_fixture_cases_decode() {
-    let suite = test_fixtures::load("files", "sequence-data");
+    let suite = huabridge_test_fixtures::load("files", "sequence-data");
     suite.assert_all(|case| match case.name.as_str() {
         "full-file-summary-and-stages" => {
             let bytes = case.hex_in("fileHex");
@@ -591,7 +591,7 @@ fn decode_pdr(bytes: &[u8]) -> Result<Vec<PdrPoint>, String> {
 
 #[test]
 fn gps_fixture_cases_decode() {
-    let suite = test_fixtures::load("files", "gps");
+    let suite = huabridge_test_fixtures::load("files", "gps");
     suite.assert_all(|case| match case.name.as_str() {
         "no-altitude-first-point" | "altitude-supported-paused-point" => {
             let (altitude_supported, points) = decode_gps(&case.hex_in("fileHex"))?;
@@ -643,7 +643,7 @@ fn gps_fixture_cases_decode() {
 
 #[test]
 fn pdr_fixture_cases_decode() {
-    let suite = test_fixtures::load("files", "pdr");
+    let suite = huabridge_test_fixtures::load("files", "pdr");
     suite.assert_all(|case| match case.name.as_str() {
         "two-points" => {
             let points = decode_pdr(&case.hex_in("fileHex"))?;
@@ -751,7 +751,7 @@ fn decode_stress(bytes: &[u8]) -> Result<StressFile, String> {
 
 #[test]
 fn stress_fixture_cases_decode() {
-    let suite = test_fixtures::load("files", "stress");
+    let suite = huabridge_test_fixtures::load("files", "stress");
     suite.assert_all(|case| match case.name.as_str() {
         "version-3-entry" | "version-3-multiple-entries-with-negative-features" => {
             let file = decode_stress(&case.hex_in("fileHex"))?;
@@ -915,7 +915,7 @@ fn decode_ecg(bytes: &[u8]) -> Result<Result<EcgFile, u16>, String> {
 
 #[test]
 fn ecg_fixture_cases_decode() {
-    let suite = test_fixtures::load("files", "ecg");
+    let suite = huabridge_test_fixtures::load("files", "ecg");
     suite.assert_all(|case| match case.name.as_str() {
         "version-0-with-samples" | "version-0-without-samples" => {
             let file = decode_ecg(&case.hex_in("fileHex"))?

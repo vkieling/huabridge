@@ -42,7 +42,7 @@ fn json_matches(actual: &Value, expected: &Value) -> bool {
 
 #[test]
 fn ecg_fixtures_match_the_swift_reference() {
-    let suite = test_fixtures::load("files", "ecg");
+    let suite = huabridge_test_fixtures::load("files", "ecg");
     assert!(!suite.cases.is_empty());
     suite.assert_all(|case| {
         let parsed = parse(&case.hex_in("fileHex"), case.bool_in("includeSamples"));

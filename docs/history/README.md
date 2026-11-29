@@ -22,4 +22,4 @@ historical labels, not as current ownership.
 The Swift CLI was removed in commit `e8412f6` ("Retire the Swift CLI and keep only the Bluetooth
 helper") once the Rust implementation reached parity on a real watch. Its sources stay recoverable
 from git history with `git show e8412f6^:macos/...`. Only the Bluetooth Classic helper
-(`macos/HuaweiWatchMacBT` and the `HuaweiBTHelper` process) remains in the tree.
+(`macos/HuaBridgeMacBT` and the `HuaBridgeBTHelper` process) remains in the tree.

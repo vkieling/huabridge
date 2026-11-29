@@ -1,6 +1,6 @@
 import CoreBluetooth
 import Foundation
-import HuaweiWatchMacBT
+import HuaBridgeMacBT
 import IOBluetooth
 
 /// IOBluetooth implementation of `BluetoothBackend`.

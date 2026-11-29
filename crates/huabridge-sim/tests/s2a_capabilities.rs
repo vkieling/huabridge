@@ -39,7 +39,7 @@ const DECODER_ONLY_CASES: [&str; 10] = [
 
 #[test]
 fn capabilities_replies_match_the_fixture_requests_and_the_dataset() {
-    let suite = test_fixtures::load("codec", "capabilities");
+    let suite = huabridge_test_fixtures::load("codec", "capabilities");
     let dataset = dataset(11);
 
     suite.assert_all(|case| {

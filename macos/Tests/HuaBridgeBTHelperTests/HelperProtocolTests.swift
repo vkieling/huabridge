@@ -1,5 +1,5 @@
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 final class HelperProtocolTests: XCTestCase {
     private func parse(_ object: [String: Any]) -> HelperRequestParse {
