@@ -88,7 +88,9 @@ window should return it again. Check Huawei Health after the first `fetch files`
   [level u8][cFlag][type][accFlag][ppgFlag][12 × float32]`. Any other version is reported as
   `version` plus `note`, keeps the raw file, and is not a parsed stress source; the desktop shows
   it as an unrecognized file format. The Fit 4's version 3584 has no documented layout, so no
-  decoder is inferred. A version-3 series is complete only when the actual downloaded length is
+  decoder is inferred. To collect that layout, `diagnose --evidence <dir> --keep-raw`
+  ([`../evidence.md`](../evidence.md)) records the header fields and structural hints in the
+  shareable bundle and the raw bytes only in the private, 0600 `raw/` directory. A version-3 series is complete only when the actual downloaded length is
   whole 66-byte entries and a credible nonzero `fileSize` agrees with it. A trailing fragment, a
   declared size that disagrees with the download (including a missing whole entry), or a `fileSize`
   of `0` leaves the series incomplete or unknown, and neither earns stress coverage. Old-sync files

@@ -571,6 +571,12 @@ pub struct SimConfig {
     /// Models the watch that sends DataSync pushes before the session key exists
     /// (`docs/data/fit4-observed.md` quirk 14). `None` sends none, the default.
     pub auth_pushes: Option<AuthPushes>,
+    /// What the `1a/05` reply body carries.
+    ///
+    /// The live reply was never captured, so the default is an empty body. A diagnostic evidence
+    /// run arms [`AccountReplyModel::Synthetic`] to prove the bundle records a reply's tags,
+    /// lengths and value classes; the fake bytes are placeholders, not watch data.
+    pub account_reply: crate::areas::other::AccountReplyModel,
 }
 
 impl Default for SimConfig {
@@ -604,6 +610,7 @@ impl Default for SimConfig {
             session_limit: None,
             ignore_command: None,
             auth_pushes: None,
+            account_reply: crate::areas::other::AccountReplyModel::default(),
         }
     }
 }
@@ -640,6 +647,7 @@ impl std::fmt::Debug for SimConfig {
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .field("auth_pushes", &self.auth_pushes)
+            .field("account_reply", &self.account_reply)
             .finish()
     }
 }
@@ -706,6 +714,16 @@ impl SimConfig {
     #[must_use]
     pub fn with_auth_pushes(mut self, pushes: AuthPushes) -> Self {
         self.auth_pushes = Some(pushes);
+        self
+    }
+
+    /// Sets what the `1a/05` reply body carries (see [`SimConfig::account_reply`]).
+    #[must_use]
+    pub const fn with_account_reply(
+        mut self,
+        model: crate::areas::other::AccountReplyModel,
+    ) -> Self {
+        self.account_reply = model;
         self
     }
 
@@ -1470,9 +1488,14 @@ impl SimWatch {
         }
         if request.service == ACCOUNT_SERVICE && request.command == ACCOUNT_COMMAND {
             // The reply itself was never captured (`docs/fit4-connection-flow.md`, open points),
-            // so the virtual watch answers with an empty TLV body and the two pushes the Fit 4
-            // sends in the same batch. Documented as a gap in `docs/sim.md`.
-            let mut replies = vec![Message::new(ACCOUNT_SERVICE, ACCOUNT_COMMAND, Vec::new())];
+            // so the default answer is an empty TLV body plus the two pushes the Fit 4 sends in
+            // the same batch. Documented as a gap in `docs/sim.md`; a diagnostic evidence run can
+            // arm a synthetic body to prove the bundle records its shape.
+            let mut replies = vec![Message::new(
+                ACCOUNT_SERVICE,
+                ACCOUNT_COMMAND,
+                other::account_reply_body(self.config.account_reply),
+            )];
             if self.config.model.account_pushes() {
                 let pushes = other::account_pushes();
                 self.account_pushes_sent = self

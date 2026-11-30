@@ -34,6 +34,10 @@ device name or health value, so its output (human or `--json`) is the sanctioned
 into an issue. The promotion procedure is `docs/devices/verification.md`; the raw trace from §3 is
 still read locally and never pasted.
 
+For the three still-open data gaps (stress format 3584, recent TruSleep, the `1a/05` reply), the one
+read-only evidence run is `diagnose --evidence <dir>`; the command, bundle fields and raw-file rules
+are in [`evidence.md`](evidence.md).
+
 ## 2. `probe`: one unencrypted LinkParams round trip
 
 Proves RFCOMM opens and the watch speaks the protocol. Add `--capture <new file>` to save the raw reply locally (git-ignored `*.bin`).

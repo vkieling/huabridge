@@ -208,5 +208,5 @@ The persistent secret is the **op-1 authToken**, never the op-2 session key. `pa
 
 ## Open points
 
-- The `1a/05` reply has not been captured; three sends were each cut off by pushes before the ignore logic landed. The reply is logged without being interpreted, so even a received reply is reported as `receivedButUnclassified`.
+- The `1a/05` reply has not been captured; three sends were each cut off by pushes before the ignore logic landed. The reply is logged without being interpreted, so even a received reply is reported as `receivedButUnclassified`. `diagnose --evidence <dir>` (`docs/evidence.md`) keeps the reply's tags, lengths and value classes for the capture attempt; the stress v3584 and recent-TruSleep gaps use the same single connection.
 - Huawei Health on the phone **does** reconnect after the Mac bound: on 2026-11-23 it took the watch back and every later connection was refused at the first op-2 step (`errorCode` `-1`, credential lifecycle above). Whether the two hosts can stay bound at once, and whether a different bind choice (`peerUserType`, `isDeviceLevel`) would prevent the eviction, is unresolved: the reference client makes the same `peerUserType 0` / `isDeviceLevel false` choice and has no multi-host handling.

@@ -290,6 +290,136 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
 }
 
 #[test]
+fn diagnose_evidence_writes_a_privacy_safe_bundle_and_optional_private_raw_files() {
+    let home = TempHome::new("diagnose-evidence");
+    home.seed_credential();
+    let bundle = home.path().join("bundle");
+    let output = command(&home)
+        .args([
+            "diagnose",
+            "--sim",
+            "default",
+            "--evidence",
+            bundle.to_str().expect("path"),
+            "--keep-raw",
+            "--json",
+        ])
+        .output()
+        .expect("run diagnose evidence");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "account",
+            "capabilities",
+            "connection",
+            "files",
+            "formatVersion",
+            "model",
+            "notes",
+            "since",
+            "until"
+        ]
+    );
+    assert_eq!(value["formatVersion"], 1);
+    assert_eq!(value["model"], "watch-fit-4");
+    assert_eq!(value["connection"]["pairingIntent"], "reconnect");
+    assert_eq!(value["connection"]["transactionsEncrypted"], true);
+    // Every connection submits the account; the simulator's default reply body is the observed
+    // unknown, but the step itself is recorded.
+    assert_eq!(value["account"]["response"], "receivedButUnclassified");
+    assert!(value["account"]["reply"]["payloadLen"].is_number());
+    // The stress file is the unparsed version 3584 and the sleep dictionary holds records that
+    // are all outside the recent window, which is the two data gaps this run exists for.
+    assert_eq!(
+        value["files"]["stress"]["files"][0]["shape"]["version"],
+        3584
+    );
+    assert!(
+        value["files"]["sleep"]["dictionaryRecords"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert_eq!(value["files"]["sleep"]["dictionaryRecordsInWindow"], 0);
+    assert_eq!(value["capabilities"]["truSleepCommand"], true);
+    assert_eq!(value["capabilities"]["dictionarySleepBit"], true);
+
+    // The shareable files are written; the raw directory is private and mode-tightened.
+    let report = read_json(&bundle.join("evidence.json"));
+    assert_eq!(report["formatVersion"], 1);
+    let summary = std::fs::read_to_string(bundle.join("summary.txt")).expect("summary");
+    assert!(
+        summary.contains("HuaBridge evidence bundle"),
+        "summary was: {summary:?}"
+    );
+    assert!(summary.contains("version=3584"), "summary was: {summary:?}");
+    assert!(summary.contains("NEVER COMMIT OR SHARE"));
+    let raw = bundle.join("raw");
+    assert!(raw.join("PRIVATE-NEVER-COMMIT.txt").is_file());
+    assert!(
+        std::fs::read_dir(&raw)
+            .expect("raw listing")
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "bin"))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(&raw)
+                .expect("raw dir")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&bundle)
+                .expect("bundle dir")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        let first = std::fs::read_dir(&raw)
+            .expect("raw listing")
+            .filter_map(Result::ok)
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "bin"))
+            .expect("raw file");
+        assert_eq!(
+            first.metadata().expect("raw file").permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // Neither the terminal output nor any written artifact may carry the address, account id or
+    // serial.
+    for secret in [ADDRESS, ACCOUNT, huabridge_sim::dataset::SIM_SERIAL_NUMBER] {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains(secret), "stdout leaked {secret}");
+        let json_text = std::fs::read_to_string(bundle.join("evidence.json")).expect("report");
+        assert!(!json_text.contains(secret), "evidence.json leaked {secret}");
+        assert!(!summary.contains(secret), "summary leaked {secret}");
+    }
+
+    // Without --keep-raw nothing private is written.
+    let redacted = home.path().join("redacted");
+    command(&home)
+        .args([
+            "diagnose",
+            "--sim",
+            "default",
+            "--evidence",
+            redacted.to_str().expect("path"),
+        ])
+        .assert()
+        .success();
+    assert!(!redacted.join("raw").exists());
+}
+
+#[test]
 fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_row() {
     let home = TempHome::new("diagnose-report-magicwatch2");
     home.seed_magicwatch2_credential();

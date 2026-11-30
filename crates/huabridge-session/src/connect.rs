@@ -241,10 +241,16 @@ impl AccountResponse {
 }
 
 /// The result of `1a/05` during a `pair` run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSubmissionReport {
     /// What the watch answered.
     pub response: AccountResponse,
+    /// Privacy-safe shape of the reply body: tags, lengths and value classes only.
+    ///
+    /// `None` when no reply arrived before the step timeout. The reply itself was never captured
+    /// (`docs/fit4-connection-flow.md`, open points), so this is the one place the diagnostic
+    /// evidence run can see what it carried without exporting a value.
+    pub reply: Option<huabridge_proto::evidence::PayloadShape>,
 }
 
 /// The session failed to connect.
@@ -1129,12 +1135,14 @@ async fn send_account_step(
             tracing::debug!(step = %"1a/05", ok = code.is_none(), code = ?code, "account");
             Some(AccountSubmissionReport {
                 response: AccountResponse::ReceivedButUnclassified,
+                reply: Some(huabridge_proto::evidence::summarize_payload(&reply.payload)),
             })
         }
         Err(error) => {
             tracing::debug!(step = %"1a/05", ok = false, %error, "account");
             matches!(error, ChannelError::Timeout).then_some(AccountSubmissionReport {
                 response: AccountResponse::SentNoReplyBeforeTimeout,
+                reply: None,
             })
         }
     }
@@ -1576,12 +1584,14 @@ async fn submit_account(
             })?;
             Ok(AccountSubmissionReport {
                 response: AccountResponse::ReceivedButUnclassified,
+                reply: Some(huabridge_proto::evidence::summarize_payload(&reply.payload)),
             })
         }
         // Authentication already succeeded and the credential is stored; only the reply is
         // missing, which is reported instead of failing the run.
         Err(ChannelError::Timeout) => Ok(AccountSubmissionReport {
             response: AccountResponse::SentNoReplyBeforeTimeout,
+            reply: None,
         }),
         Err(error) => Err(stage_channel(ConnectStage::AccountSubmission, error)),
     }
@@ -1700,8 +1710,8 @@ impl AuthenticatedSession {
     /// intent's first command. Absent only when the watch does not advertise both account
     /// commands or the submission was turned off.
     #[must_use]
-    pub const fn account_report(&self) -> Option<AccountSubmissionReport> {
-        self.account_report
+    pub fn account_report(&self) -> Option<AccountSubmissionReport> {
+        self.account_report.clone()
     }
 
     /// The encrypted channel, for the area readers.

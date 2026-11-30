@@ -15,6 +15,7 @@
 
 mod backend;
 mod commands;
+mod evidence;
 mod output;
 mod report;
 mod samples;
@@ -127,8 +128,20 @@ enum Command {
         #[arg(long)]
         device: Option<String>,
         /// Print the verification report; with a verified credential it opens one read-only session.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "evidence")]
         report: bool,
+        /// Write the diagnostic evidence bundle (one read-only connection) to this directory.
+        #[arg(long, value_name = "DIR")]
+        evidence: Option<PathBuf>,
+        /// Also write verbatim files to <DIR>/raw (0600 in 0700); never share or commit them.
+        #[arg(long = "keep-raw", requires = "evidence")]
+        keep_raw: bool,
+        /// Evidence window start: YYYY-MM-DD, ISO 8601 or a day offset (default 30d).
+        #[arg(long, requires = "evidence")]
+        since: Option<String>,
+        /// Evidence window end: YYYY-MM-DD, ISO 8601 or a day offset (default now).
+        #[arg(long, requires = "evidence")]
+        until: Option<String>,
     },
     /// Authenticate, bind or reconnect, and submit the account id.
     Pair {
@@ -391,11 +404,28 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 .await
                 .map(|()| done)
         }
-        Command::Diagnose { device, report } => {
+        Command::Diagnose {
+            device,
+            report,
+            evidence,
+            keep_raw,
+            since,
+            until,
+        } => {
             let mut backend = options.backend("diagnose", device.as_deref(), true)?;
-            commands::diagnose(&mut backend, options.json, report)
-                .await
-                .map(|()| done)
+            if let Some(directory) = evidence {
+                let args = commands::EvidenceArgs {
+                    directory,
+                    keep_raw,
+                    since,
+                    until,
+                };
+                commands::evidence(&mut backend, &args, options.json).await
+            } else {
+                commands::diagnose(&mut backend, options.json, report)
+                    .await
+                    .map(|()| done)
+            }
         }
         Command::Pair {
             device,

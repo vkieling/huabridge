@@ -20,6 +20,7 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`linux.md`](linux.md) | The Linux BlueZ/RFCOMM transport: design, dependency, channel resolution, error mapping and the hardware verification still owed (status: unverified). |
 | [`sim.md`](sim.md) | The virtual watch: scenarios, dataset, replay files and what it deliberately does not implement. |
 | [`debugging.md`](debugging.md) | Diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and how each failure stage presents. |
+| [`evidence.md`](evidence.md) | The one read-only evidence run for stress v3584, recent sleep and the `1a/05` reply: exact command, bundle fields and privacy rules. |
 
 ## Data areas
 

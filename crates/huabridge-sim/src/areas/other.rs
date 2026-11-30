@@ -544,6 +544,36 @@ pub fn account_pushes() -> Vec<Message> {
     ]
 }
 
+/// What the virtual watch puts in the `1a/05` reply body.
+///
+/// The live reply was never captured (`docs/fit4-connection-flow.md`, open points), so
+/// [`Self::Empty`] stays the default and models the unknown honestly. [`Self::Synthetic`] exists
+/// only so the diagnostic evidence run (`docs/evidence.md`) can prove it records a TLV reply's
+/// tags, lengths and value classes end to end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AccountReplyModel {
+    /// An empty TLV body, the observed gap.
+    #[default]
+    Empty,
+    /// A synthetic, obviously fake TLV: one empty field, one zero word and the `7f` OK code.
+    ///
+    /// The bytes are protocol placeholders, never a health value, id or timestamp.
+    Synthetic,
+}
+
+/// Builds the `1a/05` reply body for a model.
+#[must_use]
+pub fn account_reply_body(model: AccountReplyModel) -> Vec<u8> {
+    match model {
+        AccountReplyModel::Empty => Vec::new(),
+        AccountReplyModel::Synthetic => Tlv::encode(&[
+            TlvField::new(0x01, Vec::new()),
+            TlvField::new(0x02, vec![0_u8; 4]),
+            TlvField::new(0x7f, 0x0001_86a0_u32.to_be_bytes().to_vec()),
+        ]),
+    }
+}
+
 /// One installed watchface from `27/02`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watchface {
