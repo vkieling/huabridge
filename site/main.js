@@ -15,7 +15,7 @@ const devices = {
     tierClass: "tag-experimental",
     reads: "Available",
     writes: "Needs --experimental-ok in the CLI, or a one-time warning in the desktop app.",
-    note: "Gadgetbridge ships this model as experimental. It inherits the Fit 4's behaviour with no trace of its own.",
+    note: "Experimental: this model inherits the Fit 4's behaviour with no trace of its own.",
   },
   fit4pro: {
     name: "Huawei Watch Fit 4 Pro",
@@ -23,7 +23,7 @@ const devices = {
     tierClass: "tag-experimental",
     reads: "Available",
     writes: "Needs --experimental-ok in the CLI, or a one-time warning in the desktop app.",
-    note: "Gadgetbridge ships this model as experimental. It inherits the Fit 4's behaviour with no trace of its own.",
+    note: "Experimental: this model inherits the Fit 4's behaviour with no trace of its own.",
   },
   fit5: {
     name: "Huawei Watch Fit 5",
@@ -31,7 +31,7 @@ const devices = {
     tierClass: "tag-experimental",
     reads: "Available",
     writes: "Needs --experimental-ok in the CLI, or a one-time warning in the desktop app.",
-    note: "Gadgetbridge ships this model as experimental. It inherits the Fit 4's behaviour with no trace of its own.",
+    note: "Experimental: this model inherits the Fit 4's behaviour with no trace of its own.",
   },
   fit5pro: {
     name: "Huawei Watch Fit 5 Pro",
@@ -39,7 +39,7 @@ const devices = {
     tierClass: "tag-experimental",
     reads: "Available",
     writes: "Needs --experimental-ok in the CLI, or a one-time warning in the desktop app.",
-    note: "Gadgetbridge ships this model as experimental. It inherits the Fit 4's behaviour with no trace of its own.",
+    note: "Experimental: this model inherits the Fit 4's behaviour with no trace of its own.",
   },
   magic2: {
     name: "Honor MagicWatch 2",
