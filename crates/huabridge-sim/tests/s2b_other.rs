@@ -1,8 +1,8 @@
 //! Alarms, watchfaces, apps, music and contacts against `fixtures/data/`.
 //!
 //! Each decoder is written from `docs/data/other.md` and proven against the Swift-generated canned
-//! responses before it is applied to the simulator's replies. The observed Fit 4 has no event
-//! alarms, no smart alarm, 19 watchfaces with names, 2 apps, no music (`frameCount = 0`, one empty
+//! responses before it is applied to the simulator's replies. The synthetic watch has no event
+//! alarms, no smart alarm, 12 watchfaces with names, 3 apps, no music (`frameCount = 0`, one empty
 //! playlist) and no contacts service.
 
 #![allow(
@@ -911,7 +911,7 @@ fn responder_reports_no_alarms_and_no_smart_alarm() {
 }
 
 #[test]
-fn responder_lists_the_nineteen_watchfaces_and_their_names() {
+fn responder_lists_every_synthetic_watchface_and_its_name() {
     let dataset = dataset(41);
     let mut responder = OtherResponder::new(dataset);
     let mut ctx = context(true);
@@ -989,7 +989,7 @@ fn responder_lists_the_nineteen_watchfaces_and_their_names() {
                 0x83,
                 huabridge_proto::tlv::Tlv::encode(&[huabridge_proto::tlv::TlvField::new(
                     0x04,
-                    b"face019.hwt".to_vec(),
+                    b"face012.hwt".to_vec(),
                 )]),
             )]),
         ),
@@ -1002,8 +1002,8 @@ fn responder_lists_the_nineteen_watchfaces_and_their_names() {
     let names = decode_watchface_names(&names.payload);
     assert_eq!(names.len(), 1);
     assert_eq!(
-        names.get("face019.hwt").map(String::as_str),
-        Some("Synthetic Face 19")
+        names.get("face012.hwt").map(String::as_str),
+        Some("Synthetic Face 12")
     );
 }
 
@@ -1135,7 +1135,7 @@ fn decoded_faces() -> Vec<Face> {
 }
 
 #[test]
-fn responder_lists_the_platform_and_the_two_apps() {
+fn responder_lists_the_platform_and_every_synthetic_app() {
     let dataset = dataset(41);
     let mut responder = OtherResponder::new(dataset.clone());
     let mut ctx = context(true);

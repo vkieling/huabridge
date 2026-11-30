@@ -86,7 +86,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         .with_database(|database| queries::device_info(database, &cache, &address, &name))
         .expect("device info");
     assert_eq!(device.product_model, "Watch Fit 4 SIM");
-    assert_eq!(device.battery_percent, Some(93));
+    assert_eq!(device.battery_percent, Some(76));
     assert!(device.service_count > 20, "{}", device.service_count);
     assert!(
         device.watchfaces.len() > 10,

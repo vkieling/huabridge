@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use huabridge_sim::areas::other::WATCHFACE_COUNT;
 use huabridge_sim::dataset::SimDataset;
 use huabridge_sim::engine::{DEFAULT_NOW_EPOCH, SimConfig};
 use huabridge_sim::export;
@@ -214,7 +215,7 @@ fn exported_request_shapes_match_the_client() {
     let entries = Tlv::parse(containers[0]).expect("0x82");
     assert_eq!(
         entries.all(0x83).count(),
-        19,
+        WATCHFACE_COUNT,
         "one entry per installed face"
     );
     for entry in entries.all(0x83) {

@@ -128,13 +128,13 @@ describe("WatchIdentity", () => {
         phase: "connected",
         since: "2026-11-23T11:59:00+01:00",
         detail: "Demo mode · in-process simulator",
-        batteryPercent: 93,
+        batteryPercent: 76,
       }),
     );
 
     expect(markup).toContain("Connected");
     expect(markup).toContain("device-battery");
-    expect(markup).toContain("93%");
+    expect(markup).toContain("76%");
     expect(markup).toContain('data-battery-tone="ok"');
     expect(markup).toContain("1 min ago");
   });

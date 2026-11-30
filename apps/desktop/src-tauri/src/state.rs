@@ -1978,7 +1978,7 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
         device_name: device_name.to_owned(),
         since: since.to_owned(),
         detail: "Demo mode · in-process simulator".to_owned(),
-        battery_percent: Some(93),
+        battery_percent: Some(76),
         charging: false,
         pairing: PairingStatus::Paired,
         last_sync: None,

@@ -360,7 +360,7 @@ fn dataset_device_identity_is_clearly_synthetic() {
     let dataset = SimDataset::generate(21, common::now());
     assert!(dataset.device.serial_number.starts_with("SIM"));
     assert!(dataset.device.device_name.contains("SIM"));
-    assert_eq!(dataset.device.battery_level, 93);
+    assert_eq!(dataset.device.battery_level, 76);
     let other = SimDataset::generate(22, common::now());
     assert_eq!(other.seed, 22);
     assert_ne!(dataset.activity, other.activity);

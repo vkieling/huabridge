@@ -1,9 +1,9 @@
 //! Alarms, watchfaces, apps, music and contacts responders.
 //!
-//! Values reproduce `docs/data/fit4-observed.md`: no event alarms and no smart alarm, 19 installed
-//! watchfaces with display names, 2 applications with platform parameters, no music stored
-//! (`frameCount = 0`, one empty playlist) and no contacts service (`0x03` is absent, so `03/02`
-//! is left for the engine to refuse).
+//! Values keep the documented shape with synthetic counts: no event alarms and no smart alarm,
+//! 12 installed watchfaces with display names, 3 applications with platform parameters, no music
+//! stored (`frameCount = 0`, one empty playlist) and no contacts service (`0x03` is absent, so
+//! `03/02` is left for the engine to refuse).
 //!
 //! The account pushes the watch emits right after `1a/05` (`37/04` DataSync DictData and `0f/04`
 //! Weather) are exposed by [`account_pushes`] for the engine to append to that reply's batch
@@ -25,8 +25,8 @@ use crate::engine::{
 };
 use crate::{Responder, SimContext};
 
-/// Installed watchfaces the observed Fit 4 reported (`docs/data/fit4-observed.md`).
-pub const WATCHFACE_COUNT: usize = 19;
+/// Installed watchfaces in the synthetic library.
+pub const WATCHFACE_COUNT: usize = 12;
 /// Watchface screen width reported by `27/01`.
 pub const WATCHFACE_WIDTH: u16 = 390;
 /// Watchface screen height reported by `27/01`.
@@ -42,8 +42,8 @@ pub const WATCHFACE_SORT: u8 = 2;
 /// Face version every synthetic face reports.
 pub const WATCHFACE_FACE_VERSION: &str = "1.0";
 
-/// Applications the observed Fit 4 reported (`docs/data/fit4-observed.md`).
-pub const APP_COUNT: usize = 2;
+/// Applications in the synthetic library.
+pub const APP_COUNT: usize = 3;
 
 /// Platform parameters the observed watch reports through `2A/06`.
 pub const APP_PLATFORM_TYPE: u8 = 1;
@@ -463,7 +463,7 @@ impl OtherResponder {
 
     /// Replaces the installed faces `27/02` and `27/06` report and `27/03` mutates.
     ///
-    /// The default is the 19 synthetic faces; a test can seed a user face (no factory bit) to
+    /// The default is the synthetic face list; a test can seed a user face (no factory bit) to
     /// exercise a successful delete, or a different flag mix.
     #[must_use]
     pub fn with_watchfaces(mut self, faces: Vec<Watchface>) -> Self {
@@ -727,7 +727,7 @@ pub struct App {
 }
 
 impl App {
-    /// The two applications the observed Fit 4 reported.
+    /// The synthetic application library.
     #[must_use]
     pub fn observed(dataset: &SimDataset) -> Vec<Self> {
         let installed = epoch_seconds(dataset).saturating_sub(30 * 24 * 60 * 60);
@@ -748,6 +748,15 @@ impl App {
                 name: "Synthetic Two".to_owned(),
                 install_time: installed.saturating_add(86_400),
                 version_code: 512,
+                package_type: 1,
+            },
+            Self {
+                package: "com.example.three".to_owned(),
+                version: "3.0.0".to_owned(),
+                size: 12_288,
+                name: "Synthetic Three".to_owned(),
+                install_time: installed.saturating_add(2 * 86_400),
+                version_code: 768,
                 package_type: 1,
             },
         ]
@@ -1799,7 +1808,10 @@ mod tests {
         assert_eq!(faces[2].type_flags, FACE_FLAGS_PHOTO);
         assert_eq!(faces[1].type_flags, FACE_FLAGS_FACTORY);
         assert_eq!(faces[0].file_name, "face001.hwt");
-        assert_eq!(faces[18].display_name, "Synthetic Face 19");
+        assert_eq!(
+            faces[WATCHFACE_COUNT - 1].display_name,
+            format!("Synthetic Face {WATCHFACE_COUNT:02}")
+        );
     }
 
     #[test]

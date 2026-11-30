@@ -177,9 +177,9 @@ pub struct WorkoutSummary {
     /// Tag `10`: maximum MET, kept raw so it is visible next to the derived VO2max.
     #[serde(rename = "maxMET", skip_serializing_if = "Option::is_none")]
     pub max_met: Option<i64>,
-    /// Tag `10`: `maxMET * 3.5 / 65536` ml/kg/min. A Fit 4 trace converts a recorded long run to a
-    /// plausible adult value (`docs/data/fit4-observed.md`); it is truncated to an
-    /// integer, the Swift reader does not, and neither does this port.
+    /// Tag `10`: `maxMET * 3.5 / 65536` ml/kg/min. A long run converts to a plausible adult
+    /// value; it is truncated to an integer, the Swift reader does not, and neither does this
+    /// port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vo2_max_ml_kg_min: Option<f64>,
     /// Tag `11`: recovery time, minutes.
@@ -1322,17 +1322,16 @@ mod tests {
     }
 
     #[test]
-    fn vo2max_matches_the_fit4_trace() {
-        // docs/data/fit4-observed.md: maxMET 969101 -> 51.76 ml/kg/min.
-        let container = Tlv::encode(&[field(0x10, 969_101u32.to_be_bytes().to_vec())]);
+    fn vo2max_converts_max_met() {
+        // 819200 is a synthetic raw value: 819200 * 3.5 / 65536 = 43.75 ml/kg/min.
+        let container = Tlv::encode(&[field(0x10, 819_200u32.to_be_bytes().to_vec())]);
         let Ok(container) = Tlv::parse(&container) else {
             panic!("valid container");
         };
         let summary = parse_totals_container(&container);
-        assert_eq!(summary.max_met, Some(969_101));
+        assert_eq!(summary.max_met, Some(819_200));
         let vo2 = summary.vo2_max_ml_kg_min.expect("VO2max");
-        assert!((vo2 - 51.755_577).abs() < 0.000_001, "{vo2}");
-        assert!((vo2 * 100.0).round() / 100.0 == 51.76);
+        assert!((vo2 - 43.75).abs() < 0.000_001, "{vo2}");
     }
 
     #[test]

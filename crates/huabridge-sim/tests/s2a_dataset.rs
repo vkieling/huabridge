@@ -1,5 +1,4 @@
-//! The synthetic dataset is deterministic, inside the observed ranges and covers the
-//! counts `docs/data/fit4-observed.md` documents.
+//! The synthetic dataset is deterministic, inside plausible ranges and covers its own counts.
 
 #![allow(
     clippy::expect_used,
@@ -15,7 +14,7 @@ use std::collections::BTreeSet;
 
 use huabridge_sim::dataset::{
     ACTIVITY_DAYS, ACTIVITY_RECORD_MINUTES, EXPANDED_CAPABILITIES, LONG_RUN_MAX_MET, SimDataset,
-    TRU_SLEEP_DICT_ID, TRU_SLEEP_FILE_TYPE,
+    TRU_SLEEP_DICT_ID, TRU_SLEEP_FILE_TYPE, TRU_SLEEP_RECORD_COUNT,
 };
 
 use common::{NOW_EPOCH, dataset, now};
@@ -38,7 +37,7 @@ fn same_seed_is_byte_for_byte_identical_and_other_seeds_differ() {
 }
 
 #[test]
-fn activity_covers_thirty_minutes_aligned_days_inside_the_observed_ranges() {
+fn activity_covers_thirty_minutes_aligned_days_inside_the_plausible_ranges() {
     let dataset = dataset(SEED);
     let now_epoch = u32::try_from(NOW_EPOCH).expect("epoch fits");
     let aligned_now = now_epoch - now_epoch % 60;
@@ -74,13 +73,13 @@ fn activity_covers_thirty_minutes_aligned_days_inside_the_observed_ranges() {
     for (position, sample) in samples.iter().enumerate() {
         assert_eq!(sample.timestamp, expected_start + position as u32 * 60);
         assert!(
-            (45..=174).contains(&sample.heart_rate),
+            (46..=176).contains(&sample.heart_rate),
             "HR {}",
             sample.heart_rate
         );
         minimum_hr = minimum_hr.min(sample.heart_rate);
         maximum_hr = maximum_hr.max(sample.heart_rate);
-        assert!((94..=99).contains(&sample.spo2), "SpO2 {}", sample.spo2);
+        assert!((95..=99).contains(&sample.spo2), "SpO2 {}", sample.spo2);
         spo2_values.insert(sample.spo2);
         assert!(sample.steps < 200, "steps {}", sample.steps);
         assert_eq!(
@@ -88,19 +87,19 @@ fn activity_covers_thirty_minutes_aligned_days_inside_the_observed_ranges() {
             sample.steps * 7 / 10,
             "distance follows steps"
         );
-        assert!(sample.calories_millicalories <= 13_680);
+        assert!(sample.calories_millicalories <= 12_840);
         max_calories = max_calories.max(sample.calories_millicalories);
         assert!((52..=60).contains(&sample.resting_heart_rate));
     }
     assert!(minimum_hr <= 55, "night heart rate is low ({minimum_hr})");
     assert_eq!(
-        maximum_hr, 174,
-        "an evening interval reaches the observed peak"
+        maximum_hr, 176,
+        "an evening interval reaches the synthetic peak"
     );
     assert!(spo2_values.len() > 2, "SpO2 varies");
     assert_eq!(
-        max_calories, 13_680,
-        "the 12 km/h minute is encoded in millicalories"
+        max_calories, 12_840,
+        "the brisk-minute ceiling is encoded in millicalories"
     );
 }
 
@@ -205,7 +204,7 @@ fn tru_sleep_records_are_stale_and_carry_status_five() {
     let dataset = dataset(SEED);
     assert_eq!(dataset.tru_sleep.dict_id, TRU_SLEEP_DICT_ID);
     assert_eq!(dataset.tru_sleep.file_type, TRU_SLEEP_FILE_TYPE);
-    assert_eq!(dataset.tru_sleep.records.len(), 43);
+    assert_eq!(dataset.tru_sleep.records.len(), TRU_SLEEP_RECORD_COUNT);
     let now_epoch = u32::try_from(NOW_EPOCH).expect("epoch fits");
     for record in &dataset.tru_sleep.records {
         assert!(
@@ -246,7 +245,7 @@ fn tru_sleep_records_are_stale_and_carry_status_five() {
 fn workouts_cover_thirty_days_and_include_the_documented_long_run() {
     let dataset = dataset(SEED);
     assert!(dataset.workouts.supports_new_steps);
-    assert_eq!(dataset.workouts.workouts.len(), 43);
+    assert_eq!(dataset.workouts.workouts.len(), 31);
 
     let now_epoch = u32::try_from(NOW_EPOCH).expect("epoch fits");
     let earliest = now_epoch - 31 * SECONDS_PER_DAY;
@@ -281,12 +280,12 @@ fn workouts_cover_thirty_days_and_include_the_documented_long_run() {
         .workouts
         .iter()
         .find(|workout| workout.max_met == LONG_RUN_MAX_MET)
-        .expect("the observed long run");
+        .expect("the synthetic long run");
     assert_eq!(long_run.activity_type, 1);
-    assert_eq!(long_run.distance_meters, 21_300);
-    assert!((long_run.vo2_max_ml_kg_min() - 51.76).abs() < 0.01);
-    assert_eq!(long_run.gps_track.len(), 7_542);
-    assert_eq!(long_run.pdr_track.len(), 7_549);
+    assert_eq!(long_run.distance_meters, 18_400);
+    assert!((long_run.vo2_max_ml_kg_min() - 43.75).abs() < 0.01);
+    assert_eq!(long_run.gps_track.len(), 6_600);
+    assert_eq!(long_run.pdr_track.len(), 6_607);
     assert!(
         long_run.gps_track.last().expect("track").timestamp - long_run.gps_track[0].timestamp
             <= long_run.duration_seconds,
@@ -332,6 +331,6 @@ fn capabilities_are_the_observed_fit4_map() {
     );
     assert!(!dataset.capabilities.expanded.contains(&29));
     assert!(!dataset.capabilities.expanded.contains(&106));
-    assert_eq!(dataset.device.battery_level, 93);
+    assert_eq!(dataset.device.battery_level, 76);
     assert!(dataset.device.serial_number.starts_with("SIM"));
 }

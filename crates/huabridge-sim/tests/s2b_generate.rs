@@ -1181,21 +1181,21 @@ fn pdr_tracks_round_trip_through_the_dataset() {
 }
 
 #[test]
-fn the_long_run_matches_the_observed_point_counts() {
+fn the_long_run_matches_the_synthetic_point_counts() {
     let dataset = dataset_for_round_trip();
     let long_run = dataset
         .workouts
         .workouts
         .iter()
         .find(|workout| workout.max_met == LONG_RUN_MAX_MET)
-        .expect("the dataset contains the 21.3 km run");
-    assert_eq!(long_run.gps_track.len(), 7_542);
-    assert_eq!(long_run.pdr_track.len(), 7_549);
+        .expect("the dataset contains the synthetic long run");
+    assert_eq!(long_run.gps_track.len(), 6_600);
+    assert_eq!(long_run.pdr_track.len(), 6_607);
 
     let (_, gps) = decode_gps(&files::gps(long_run)).expect("GPS file parses");
     let pdr = decode_pdr(&files::pdr(long_run)).expect("PDR file parses");
-    assert_eq!(gps.len(), 7_541);
-    assert_eq!(pdr.len(), 7_548);
+    assert_eq!(gps.len(), 6_599);
+    assert_eq!(pdr.len(), 6_606);
 }
 
 #[test]

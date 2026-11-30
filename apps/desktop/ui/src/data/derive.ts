@@ -342,7 +342,7 @@ export function buildZones(
 /**
  * Kilometre splits from the per-second sample series. Distance comes from the speed field;
  * elevation gain from consecutive altitude readings. The last partial kilometre is kept when it
- * covers at least 100 m, so a 21.3 km run ends on a `0.30 km` split. Each split carries the
+ * covers at least 100 m, so an 18.4 km run ends on a `0.40 km` split. Each split carries the
  * workout-relative time it ends at, which the route map uses to place its marker.
  */
 export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
