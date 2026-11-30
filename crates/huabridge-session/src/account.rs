@@ -805,6 +805,23 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn saving_the_app_file_replaces_the_previous_value() {
+        let root = temp_dir("replace");
+        let file = root.join("config/account.json");
+        save_account_to(&file, &Account::new("1234567890123").expect("valid")).expect("first save");
+        save_account_to(&file, &Account::new("9876543210987").expect("valid"))
+            .expect("second save");
+        assert_eq!(
+            read_account_file_at(&file)
+                .expect("read")
+                .expect("value")
+                .id(),
+            "9876543210987"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_app_directory_is_0700_and_the_file_0600() {

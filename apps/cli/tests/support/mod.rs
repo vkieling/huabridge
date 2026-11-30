@@ -128,6 +128,8 @@ pub fn command(home: &TempHome) -> assert_cmd::Command {
     command
         .current_dir(home.path())
         .env("HOME", home.path())
+        // `directories` resolves the home from USERPROFILE on Windows, not HOME.
+        .env("USERPROFILE", home.path())
         .env("HUABRIDGE_CREDENTIALS_FILE", home.credentials_path())
         .env("HUABRIDGE_USER_ID", ACCOUNT)
         .env_remove("HUABRIDGE_TRACE");
