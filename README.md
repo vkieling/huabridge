@@ -24,11 +24,12 @@ upstream attribution.
 | Platform | What works |
 |---|---|
 | **macOS 13 or later** | Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel. |
-| **Linux** | The Rust workspace and `huabridge-fit` build and run against the simulator (`--sim`). Live Bluetooth is not implemented yet; `crates/huabridge-transport/src/bluer.rs` is a placeholder. |
-| **Windows** | The Rust workspace and `huabridge-fit` are expected to build and run against the simulator. There is no Bluetooth transport and this platform is not in CI. |
+| **Linux** | The portable Rust crates and `huabridge-fit` build, pass their tests and run against the simulator (`--sim`) in CI. Live Bluetooth is not implemented yet; `crates/huabridge-transport/src/bluer.rs` is a placeholder. |
+| **Windows** | The portable Rust crates and `huabridge-fit` build, pass their tests and run against the simulator (`--sim`) in CI. There is no Bluetooth transport. Windows does not enforce the POSIX 0600/0700 modes; credential and store files stay under the user profile. |
 
 The desktop app is macOS-only today. The simulator is a full virtual watch, so the CLI and the
-desktop demo mode work without Bluetooth on every supported build host.
+desktop demo mode work without Bluetooth on every supported build host. CI builds the unsigned
+desktop bundle on macOS and uploads it as a workflow artifact; it is not a release.
 
 ## Supported watches
 

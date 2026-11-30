@@ -46,8 +46,9 @@ files into the CLI bundle. The About screen reads `THIRD_PARTY_NOTICES.md` from 
 directory through a Tauri command; do not move or rename it without updating
 `NOTICE.md` and the About screen.
 
-The CI workflow is not part of this document. If a release job is added, run the local gate first
-and publish only from a clean tag.
+CI builds this same ad-hoc, unsigned `.app` with `scripts/relaunch-desktop.sh --build-only` and
+uploads it as a workflow artifact. That artifact is for inspection only: it is not a release, and
+the signed-release steps below are still required before publishing.
 
 ## A signed, notarized release (future)
 

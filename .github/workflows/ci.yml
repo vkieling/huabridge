@@ -14,6 +14,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The Tauri shell and the Swift helper are macOS-only. Every other crate, the CLI and the
+# simulator are portable and run on all three hosts; the Linux and Windows jobs build and test
+# exactly those, and smoke-run the CLI against the simulator.
 jobs:
   macos:
     name: macOS gates
@@ -41,7 +44,7 @@ jobs:
         run: cargo deny check licenses bans sources
 
   linux:
-    name: Linux cargo gates
+    name: Linux Rust gates
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -58,3 +61,57 @@ jobs:
         run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
       - name: "Tests (desktop shell excluded: it is macOS-only for now)"
         run: cargo test --workspace --exclude huabridge-desktop
+      - name: Simulator smoke run
+        run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
+
+  windows:
+    name: Windows Rust gates
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
+          components: clippy,rustfmt
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
+        run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
+      - name: "Tests (desktop shell excluded: it is macOS-only for now)"
+        run: cargo test --workspace --exclude huabridge-desktop
+      - name: Simulator smoke run
+        run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
+
+  macos-bundle:
+    name: macOS desktop bundle (unsigned)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+      - name: Build the ad-hoc signed bundle
+        run: scripts/relaunch-desktop.sh --build-only
+      # Zip with ditto so the archive keeps the bundle's modes and symlinks; upload-artifact on
+      # its own does not preserve them. This is an unsigned build for inspection, not a release.
+      - name: Package the bundle
+        run: ditto -c -k --keepParent target/release/bundle/macos/HuaBridge.app target/HuaBridge.app.zip
+      - name: Upload the bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: huabridge-desktop-macos-unsigned
+          path: target/HuaBridge.app.zip
+          if-no-files-found: error
+          retention-days: 7
