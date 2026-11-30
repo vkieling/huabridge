@@ -1,12 +1,14 @@
-//! Transport selection: the macOS Swift Bluetooth helper, the offline simulator, or neither.
+//! Transport selection: the platform Bluetooth front end (the macOS Swift helper or Linux BlueZ),
+//! the offline simulator, or neither.
 //!
 //! One [`Backend`] is the command's view of the watch. It owns the credential file, the chosen
 //! address and the model profile, and it builds the [`SessionOpener`] `fetch` needs. The helper
 //! and the simulator both speak the same `Transport`/`Discovery` traits, so every command body is
 //! written once.
 //!
-//! The live paths open the watch through `huabridge_transport`'s helper
-//! client. The `--sim` paths use `huabridge_sim` (`docs/sim.md`).
+//! The live paths open the watch through `huabridge_transport::platform`, which selects the
+//! macOS Swift helper or the Linux BlueZ transport at compile time. The `--sim` paths use
+//! `huabridge_sim` (`docs/sim.md`).
 
 use std::future::Future;
 use std::path::Path;
@@ -32,7 +34,7 @@ use huabridge_sim::engine::{InjectedPush, SimConfig};
 use huabridge_sim::replay::ReplayStore;
 use huabridge_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
 use huabridge_store::credential_file::FileCredentialStore;
-use huabridge_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperDiscovery};
+use huabridge_transport::platform::{LiveDiscovery, LiveHelper, OpenOptions};
 use huabridge_transport::{
     DeviceRef, Discovery, DynTransport, ServiceRecord, Transport, TransportError,
 };
@@ -84,7 +86,7 @@ enum Kind {
         /// `--sim-push` values injected into the music read reply batches.
         pushes: Vec<(u8, u8)>,
     },
-    /// The macOS Swift helper (`huabridge-bt-helper`).
+    /// The platform Bluetooth front end: the macOS helper or Linux BlueZ.
     Live,
 }
 
@@ -166,7 +168,7 @@ impl Backend {
         })
     }
 
-    /// The macOS helper backend.
+    /// The live backend for the platform Bluetooth front end.
     ///
     /// # Errors
     ///
@@ -225,7 +227,7 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// [`CliError::Failure`] when the device is not visible to macOS or its model is not in the
+    /// [`CliError::Failure`] when the device is not visible or its model is not in the
     /// registry.
     pub async fn prepare_session(&mut self) -> Result<DeviceProfile, CliError> {
         if let Some(profile) = &self.profile {
@@ -257,9 +259,9 @@ impl Backend {
         Registry::global().lookup(&name).cloned()
     }
 
-    /// The paired name of the live device, or an error when macOS does not know the address.
+    /// The paired name of the live device, or an error when the platform does not know the address.
     async fn live_device_name(&self) -> Result<String, CliError> {
-        let helper = SwiftHelper::spawn_resolved()
+        let helper = LiveHelper::spawn_resolved()
             .await
             .map_err(|error| helper_error(&error))?;
         let devices = helper
@@ -272,7 +274,7 @@ impl Backend {
                 .and_then(|device| device.name.clone())
                 .ok_or_else(|| {
                     CliError::failure(
-                        "No macOS Bluetooth device object is available for this address. \
+                        "No Bluetooth device object is available for this address. \
                          Pair/discoverability may be required; this tool does not pair devices.",
                     )
                 })
@@ -286,7 +288,7 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// The helper failure on macOS; the simulator never fails.
+    /// The platform failure when a live link is used; the simulator never fails.
     pub async fn paired_devices(&self) -> Result<Vec<DeviceRef>, CliError> {
         match &self.kind {
             Kind::Sim {
@@ -296,7 +298,7 @@ impl Backend {
                 .await
                 .map_err(|error| helper_error(&error))?),
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
+                let helper = LiveHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
                 let devices = helper
@@ -314,7 +316,7 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// The helper failure on macOS; the simulator never fails.
+    /// The platform failure when a live link is used; the simulator never fails.
     pub async fn scan(&self, timeout: Duration) -> Result<Vec<DeviceRef>, CliError> {
         match &self.kind {
             Kind::Sim {
@@ -324,7 +326,7 @@ impl Backend {
                 .await
                 .map_err(|error| helper_error(&error))?),
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
+                let helper = LiveHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
                 let devices = helper
@@ -342,7 +344,7 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// The helper failure on macOS; the simulator returns one record for its own address.
+    /// The platform failure when a live link is used; the simulator returns one record for its own address.
     pub async fn services(&self) -> Result<Vec<ServiceRecord>, CliError> {
         match &self.kind {
             Kind::Sim {
@@ -352,7 +354,7 @@ impl Backend {
                 .await
                 .map_err(|error| helper_error(&error))?),
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
+                let helper = LiveHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
                 let services = helper
@@ -366,16 +368,16 @@ impl Backend {
         }
     }
 
-    /// Radio-free diagnosis: the helper's `diagnose` result on macOS, a synthetic map offline.
+    /// Radio-free diagnosis: the platform's `diagnose` map, or a synthetic map offline.
     ///
     /// # Errors
     ///
-    /// The helper failure on macOS.
+    /// The platform failure when a live link is used.
     pub async fn diagnose(&self) -> Result<Map<String, Value>, CliError> {
         match &self.kind {
             Kind::Sim { scenario, .. } => Ok(sim_diagnosis(*scenario)),
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
+                let helper = LiveHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
                 let diagnosis = diagnose(&helper.discovery(), &self.address).await;
@@ -389,12 +391,12 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// The helper failure on macOS.
+    /// The platform failure when a live link is used.
     pub async fn controller(&self) -> Result<(bool, String), CliError> {
         if self.is_sim() {
             return Ok((false, "unavailable".to_owned()));
         }
-        let helper = SwiftHelper::spawn_resolved()
+        let helper = LiveHelper::spawn_resolved()
             .await
             .map_err(|error| helper_error(&error))?;
         let diagnosis = diagnose(&helper.discovery(), CONTROLLER_PROBE_ADDRESS).await;
@@ -496,7 +498,7 @@ impl Backend {
     /// Opens one byte link without authenticating.
     ///
     /// `probe` is the only caller: it sends exactly one `01/01` request and closes the link. The
-    /// transport owns the helper child, so closing or dropping the link terminates it.
+    /// transport owns the live link, so closing or dropping it releases the helper child or socket.
     ///
     /// # Errors
     ///
@@ -517,11 +519,11 @@ impl Backend {
                 })
             }
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
+                let helper = LiveHelper::spawn_resolved()
                     .await
                     .map_err(|error| CliError::failure(error.to_string()))?;
-                // The transport keeps the helper process alive; dropping the handle is enough and
-                // must not terminate the child now.
+                // The transport owns the live link; dropping this handle is enough and must not
+                // close the channel now.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
                     .await
@@ -577,7 +579,7 @@ impl Backend {
                 Ok(Connected { session })
             }
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved().await?;
+                let helper = LiveHelper::spawn_resolved().await?;
                 // The transport owns the child; it terminates it when the session closes.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
@@ -633,7 +635,7 @@ impl Backend {
                 Ok(Connected { session })
             }
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved().await?;
+                let helper = LiveHelper::spawn_resolved().await?;
                 // The transport owns the child; it terminates it when the session closes.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
@@ -689,7 +691,7 @@ impl Backend {
                 Ok(Connected { session })
             }
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved().await?;
+                let helper = LiveHelper::spawn_resolved().await?;
                 // The transport owns the child; it terminates it when the session closes.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
@@ -739,7 +741,7 @@ impl Backend {
 
 /// An authenticated session.
 pub struct Connected {
-    /// The authenticated session; its transport owns the link, including a live helper child.
+    /// The authenticated session; its transport owns the live link.
     pub session: AuthenticatedSession,
 }
 
@@ -783,9 +785,9 @@ async fn open_pair_link(
             Ok(huabridge_transport::boxed(transport))
         }
         Kind::Live => {
-            let helper = SwiftHelper::spawn_resolved().await?;
-            // The transport keeps the child alive and terminates it on close; the handle is no
-            // longer needed once the channel is open.
+            let helper = LiveHelper::spawn_resolved().await?;
+            // The transport owns the live link and releases it on close; the handle is no longer
+            // needed once the channel is open.
             let transport = helper.open(OpenOptions::new(address, timeout)).await?;
             Ok(huabridge_transport::boxed(PairTransport {
                 transport: huabridge_transport::boxed(transport),
@@ -837,7 +839,7 @@ impl PairConnect for CliPairConnect<'_> {
     }
 }
 
-/// One open byte link. The transport owns the link, including a live helper child.
+/// One open byte link. The transport owns the live link (helper child or RFCOMM socket).
 pub struct Link {
     /// The transport the channel frames over.
     pub transport: huabridge_transport::DynTransport,
@@ -847,7 +849,7 @@ pub struct Link {
 pub enum CliOpener {
     /// In-process virtual watch.
     Sim(SimOpener),
-    /// macOS helper child process.
+    /// Platform live link (helper child process on macOS, an RFCOMM socket on Linux).
     Live(LiveOpener),
 }
 
@@ -932,7 +934,7 @@ impl SessionOpener for SimOpener {
     }
 }
 
-/// One helper child process per area, owned by that area's transport.
+/// One live link per area, owned by that area's transport.
 pub struct LiveOpener {
     profile: DeviceProfile,
     address: String,
@@ -947,11 +949,12 @@ impl SessionOpener for LiveOpener {
         &mut self,
         area: huabridge_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
-        let helper = SwiftHelper::spawn_resolved()
+        let helper = LiveHelper::spawn_resolved()
             .await
             .map_err(ConnectError::Transport)?;
-        // `SwiftHelper::open` terminates the child when the open fails or times out, so a pending
-        // open can never be completed later by a helper that stayed alive.
+        // The macOS helper transport terminates its child when the open fails or times out, so a
+        // pending open can never be completed later by a helper that stayed alive. Linux closes
+        // the profile/socket on the same failure path.
         let transport = helper
             .open(OpenOptions::new(self.address.clone(), self.timeout))
             .await
@@ -1055,7 +1058,7 @@ pub fn load_replay(directory: &Path) -> Result<Arc<ReplayStore>, CliError> {
 
 /// The helper's `diagnose` map plus the CLI's two derived keys.
 async fn diagnose(
-    discovery: &SwiftHelperDiscovery,
+    discovery: &LiveDiscovery,
     address: &str,
 ) -> Result<Map<String, Value>, CliError> {
     discovery

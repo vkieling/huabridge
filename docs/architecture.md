@@ -16,7 +16,8 @@ crates/
   huabridge-proto/         sans-IO wire protocol: CRC, TLV, frames, policy, trace, crypto,
                            auth state machines, codecs, file parsers
   huabridge-devices/       model registry: transport, auth hint, quirks
-  huabridge-transport/     Transport/Discovery traits; memory link, mock, Swift helper client
+  huabridge-transport/     Transport/Discovery traits; memory link, mock, Swift helper client,
+                           Linux BlueZ RFCOMM (unverified)
   huabridge-session/       async orchestration: connect → auth → capabilities → readers
   huabridge-store/         SQLite store, JSON credential file, JSON export
   huabridge-sim/           virtual Fit 4: auth peers, area responders, dataset, engine
@@ -219,6 +220,12 @@ pub enum TransportError { Closed, Timeout, NotFound, PermissionDenied, Busy, Sdp
 `async fn` in traits cannot be dispatched dynamically, so `ErasedTransport` boxes the futures
 and `DynTransport` is the object-safe handle.
 
+`swift_helper` is the macOS implementation and `bluer` the Linux one; the CLI imports
+`huabridge_transport::platform`, which picks the right one at compile time and leaves a
+simulator-only stub elsewhere. `rfcomm` holds the platform-independent channel resolution and
+`Link<S>` byte transport both Linux and the tests use. The Linux implementation is unverified on
+hardware; [`linux.md`](linux.md) is the status page.
+
 ### Devices (`huabridge-devices`)
 
 ```rust
@@ -399,10 +406,12 @@ end necessarily connects with when the name cannot be resolved.
 
 ## Supporting other models
 
-- **Transport.** The registry has both Classic (`HuaweiBR`/`HonorBR`) and LE families, but the
-  macOS helper (`macos/HuaBridgeMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
-  resolve by name and transport kind, yet there is no CoreBluetooth LE transport, so a live LE
-  watch cannot connect until one is added.
+- **Transport.** The registry has both Classic (`HuaweiBR`/`HonorBR`) and LE families. Classic
+  has two implementations: the macOS helper (`macos/HuaBridgeMacBT`, IOBluetooth RFCOMM) and the
+  Linux BlueZ transport (`crates/huabridge-transport/src/bluer.rs`, implemented but **unverified
+  on real hardware**; see [`linux.md`](linux.md)). The LE rows resolve by name and transport kind,
+  yet there is no CoreBluetooth or BlueZ LE transport, so a live LE watch cannot connect until one
+  is added.
 - **Simulator.** `huabridge-sim` models six watches. `SimModel::WatchFit4` (the default) keeps the
   Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with

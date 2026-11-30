@@ -4,7 +4,8 @@ The macOS Bluetooth Classic path lives in a small Swift binary, `huabridge-bt-he
 IOBluetooth has no Rust binding. The Rust transport starts it as a child process and speaks
 newline-delimited JSON (NDJSON) over its standard streams. The simulator ships the same protocol
 through `huabridge-sim-helper`, so `huabridge-session` and the CLI are identical against a watch and the
-simulator.
+simulator. Linux does not use this protocol: its transport is native Rust over BlueZ
+([`linux.md`](linux.md), unverified on hardware).
 
 ## Transport and framing
 

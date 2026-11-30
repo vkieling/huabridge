@@ -82,6 +82,7 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `block-buffer` | 0.12.1 | MIT OR Apache-2.0 | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `block-padding` | 0.4.2 | MIT OR Apache-2.0 | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `block2` | 0.6.2 | MIT | Cargo.toml authors: Mads Marquart <mads@marquart.dk> |
+| `bluer` | 0.17.4 | BSD-2-Clause | Copyright (c) 2021-2024, Sebastian Urban <surban@surban.net><br>Copyright (c) 2021-2024, BlueR contributors (see CONTRIBUTORS file)<br>Copyright (c) 2016, University of Szeged<br>Copyright (c) 2016, Attila Dusnoki <adusnoki@inf.u-szeged.hu><br>Copyright (c) 2019 - 2020, Nordic Semiconductor ASA<br>Gnomovision version 69, Copyright (C) year name of author |
 | `borsh` | 1.8.1 | MIT OR Apache-2.0 | Copyright 2019 Near |
 | `borsh-derive` | 1.8.1 | Apache-2.0 | Copyright 2019 Near |
 | `brotli` | 8.0.4 | BSD-3-Clause AND MIT | Copyright (c) 2016 Dropbox, Inc.<br>Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors. |
@@ -137,13 +138,20 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `ctor-proc-macro` | 0.0.7 | Apache-2.0 OR MIT | Cargo.toml authors: Matt Mastracci <matthew@mastracci.com> |
 | `ctr` | 0.10.1 | MIT OR Apache-2.0 | Copyright (c) 2018-2022 RustCrypto Developers<br>Copyright (c) 2018 Artyom Pavlov |
 | `ctutils` | 0.4.2 | Apache-2.0 OR MIT | Copyright (c) 2025-2026 The RustCrypto Project Developers |
+| `custom_debug` | 0.6.2 | Apache-2.0 OR MIT | Cargo.toml authors: panicbit <panicbit.dev@gmail.com> |
+| `custom_debug_derive` | 0.6.2 | Apache-2.0 OR MIT | Cargo.toml authors: panicbit <panicbit.dev@gmail.com> |
+| `darling` | 0.20.11 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling` | 0.21.3 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling` | 0.24.1 | MIT | Copyright (c) 2017 Ted Driggs |
+| `darling_core` | 0.20.11 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling_core` | 0.21.3 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling_core` | 0.24.1 | MIT | Copyright (c) 2017 Ted Driggs |
+| `darling_macro` | 0.20.11 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling_macro` | 0.21.3 | MIT | Copyright (c) 2017 Ted Driggs |
 | `darling_macro` | 0.24.1 | MIT | Copyright (c) 2017 Ted Driggs |
 | `dbus` | 0.9.12 | Apache-2.0/MIT | Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors<br>Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors |
+| `dbus-crossroads` | 0.5.3 | Apache-2.0/MIT | Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors<br>Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors |
+| `dbus-tokio` | 0.7.6 | Apache-2.0/MIT | Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors<br>Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors |
 | `deranged` | 0.5.9 | MIT OR Apache-2.0 | Copyright 2024 Jacob Pratt et al.<br>Copyright (c) 2024 Jacob Pratt et al. |
 | `derive_more` | 2.1.1 | MIT | Copyright (c) 2016 Jelte Fennema |
 | `derive_more-impl` | 2.1.1 | MIT | Copyright (c) 2016 Jelte Fennema |
@@ -184,6 +192,7 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `foreign-types-macros` | 0.2.4 | MIT/Apache-2.0 | Copyright (c) 2017 The foreign-types Developers |
 | `foreign-types-shared` | 0.3.1 | MIT/Apache-2.0 | Copyright (c) 2017 The foreign-types Developers |
 | `form_urlencoded` | 1.2.3 | MIT OR Apache-2.0 | Copyright (c) 2013-2016 The rust-url developers |
+| `futures` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors<br>Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors<br>Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-core` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors<br>Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-executor` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors<br>Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
@@ -275,6 +284,7 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | Copyright (c) 2016 The Rust Project Developers |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers |
 | `lru-slab` | 0.1.3 | MIT OR Apache-2.0 OR Zlib | Copyright (c) 2024 The lru-slab Developers<br>Copyright (c) 2024 The lru-slab Developers |
+| `macaddr` | 1.0.1 | Apache-2.0 OR MIT | Copyright 2019-NOW svartalf <https://svartalf.info><br>Copyright 2019-NOW svartalf <https://svartalf.info> |
 | `markup5ever` | 0.38.0 | MIT OR Apache-2.0 | Copyright (c) 2014 The html5ever Project Developers |
 | `matchers` | 0.2.0 | MIT | Copyright (c) 2019 Eliza Weisman |
 | `memchr` | 2.8.3 | Unlicense OR MIT | Copyright (c) 2015 Andrew Gallant |
@@ -287,11 +297,13 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `ndk` | 0.9.0 | MIT OR Apache-2.0 | Cargo.toml authors: The Rust Mobile contributors |
 | `ndk-sys` | 0.6.0+11769913 | MIT OR Apache-2.0 | Cargo.toml authors: The Rust Windowing contributors |
 | `new_debug_unreachable` | 1.0.6 | MIT | Copyright (c) 2015 Jonathan Reem |
+| `nix` | 0.29.0 | MIT | Copyright (c) 2015 Carl Lerche + nix-rust Authors |
 | `normalize-line-endings` | 0.3.0 | Apache-2.0 | Cargo.toml authors: Richard Dodd <richdodj@gmail.com> |
 | `nu-ansi-term` | 0.50.3 | MIT | Copyright (c) 2014 Benjamin Sago<br>Copyright (c) 2021-2022 The Nushell Project Developers |
 | `num_enum` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | Copyright (c) 2018, Daniel Wagner-Hall |
 | `num_enum_derive` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | Copyright (c) 2018, Daniel Wagner-Hall |
 | `num-conv` | 0.1.0 | MIT OR Apache-2.0 | Copyright 2023 Jacob Pratt<br>Copyright (c) 2023 Jacob Pratt |
+| `num-derive` | 0.4.2 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers |
 | `objc2` | 0.6.5 | MIT | Cargo.toml authors: Mads Marquart <mads@marquart.dk> |
 | `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | No copyright line in the shipped license files. |
@@ -325,6 +337,8 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `phf_generator` | 0.13.1 | MIT | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
 | `phf_macros` | 0.13.1 | MIT | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
 | `phf_shared` | 0.13.1 | MIT | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
+| `pin-project` | 1.2.0 | Apache-2.0 OR MIT | No copyright line in the shipped license files. |
+| `pin-project-internal` | 1.2.0 | Apache-2.0 OR MIT | No copyright line in the shipped license files. |
 | `pin-project-lite` | 0.2.18 | Apache-2.0 OR MIT | No copyright line in the shipped license files. |
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2014 Alex Crichton |
 | `plist` | 1.8.0 | MIT | Copyright (c) 2015 Edward Barnard |
@@ -427,12 +441,15 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `string_cache` | 0.9.0 | MIT OR Apache-2.0 | Copyright (c) 2012-2013 Mozilla Foundation |
 | `string_cache_codegen` | 0.6.1 | MIT OR Apache-2.0 | Copyright (c) 2012-2013 Mozilla Foundation |
 | `strsim` | 0.11.1 | MIT | Copyright (c) 2015 Danny Guo<br>Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com><br>Copyright (c) 2018 Akash Kurdekar |
+| `strum` | 0.26.3 | MIT | Copyright (c) 2019 Peter Glotfelty |
+| `strum_macros` | 0.26.4 | MIT | Copyright (c) 2019 Peter Glotfelty |
 | `subtle` | 2.6.1 | BSD-3-Clause | Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.<br>Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved. |
 | `swift-rs` | 1.0.9 | MIT OR Apache-2.0 | Copyright 2023 The swift-rs developers<br>Copyright (c) 2023 The swift-rs Developers |
 | `syn` | 1.0.109 | MIT OR Apache-2.0 | Cargo.toml authors: David Tolnay <dtolnay@gmail.com> |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | Cargo.toml authors: David Tolnay <dtolnay@gmail.com> |
 | `syn` | 3.0.10 | MIT OR Apache-2.0 | Cargo.toml authors: David Tolnay <dtolnay@gmail.com> |
 | `sync_wrapper` | 1.0.2 | Apache-2.0 | Cargo.toml authors: Actyx AG <developer@actyx.io> |
+| `synstructure` | 0.13.2 | MIT | Copyright 2016 Nika Layzell |
 | `synstructure` | 0.14.0 | MIT | Copyright 2016 Nika Layzell |
 | `system-deps` | 6.2.2 | MIT OR Apache-2.0 | Cargo.toml authors: Guillaume Desmottes <guillaume.desmottes@collabora.com>, Josh Triplett <josh@joshtriplett.org> |
 | `tao` | 0.35.3 | Apache-2.0 | PackageCopyrightText: 2021-2023, The Tauri Programme in the Commons Conservancy |
@@ -464,6 +481,7 @@ line from the crate's own license files where they provide one; otherwise it nam
 | `tokio` | 1.54.1 | MIT | Copyright (c) Tokio Contributors |
 | `tokio-macros` | 2.7.2 | MIT | Copyright (c) 2019 Yoshua Wuyts<br>Copyright (c) Tokio Contributors |
 | `tokio-rustls` | 0.26.6 | MIT OR Apache-2.0 | Copyright 2017 quininer kel<br>Copyright (c) 2017 quininer kel |
+| `tokio-stream` | 0.1.19 | MIT | Copyright (c) Tokio Contributors |
 | `tokio-util` | 0.7.20 | MIT | Copyright (c) Tokio Contributors |
 | `toml` | 0.8.2 | MIT OR Apache-2.0 | Copyright (c) Individual contributors |
 | `toml` | 0.9.12+spec-1.1.0 | MIT OR Apache-2.0 | Copyright (c) Individual contributors |

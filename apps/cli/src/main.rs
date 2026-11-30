@@ -2,7 +2,7 @@
 //!
 //! Commands, options, output shapes and safety prompts follow the documented CLI contract;
 //! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
-//! `huabridge_session` and `huabridge_transport`, so the simulator and the macOS helper run the same
+//! `huabridge_session` and `huabridge_transport`, so the simulator and the live transport run the same
 //! code path.
 //!
 //! The CLI is the one place allowed to write to stdout/stderr; the workspace denies the lints.
@@ -309,7 +309,7 @@ impl RunOptions {
                 "{command} requires --device <Bluetooth-address>"
             )));
         }
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
             return Err(CliError::failure(
                 "Bluetooth is not yet supported on this platform; use --sim <scenario>",
             ));
@@ -935,8 +935,9 @@ mod tests {
                 .backend(command, None, false)
                 .expect("sim needs no address");
         }
-        // Without --sim the same commands do not need an address either. Outside macOS the only
-        // error left is that live Bluetooth is unsupported, never a missing --device.
+        // Without --sim the same commands do not need an address either. On a platform without a
+        // live transport the only error left is that live Bluetooth is unsupported, never a missing
+        // --device.
         let cli = parse(&["huabridge-fit", "doctor"]).expect("parses");
         let options = run_options(&cli).expect("options");
         if let Err(error) = options.backend("doctor", None, false) {

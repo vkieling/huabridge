@@ -2,8 +2,9 @@
 //!
 //! `Transport` models one open link of bytes in both directions; `Discovery` lists and resolves
 //! Bluetooth devices. Implementations live in `memory`, `mock`, `swift_helper` (macOS) and
-//! `bluer` (Linux, later). The traits are transport-agnostic so the session layer and the
-//! simulator can be tested without Bluetooth.
+//! `bluer` (Linux, unverified on hardware); `platform` selects the live front end at compile time.
+//! `rfcomm` holds the platform-independent channel and byte-link behaviour. The traits are
+//! transport-agnostic so the session layer and the simulator can be tested without Bluetooth.
 #![forbid(unsafe_code)]
 
 use std::future::Future;
@@ -14,6 +15,8 @@ use thiserror::Error;
 
 pub mod memory;
 pub mod mock;
+pub mod platform;
+pub mod rfcomm;
 pub mod swift_helper;
 
 #[cfg(target_os = "linux")]

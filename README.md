@@ -24,7 +24,7 @@ upstream attribution.
 | Platform | What works |
 |---|---|
 | **macOS 13 or later** | Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel. |
-| **Linux** | The Rust workspace and `huabridge-fit` build and run against the simulator (`--sim`). Live Bluetooth is not implemented yet; `crates/huabridge-transport/src/bluer.rs` is a placeholder. |
+| **Linux** | The Rust workspace and `huabridge-fit` build and run against the simulator (`--sim`). Live Bluetooth Classic/RFCOMM is implemented over BlueZ in `crates/huabridge-transport/src/bluer.rs`, but it is **unverified on real hardware**; see [`docs/linux.md`](docs/linux.md). |
 | **Windows** | The Rust workspace and `huabridge-fit` are expected to build and run against the simulator. There is no Bluetooth transport and this platform is not in CI. |
 
 The desktop app is macOS-only today. The simulator is a full virtual watch, so the CLI and the
@@ -76,6 +76,9 @@ Requirements:
   `/opt/homebrew/opt/rustup/bin`), add that directory to `PATH`.
 - **Node.js 22** (see `.nvmrc`) and npm, for the desktop UI.
 - **Xcode / Swift** on macOS, for the Bluetooth helper and the desktop bundle.
+- **Linux live builds** additionally need `pkg-config` and the D-Bus development headers
+  (`libdbus-1-dev` on Debian/Ubuntu, `dbus-devel` on Fedora) for BlueZ; a running `bluetoothd` is
+  needed at runtime. The simulator path does not.
 - **ShellCheck** and **actionlint** only if you run the full gate.
 
 Build the macOS CLI wrapper (Rust CLI plus the Swift helper, ad-hoc signed, with the Bluetooth usage
