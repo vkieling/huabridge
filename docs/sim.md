@@ -343,9 +343,11 @@ the S1 fixtures already cover.
 
 - **Bluetooth-level behaviour is not modelled.** There is no RFCOMM, SDP, pairing confirmation,
   connection interval or packet loss; the helper reports an MTU and an RFCOMM channel as constants.
-- **The `1a/05` reply was never captured** (`docs/fit4-connection-flow.md`, open points). The
-  simulator replies with an empty TLV body and appends the two documented pushes. A client must
-  keep reporting "received but unclassified".
+- **The `1a/05` reply was never captured** (`docs/fit4-connection-flow.md`, open points). By
+  default the simulator replies with an empty TLV body and appends the two documented pushes, and a
+  client must keep reporting "received but unclassified". `SimConfig::with_account_reply` can serve
+  `AccountReplyModel::Synthetic` (`areas::other`), an obviously fake TLV body, so the diagnostic
+  evidence run (`docs/evidence.md`) can prove it records a reply's tags and lengths end to end.
 - **Health values are synthetic.** Counts and ranges follow `docs/data/fit4-observed.md`, but no
   value is copied from the development watch.
 - **Only the HiChain classic path is reachable through the engine.** Legacy and Lite peers exist and
