@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HuaBridge — Huawei watch data, kept local</title>
+  <meta name="description" content="HuaBridge is an open-source desktop app and CLI for Huawei watches. It reads activity, sleep and workouts over Bluetooth and stores them on your machine.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b1712" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://vkieling.github.io/huabridge/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://vkieling.github.io/huabridge/">
+  <meta property="og:title" content="HuaBridge — Huawei watch data, kept local">
+  <meta property="og:description" content="An open-source desktop app and CLI that reads activity, sleep and workouts from a Huawei watch and stores them on your machine.">
+  <meta property="og:image" content="https://vkieling.github.io/huabridge/assets/shots/today-light.webp">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <noscript><style>.support-picker { display: none; }</style></noscript>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="frame nav">
+      <a class="brand" href="./" aria-label="HuaBridge home">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <rect width="24" height="24" fill="currentColor"></rect>
+          <path d="M7 5h3v5h4V5h3v14h-3v-6h-4v6H7z" fill="#f6e016"></path>
+        </svg>
+        HuaBridge
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#reads">What it reads</a>
+        <a href="#screens">Screens</a>
+        <a href="#devices">Devices</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#build">Build</a>
+      </nav>
+      <a class="nav-repo" href="https://github.com/vkieling/huabridge">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="frame">
+        <h1>
+          <span class="line"><span>Huawei watch data,</span></span>
+          <span class="line"><span>kept local.</span></span>
+        </h1>
+        <p class="hero-lede">
+          HuaBridge is an open-source desktop app and CLI for Huawei watches. It reads activity,
+          sleep and workouts over Bluetooth and stores them on your machine — no HuaBridge
+          account, no telemetry.
+        </p>
+        <div class="hero-actions">
+          <a class="button" href="https://github.com/vkieling/huabridge">Get the source</a>
+          <a class="link-quiet" href="#build">Build it from source</a>
+        </div>
+
+        <figure class="hero-shot" data-reveal>
+          <picture>
+            <source media="(prefers-color-scheme: dark) and (max-width: 620px)" srcset="assets/shots/today-crop-dark.webp">
+            <source media="(max-width: 620px)" srcset="assets/shots/today-crop-light.webp">
+            <source media="(prefers-color-scheme: dark)" srcset="assets/shots/today-dark.webp">
+            <img src="assets/shots/today-light.webp" width="1440" height="900"
+              alt="The Today screen in HuaBridge's demo mode: totals for steps, calories, heart rate, stress, blood oxygen and sleep score, a through-the-day chart, and last night's sleep.">
+          </picture>
+          <figcaption>Today, from the desktop app's demo mode. All screenshots use synthetic data.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="reads">
+      <div class="frame split">
+        <div class="split-text">
+          <h2 data-reveal>Everything the watch recorded.</h2>
+          <p class="section-lede" data-reveal>
+            One sync reads the areas you pick, writes the results into a local SQLite store as each
+            area finishes, and leaves the raw files on disk. The CLI writes a JSON sample directory
+            instead.
+          </p>
+          <ul class="area-list" data-reveal>
+            <li><strong>Activity</strong><span>Daily totals and per-minute steps, calories, distance, heart rate, SpO₂ and resting heart rate.</span></li>
+            <li><strong>Sleep</strong><span>Light and deep periods, plus the detailed TruSleep document when the watch has one.</span></li>
+            <li><strong>Workouts</strong><span>Summaries, sample series, pace, laps, VO₂max and the optional GPS route.</span></li>
+            <li><strong>Files</strong><span>TruSleep, stress, ECG and GPS/PDR raw files, stored under the data directory.</span></li>
+            <li><strong>Device</strong><span>Product and firmware, battery, sync flags and wear status.</span></li>
+            <li><strong>Alarms</strong><span>Event and smart alarms; watch settings show repeat days and the next alarm.</span></li>
+            <li><strong>Watchfaces</strong><span>Installed faces, their parameters and display names.</span></li>
+            <li><strong>Music</strong><span>Tracks and playlists stored on the watch, with uploads and deletes on demand.</span></li>
+            <li><strong>Apps and contacts</strong><span>The app platform, installed packages and contact capacity.</span></li>
+          </ul>
+        </div>
+        <figure class="crop" data-reveal>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="assets/shots/today-crop-dark.webp">
+            <img src="assets/shots/today-crop-light.webp" width="1146" height="610" loading="lazy"
+              alt="A close crop of the Today screen: six daily measures, a through-the-day chart for steps, heart rate and stress, and last night's sleep summary.">
+          </picture>
+          <figcaption>Daily measures and the through-the-day chart, read from the local store.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section band" id="screens">
+      <div class="frame">
+        <div class="section-head">
+          <h2 data-reveal>Three more screens.</h2>
+          <p class="section-lede" data-reveal>
+            The desktop app is a quiet frame around dense data: no dashboards to configure, no
+            widgets to place. Each screen reads the same local store, so a past day or week opens
+            without a watch.
+          </p>
+        </div>
+
+        <figure class="shot shot-wide" data-reveal>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="assets/shots/workouts-dark.webp">
+            <img src="assets/shots/workouts-light.webp" width="1440" height="900" loading="lazy"
+              alt="Workouts screen: a weekly overview with running and walking totals, personal bests, and a sessions table with distance, time, pace and heart rate.">
+          </picture>
+          <figcaption>
+            <strong>Workouts.</strong> One row per sport for the selected period, with the prior
+            period beside it. Sessions open to samples, splits and a route map built from the watch's
+            GPS track. Personal bests come from stored summaries only.
+          </figcaption>
+        </figure>
+
+        <div class="shot-pair">
+          <figure class="shot" data-reveal>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/shots/sleep-dark.webp">
+              <img src="assets/shots/sleep-light.webp" width="1440" height="900" loading="lazy"
+                alt="Sleep screen: the night list with scores, and a stage chart for Sunday 22 November with light, REM and deep stages.">
+            </picture>
+            <figcaption>
+              <strong>Sleep.</strong> Basic periods and the detailed sleep file, with stages, score
+              and the night's readings. A night the watch only timed is labelled that way, not
+              filled in.
+            </figcaption>
+          </figure>
+          <figure class="shot" data-reveal>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/shots/music-dark.webp">
+              <img src="assets/shots/music-light.webp" width="1440" height="900" loading="lazy"
+                alt="Music screen: storage and accepted formats, two playlists, and the four tracks stored on the watch.">
+            </picture>
+            <figcaption>
+              <strong>Music.</strong> The tracks and playlists on the watch, local files, and opt-in
+              sources that use tools you install. Uploading or deleting a track is an explicit,
+              confirmed write.
+            </figcaption>
+          </figure>
+        </div>
+        <p class="note" data-reveal>
+          Every screenshot on this page comes from demo mode with synthetic data. No watch, account
+          or health record was used.
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="devices">
+      <div class="frame">
+        <div class="section-head">
+          <h2 data-reveal>It tells you what it can write.</h2>
+          <p class="section-lede" data-reveal>
+            Support comes from a registry, and writes are gated by tier. The Watch Fit 4 is the only
+            model verified on real hardware. Experimental models need an explicit acknowledgement.
+            Everything else is read-only: pairing and reads work, writes are refused.
+          </p>
+        </div>
+
+        <noscript><p class="note noscript-note">JavaScript is off. The table below lists write access for every tier.</p></noscript>
+
+        <div class="support" data-reveal>
+          <div class="support-picker">
+            <label for="device-select">Choose a model</label>
+            <select id="device-select" name="device">
+              <option value="fit4">HUAWEI WATCH FIT 4</option>
+              <option value="fit3">Huawei Watch Fit 3</option>
+              <option value="fit4pro">Huawei Watch Fit 4 Pro</option>
+              <option value="fit5">Huawei Watch Fit 5</option>
+              <option value="fit5pro">Huawei Watch Fit 5 Pro</option>
+              <option value="magic2">Honor MagicWatch 2</option>
+              <option value="other">Another registry model (GT, Band)</option>
+            </select>
+            <p class="support-hint">The registry also resolves a watch by its advertised Bluetooth name.</p>
+          </div>
+
+          <div class="support-panel" id="support-panel" aria-live="polite">
+            <h3 id="support-heading"><span id="support-name">HUAWEI WATCH FIT 4</span> <span class="tag tag-verified" id="support-tier">Verified</span></h3>
+            <dl class="support-facts">
+              <div>
+                <dt>Pairing and reads</dt>
+                <dd id="support-reads">Available</dd>
+              </div>
+              <div>
+                <dt>Writes</dt>
+                <dd id="support-writes">Allowed: music upload and delete, watch-face activate and delete.</dd>
+              </div>
+            </dl>
+            <p class="support-note" id="support-note">
+              Real-watch traces cover the transport, authentication, capability gates and the Fit 4's
+              quirks.
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap" data-reveal>
+          <table>
+            <caption>Write access by support tier</caption>
+            <thead>
+              <tr>
+                <th scope="col">Tier</th>
+                <th scope="col">Models</th>
+                <th scope="col">Writes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Verified</th>
+                <td data-label="Models">HUAWEI WATCH FIT 4</td>
+                <td data-label="Writes">Allowed</td>
+              </tr>
+              <tr>
+                <th scope="row">Experimental</th>
+                <td data-label="Models">Huawei Watch Fit 3, Watch Fit 4 Pro, Watch Fit 5, Watch Fit 5 Pro</td>
+                <td data-label="Writes">Needs acknowledgement</td>
+              </tr>
+              <tr>
+                <th scope="row">Unverified</th>
+                <td data-label="Models">Everything else in the registry, including Honor MagicWatch 2 and the GT/Band families</td>
+                <td data-label="Writes">Refused</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note" data-reveal>
+          Experimental writes need <code>--experimental-ok</code> in the CLI or the desktop's
+          one-time warning. Pairing stays available on every tier and changes the watch's trust
+          state. Reads never do.
+        </p>
+      </div>
+    </section>
+
+    <section class="section band" id="platforms">
+      <div class="frame">
+        <div class="section-head">
+          <h2 data-reveal>Where it runs.</h2>
+          <p class="section-lede" data-reveal>
+            The desktop app is macOS-only today. The simulator is a full virtual watch, so the CLI
+            and the desktop demo mode work without Bluetooth on every supported build host.
+          </p>
+        </div>
+        <dl class="platform-list">
+          <div data-reveal>
+            <dt>macOS 13 or later</dt>
+            <dd>Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel.</dd>
+          </div>
+          <div data-reveal>
+            <dt>Linux</dt>
+            <dd>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator (<code>--sim</code>). Live Bluetooth is not implemented yet.</dd>
+          </div>
+          <div data-reveal>
+            <dt>Windows</dt>
+            <dd>The Rust workspace and <code>huabridge-fit</code> are expected to build and run against the simulator. There is no Bluetooth transport and this platform is not in CI.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="simulator">
+      <div class="frame split split-reverse">
+        <div class="split-text">
+          <h2 data-reveal>A whole watch, without the watch.</h2>
+          <p class="section-lede" data-reveal>
+            The simulator is a full virtual watch, not a fixture loader. It runs the same connect,
+            authenticate and read code as a live link, and its scenarios replay the failures that
+            are hard to reproduce on a desk.
+          </p>
+          <ol class="steps" data-reveal>
+            <li>
+              <strong>Pick a scenario.</strong>
+              <span>First bind, resumed bind, forgotten step, bad proof, busy phone, a dropped file, a slow link or an unknown model.</span>
+            </li>
+            <li>
+              <strong>Run the real command.</strong>
+              <span>Swap the device address for <code>--sim</code>. The session, store and report are the same code paths.</span>
+            </li>
+            <li>
+              <strong>Look at the same screens.</strong>
+              <span>The desktop app's demo mode reads synthetic data through its ordinary screens.</span>
+            </li>
+          </ol>
+          <p class="inline-note" data-reveal>
+            Scenarios: <code>default</code>, <code>first-bind</code>, <code>resume-bind</code>,
+            <code>forgotten-step1</code>, <code>bad-proof</code>, <code>phone-busy</code>,
+            <code>drop-mid-file</code>, <code>slow-link</code> and <code>unknown-model</code>.
+          </p>
+        </div>
+        <div class="terminal" data-reveal>
+          <div class="terminal-title">Try the CLI without a watch</div>
+          <pre><code><span class="prompt">$</span> cargo run -p huabridge-fit -- fetch all --sim default --json
+
+<span class="prompt">$</span> cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
+
+<span class="prompt">$</span> cargo run -p huabridge-fit -- devices
+
+<span class="prompt">$</span> scripts/build-cli-app.sh
+<span class="prompt">$</span> target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section band" id="privacy">
+      <div class="frame split">
+        <div class="split-text">
+          <h2 data-reveal>Health data stays here.</h2>
+          <p class="section-lede" data-reveal>
+            The watch is reached over local Bluetooth, and the store is a local SQLite database.
+            There is no telemetry, no account sync and no background service. Health data is never
+            uploaded.
+          </p>
+          <p class="note" data-reveal>
+            The Huawei account ID authenticates to the watch. There is no HuaBridge cloud account.
+          </p>
+        </div>
+        <dl class="fact-list" data-reveal>
+          <div>
+            <dt>Credentials</dt>
+            <dd><code>~/.config/huabridge/</code> holds <code>credentials.json</code>, <code>account.json</code> and <code>startup.json</code>, mode 0600 in a 0700 directory.</dd>
+          </div>
+          <div>
+            <dt>Opt-in network use</dt>
+            <dd>Provider links, playlist metadata and media downloads for the music tabs you enable; map tiles when a route map opens, on by default and switchable off.</dd>
+          </div>
+          <div>
+            <dt>What a provider sees</dt>
+            <dd>Your IP address and what you asked it to resolve. The GPS track itself is never uploaded; opening a map reveals the area you view to the tile server.</dd>
+          </div>
+          <div>
+            <dt>Exports</dt>
+            <dd>GPX, TCX and daily CSV files are written to the app's local data directory, 0600 in a 0700 folder. Health data is never written to the trace, the log or an error message.</dd>
+          </div>
+          <div>
+            <dt>Tools you supply</dt>
+            <dd>Music sources run <code>yt-dlp</code>, <code>ffmpeg</code> and <code>spotdl</code> from your machine. HuaBridge does not bundle, download or auto-install them.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="build">
+      <div class="frame">
+        <div class="section-head">
+          <h2 data-reveal>Build it from source.</h2>
+          <p class="section-lede" data-reveal>
+            HuaBridge is a Rust workspace with a Tauri 2 desktop shell, a React UI and a Swift
+            Bluetooth helper. Build the CLI wrapper first; it carries the Bluetooth usage
+            description macOS requires.
+          </p>
+        </div>
+        <div class="build-grid">
+          <div class="build-requirements" data-reveal>
+            <h3>What you need</h3>
+            <ul>
+              <li><strong>Rust</strong> through rustup, on the stable toolchain pinned by <code>rust-toolchain.toml</code>.</li>
+              <li><strong>Node.js 22</strong> and npm, for the desktop UI.</li>
+              <li><strong>Xcode and Swift</strong> on macOS, for the Bluetooth helper and the app bundle.</li>
+              <li><strong>ShellCheck</strong> and <strong>actionlint</strong> only for the full offline gate.</li>
+            </ul>
+            <p class="note">
+              <code>scripts/check.sh</code> runs formatting, clippy, the Rust tests, <code>swift test</code>
+              and the UI build, lint and tests. It never connects to a watch.
+            </p>
+          </div>
+          <div class="build-commands" data-reveal>
+            <div class="code-block">
+              <div class="code-title">CLI, with the macOS helper</div>
+              <pre><code>git clone https://github.com/<wbr>vkieling/<wbr>huabridge
+cd huabridge
+scripts/build-cli-app.sh
+target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-title">Desktop app</div>
+              <pre><code>scripts/relaunch-desktop.sh --build-only</code></pre>
+            </div>
+          </div>
+        </div>
+        <nav class="build-links" aria-label="Further reading" data-reveal>
+          <a href="https://github.com/vkieling/huabridge/blob/main/README.md">README: install, build and command line</a>
+          <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">CONTRIBUTING: the offline gate and live-watch rules</a>
+          <a href="https://github.com/vkieling/huabridge/tree/main/docs">Documentation: protocol, data and the simulator</a>
+        </nav>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="frame faq">
+        <div class="faq-intro">
+          <h2 data-reveal>Questions, answered.</h2>
+          <p class="section-lede" data-reveal>
+            The short version of the safety and support rules. The repository has the full detail.
+          </p>
+        </div>
+        <div class="faq-list" data-reveal>
+          <details>
+            <summary>Does HuaBridge replace Huawei Health?</summary>
+            <p>No. The watch stays paired with your phone and Huawei Health. Sync the watch there and confirm recent records are visible before a live read. HuaBridge adds desktop access to the same data; it does not become the watch's phone.</p>
+          </details>
+          <details>
+            <summary>Can it reset or brick my watch?</summary>
+            <p>It talks to a real personal device. Reads and diagnostics never change the watch's trust state. Accept the on-watch pairing confirmation, decline any reset or restore prompt, and stop if the watch asks for a transfer. Writes are explicit commands and carry no warranty.</p>
+          </details>
+          <details>
+            <summary>Does it need a cloud account?</summary>
+            <p>No HuaBridge account. The Huawei account ID is submitted to authenticate with the watch, and lives in <code>~/.config/huabridge/</code>. There is no telemetry, account sync or background service.</p>
+          </details>
+          <details>
+            <summary>Can I use it without a watch?</summary>
+            <p>Yes. The CLI's <code>--sim</code> flag replaces the watch with the in-process simulator, with scenarios for a first bind, a busy phone, a dropped file and more. The desktop app's demo mode shows the same screens on synthetic data.</p>
+          </details>
+          <details>
+            <summary>What about Linux and Windows?</summary>
+            <p>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator on Linux; live Bluetooth is not implemented yet. On Windows they are expected to build and run against the simulator, but there is no Bluetooth transport and Windows is not in CI. The desktop app is macOS-only today.</p>
+          </details>
+          <details>
+            <summary>What license is it under?</summary>
+            <p>GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). The source is on GitHub, and the license's network clause applies if you run a modified version as a service.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="disclaimer">
+      <div class="frame">
+        <h2>An independent project.</h2>
+        <p>
+          HuaBridge is not affiliated with, endorsed by, sponsored by or supported by Huawei, Honor,
+          Google/YouTube, Spotify, Apple, Pocket Casts, Freeyourgadget or the Gadgetbridge project.
+          Huawei and other product names are trademarks of their owners and are used only to identify
+          the devices and services involved.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="frame footer-grid">
+      <div class="footer-brand">
+        <a class="brand brand-footer" href="./">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect width="24" height="24" fill="currentColor"></rect>
+            <path d="M7 5h3v5h4V5h3v14h-3v-6h-4v6H7z" fill="#f6e016"></path>
+          </svg>
+          HuaBridge
+        </a>
+        <p>A local companion for Huawei watches. Watch Fit 4 verified; everything else is read-only or experimental.</p>
+      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/vkieling/huabridge">Source code</a>
+        <a href="https://github.com/vkieling/huabridge/blob/main/README.md">README</a>
+        <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/vkieling/huabridge/blob/main/LICENSE">License</a>
+      </nav>
+    </div>
+    <div class="frame footer-legal">
+      <p>AGPL-3.0-or-later. Provided “as is”, without warranty of any kind. It talks to a real watch and can change its state; use it at your own risk.</p>
+      <p>Protocol knowledge from the Gadgetbridge project. Set in IBM Plex Sans and Mono (<a href="fonts/LICENSE.txt">SIL Open Font License</a>).</p>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
