@@ -99,6 +99,7 @@ Usage:
   huabridge-fit account status [--json]
   huabridge-fit credentials status [--device address] [--json]
   huabridge-fit diagnose --device <address> [--report] [--json]
+  huabridge-fit diagnose --device <address> --evidence <dir> [--keep-raw] [--since date] [--until date] [--json]
   huabridge-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
          areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
   huabridge-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
@@ -123,6 +124,8 @@ pair authenticates (first bind, resume or reconnect) and sends the account ID; n
 diagnose reads only state macOS already has. HUABRIDGE_TRACE=1 prints a redacted wire trace.
 diagnose --report also queries SDP and, with a verified credential, reads capabilities and product
 versions on one read-only session; it never binds. Its output is safe to paste into an issue.
+diagnose --evidence writes the privacy-safe evidence bundle for the stress/sleep/account gaps on one
+read-only connection; --keep-raw adds verbatim health files under <dir>/raw, which are private.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.
 music upload writes one audio file to the watch's music storage; nothing else is written.
 music delete sends only the 25/08 deletes named by --track-id/--playlist-id; without --yes it lists them and does not connect.
