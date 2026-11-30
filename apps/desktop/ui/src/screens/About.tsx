@@ -2,9 +2,9 @@
  * About HuaBridge: identity, licence, source and the notices that ship with the bundle.
  *
  * The version comes from the running Tauri bundle (`about`), and the notices from the bundled
- * resource (`third_party_notices`); neither value is copied into the front end. Both addresses use
- * [`ExternalLink`], so the webview hands them to the system browser instead of navigating away from
- * the app.
+ * resource (`third_party_notices`); neither value is copied into the front end. The addresses use
+ * [`ExternalLink`], so the webview hands them to the system browser instead of navigating away
+ * from the app.
  *
  * The page is deliberately local and works without a watch or Bluetooth.
  */
@@ -24,6 +24,7 @@ export const NO_AFFILIATION =
 
 /** The addresses open in the system browser through the desktop navigation guard. */
 export const SOURCE_REPOSITORY = "https://github.com/vkieling/huabridge";
+export const DOCUMENTATION = "https://github.com/vkieling/huabridge/blob/main/docs/README.md";
 export const GADGETBRIDGE_REPOSITORY = "https://codeberg.org/Freeyourgadget/Gadgetbridge";
 
 export default function About() {
@@ -39,27 +40,36 @@ export default function About() {
       />
 
       <div className="section">
-        <Panel title="This copy" note="Read from the running app bundle.">
+        <Panel
+          title="This copy"
+          note="Read from the running app bundle."
+          footer={
+            <span>
+              Protocol knowledge from{" "}
+              <ExternalLink className="link" href={GADGETBRIDGE_REPOSITORY}>
+                Gadgetbridge
+              </ExternalLink>{" "}
+              (AGPL-3.0-or-later).
+            </span>
+          }
+        >
           <div className="settings-panel settings-panel-flat">
             <div className="settings-field">
               <div>
-                <div className="settings-field-label">Application</div>
+                <div className="settings-field-label">Version</div>
                 <div className="settings-field-hint">
-                  {info?.name ?? "HuaBridge"} · desktop app and the huabridge-fit CLI
+                  {info?.name ?? "HuaBridge"} desktop and the huabridge-fit CLI
                 </div>
               </div>
               <div className="settings-field-value">
-                <Pill tone="outline">Version {info?.version ?? "…"}</Pill>
+                <Pill tone="outline">{info?.version ?? "…"}</Pill>
               </div>
             </div>
 
             <div className="settings-field">
               <div>
                 <div className="settings-field-label">Licence</div>
-                <div className="settings-field-hint">
-                  Free software under the GNU Affero General Public License. The full text ships in
-                  the bundle as <span className="mono">LICENSE</span>.
-                </div>
+                <div className="settings-field-hint">Full text in LICENSE.</div>
               </div>
               <div className="settings-field-value">
                 <Pill tone="outline">{info?.license ?? "AGPL-3.0-or-later"}</Pill>
@@ -67,12 +77,7 @@ export default function About() {
             </div>
 
             <div className="settings-field">
-              <div>
-                <div className="settings-field-label">Source code</div>
-                <div className="settings-field-hint">
-                  The repository and issue tracker. Opens in your browser.
-                </div>
-              </div>
+              <div className="settings-field-label">Source code</div>
               <div className="settings-field-value">
                 <ExternalLink
                   className="mono about-url"
@@ -80,6 +85,35 @@ export default function About() {
                 >
                   {info?.sourceUrl ?? SOURCE_REPOSITORY}
                 </ExternalLink>
+              </div>
+            </div>
+
+            <div className="settings-field">
+              <div className="settings-field-label">Documentation</div>
+              <div className="settings-field-value">
+                <ExternalLink className="mono about-url" href={DOCUMENTATION}>
+                  docs/README.md
+                </ExternalLink>
+              </div>
+            </div>
+
+            <div className="settings-field">
+              <div>
+                <div className="settings-field-label">Third-party notices</div>
+                <div className="settings-field-hint">
+                  <span className="mono">THIRD_PARTY_NOTICES.md</span> and{" "}
+                  <span className="mono">LICENSES/</span>.
+                </div>
+              </div>
+              <div className="settings-field-value">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-haspopup="dialog"
+                  onClick={() => setNoticesOpen(true)}
+                >
+                  Open notices
+                </button>
               </div>
             </div>
           </div>
@@ -92,66 +126,9 @@ export default function About() {
 
           <div className="notice" role="note">
             <div>
-              <strong>{NO_AFFILIATION}</strong> Product names, logos and trademarks — including
-              Huawei, Honor, Watch Fit, Google, YouTube, YouTube Music, Spotify, Apple, Apple Music
-              and Pocket Casts — belong to their respective owners and are used only to identify
-              the devices and services involved.
+              <strong>{NO_AFFILIATION}</strong>
             </div>
           </div>
-
-          <p className="settings-field-hint">
-            HuaBridge reads activity, sleep and workouts from a Huawei watch over Bluetooth, keeps
-            them on this Mac, and can send music and watchfaces to the watch. It is provided as is,
-            without warranty; back up what matters and keep Huawei Health working.
-          </p>
-        </Panel>
-      </div>
-
-      <div className="section">
-        <Panel title="Credits" note="Where the protocol knowledge and the visual assets come from.">
-          <div className="stack">
-            <p>
-              The Huawei watch protocol knowledge in HuaBridge is derived from{" "}
-              <strong>Gadgetbridge</strong>, an independent free-software project licensed under
-              AGPL-3.0-or-later. The authentication, HiChain, packet, command-session and data-reader
-              behaviour was ported to Rust and modified in 2026. Gadgetbridge is not affiliated with
-              HuaBridge and does not endorse it.
-            </p>
-            <p>
-              <ExternalLink className="mono about-url" href={GADGETBRIDGE_REPOSITORY}>
-                {GADGETBRIDGE_REPOSITORY}
-              </ExternalLink>
-            </p>
-            <p>
-              The desktop UI ships IBM Plex Sans and IBM Plex Mono, and uses icon paths from Tabler
-              Icons and Simple Icons. Each keeps its own licence; the copyright lines and full texts
-              are in the third-party notices.
-            </p>
-          </div>
-        </Panel>
-      </div>
-
-      <div className="section">
-        <Panel
-          title="Third-party notices"
-          note="Generated from Cargo.lock and the desktop UI lockfile."
-          actions={
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-haspopup="dialog"
-              onClick={() => setNoticesOpen(true)}
-            >
-              Open notices
-            </button>
-          }
-        >
-          <p className="settings-field-hint">
-            <span className="mono">THIRD_PARTY_NOTICES.md</span> lists every Rust crate and shipped
-            npm package with its copyright line and licence. The full licence texts are collected
-            under <span className="mono">LICENSES/</span>. Both travel inside the app bundle, next to
-            this screen&apos;s backend.
-          </p>
         </Panel>
       </div>
 
@@ -187,8 +164,8 @@ export function ThirdPartyNoticesDialog({
             <div>
               <Dialog.Title className="dialog-title">Third-party notices</Dialog.Title>
               <Dialog.Description className="dialog-sub" id="notices-dialog-sub">
-                The licence and copyright notices for the dependencies, fonts and icon paths that
-                ship with this build.
+                Licence and copyright notices for the dependencies, fonts and icon paths in this
+                build.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
