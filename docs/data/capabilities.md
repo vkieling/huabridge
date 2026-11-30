@@ -65,7 +65,7 @@ the `device` session opens:
 - a run that requests `capabilities` itself ignores the flag and uses that area's own result, and a
   run without a `device` area captures nothing;
 - the capture has no progress event and no area row of its own. `persist_report` still caches the
-  document (that is what the Device screen reads), but `sync.rs` does not write a `sync_runs` row
+  document (that is what the Device screen reads), but `sync/` does not write a `sync_runs` row
   for an area the run never requested, so the dialog's area list and `run_is_ok` see only the
   requested areas;
 - the new rows the Device screen shows (dictionary sleep sync bit 143, bed-time support bit 199)

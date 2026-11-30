@@ -531,7 +531,7 @@ whether `27/05` arrived and the `27/02` list afterwards. No retry on a failure.
   list re-read and typed errors.
 - `apps/cli/src/main.rs` / `commands.rs` / `backend.rs`: `watchfaces activate|delete` and the
   `WatchfaceManage` session opener.
-- `apps/desktop/src-tauri/src/queries.rs`: maps a `27` read to `WatchfaceInfo`; the manage command
+- `apps/desktop/src-tauri/src/queries/device.rs`: maps a `27` read to `WatchfaceInfo`; the manage command
   reuses the same mapping for its post-operation list and writes it to the watchfaces cache.
 - `apps/desktop/ui/src/screens/Watchfaces.tsx`: the list with the two actions; activation starts
   immediately and the delete confirmation is in `screens/watchfaces/WatchfaceManageDialog.tsx`.

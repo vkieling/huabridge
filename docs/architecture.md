@@ -383,7 +383,7 @@ end necessarily connects with when the name cannot be resolved.
   changes. Demo writes therefore go through the same support-tier gate as live writes: the
   experimental Fit variants need the warning confirmation and the MagicWatch 2's writes are
   refused.
-- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) resolves,
+- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state/mod.rs`) resolves,
   in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
   stored model through `queries::profile_for_model` (the same table `queries::model_label` renders:
   registry name, exact id, exact display label and the documented `SYA-B19` product alias); and

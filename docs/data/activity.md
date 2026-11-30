@@ -65,7 +65,7 @@ resting value for, and a plausible reading is roughly 35–100 bpm. The referenc
 count a resting value only when it is above zero,
 so the decoder reports the byte as it came off the wire (the fixtures pin `rhr: 0`) and the store
 keeps `0` as `NULL`. Every mean skips a missing value, and a day without a resting reading is
-`null`, never `0` (`crates/huabridge-store/src/records.rs`, `schema.rs`).
+`null`, never `0` (`crates/huabridge-store/src/records/activity.rs`, `schema.rs`).
 
 SpO₂ has no sentinel byte: when the watch has no reading for a minute it leaves bitmap 2 bit `0x01`
 unset, so the sample simply has no `spo2` key (the reference client's `HuaweiSpo2SampleProvider` skips the

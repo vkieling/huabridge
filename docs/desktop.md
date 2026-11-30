@@ -432,7 +432,7 @@ table) and `screens/WorkoutDetail.test.tsx` (the back link keeps the list query)
 The desktop no longer reads a fixed `since_days` window for every area. Each area starts at its newest
 durable data point minus a safety overlap, clamped to `[now − since_days, now]`, **but only when
 durable coverage proves the requested older part was already read**. `ACTIVITY_WINDOW_OVERLAP` is 3 h
-and `SLEEP_WINDOW_OVERLAP` 36 h in `apps/desktop/src-tauri/src/sync.rs`. A first sync, an empty or
+and `SLEEP_WINDOW_OVERLAP` 36 h in `apps/desktop/src-tauri/src/sync/plan.rs`. A first sync, an empty or
 migrated store, a wider `since_days`, a failed/partial read and the Sync menu's **Full resync** read
 the full window. `FetchOptions::window_for(area)` returns the per-area override (or the shared window),
 so the CLI's one window is unchanged; the report's `since`/`until` still describe the shared window.
