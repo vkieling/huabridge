@@ -260,7 +260,7 @@ impl FileCredentialStore {
         }
     }
 
-    /// Serialises every entry with sorted keys and replaces the file atomically.
+    /// Serialises every entry with sorted keys and replaces the file (atomically on Unix).
     ///
     fn save(&self, entries: &BTreeMap<String, String>) -> Result<(), CredentialFileError> {
         let directory = self
@@ -283,7 +283,7 @@ impl FileCredentialStore {
                 source,
             })?;
             set_mode(&temporary, 0o600);
-            fs::rename(&temporary, &self.url).map_err(|source| CredentialFileError::Io {
+            replace_file(&temporary, &self.url).map_err(|source| CredentialFileError::Io {
                 path: self.url.clone(),
                 source,
             })?;
@@ -295,6 +295,20 @@ impl FileCredentialStore {
         }
         write_result
     }
+}
+
+/// Moves `staged` over `target`, replacing an existing file.
+///
+/// `fs::rename` replaces the destination on Unix but refuses an existing one on Windows, where
+/// every write after the first would otherwise fail.
+fn replace_file(staged: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    match fs::remove_file(target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(staged, target)
 }
 
 impl CredentialStore for FileCredentialStore {
