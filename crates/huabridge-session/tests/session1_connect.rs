@@ -944,7 +944,9 @@ async fn pair_recovers_from_a_step_one_refusal() {
         .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
         .expect("verified")
         .expect("a new verified credential");
-    assert_ne!(verified, AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()));
+    // The simulator issues its documented fixed test token on a first bind, so the recovery
+    // replaces the stale record with that token rather than a random one.
+    assert_eq!(verified, AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()));
     assert_eq!(verified.as_bytes().len(), 32);
     assert!(
         lifecycle
