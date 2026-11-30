@@ -43,6 +43,7 @@ use crate::areas::{
 };
 use crate::auth::SessionCredential;
 use crate::auth::hichain_classic::{HiChainClassicConfig, HiChainClassicPeer};
+use crate::auth::hichain_lite::{HiChainLiteConfig, HiChainLitePeer};
 use crate::dataset::SimDataset;
 use crate::replay::ReplayStore;
 use crate::{AuthPeer, PeerState, Responder, Scenario, SessionKey, SimContext, SimError, SimModel};
@@ -58,6 +59,24 @@ pub const DEFAULT_PIN: &[u8] = b"123456";
 pub const DEFAULT_STORED_TOKEN: [u8; 32] = [0x5a; 32];
 /// Cut-out point for the `drop-mid-file` scenario: half the first file's size.
 const DROP_FRACTION_DENOMINATOR: u32 = 2;
+/// Host bytes the `drop-mid-handshake` scenario delivers before closing the link.
+///
+/// The `01/01`, `01/16`, `01/33` and `01/2c` requests together are a few hundred bytes; 700 lands
+/// inside the HiChain op-1 exchange, so the pending credential exists but the bind cannot finish.
+pub const DROP_MID_HANDSHAKE_BYTES: usize = 700;
+/// Bytes of the first reply batch the `truncated-reply` scenario writes before going silent.
+///
+/// Eight bytes cover the frame header and CRC but never a whole TLV message, so the host's
+/// decoder waits for the rest and reaches its own deadline.
+pub const TRUNCATED_REPLY_BYTES: usize = 8;
+/// Commands the `session-cut` scenario serves before the Fit 4 account cut.
+///
+/// The live cut is time-based (about 26 s); a synchronous engine counts served commands instead,
+/// exactly like [`SimConfig::with_session_limit`]. Twelve leaves room for capability discovery,
+/// the account step and the first area commands.
+pub const SESSION_CUT_COMMANDS: u32 = 12;
+/// Service/command of the synthetic push used by [`PushFault`]: the DataSync event `37/02`.
+const PUSH_FAULT_PUSH: (u8, u8) = (DATASYNC_SERVICE, DATASYNC_EVENT_COMMAND);
 /// Service of the account command, answered by the engine rather than an area responder.
 const ACCOUNT_SERVICE: u8 = 0x1a;
 /// Command of the account command (`docs/fit4-connection-flow.md` step 8).
@@ -427,8 +446,90 @@ impl InjectedPush {
     }
 }
 
+/// A connection stage a [`LinkFault`] can end the link after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkStage {
+    /// `01/01` link parameters.
+    LinkParameters,
+    /// `01/16` device status.
+    DeviceStatus,
+    /// `01/33` security negotiation.
+    Negotiation,
+    /// Any HiChain classic, Lite or legacy authentication command.
+    Authentication,
+    /// The `01/02`/`01/03`/`01/37` capability discovery.
+    Capabilities,
+    /// The `1a/05` account submission.
+    Account,
+    /// Any other post-authentication command, including the first area read.
+    Session,
+}
+
+impl LinkStage {
+    /// The stage a host request belongs to.
+    #[must_use]
+    pub fn of(service: u8, command: u8) -> Self {
+        match (service, command) {
+            (crate::auth::SERVICE, crate::auth::LINK_PARAMETERS) => Self::LinkParameters,
+            (crate::auth::SERVICE, crate::auth::DEVICE_STATUS) => Self::DeviceStatus,
+            (crate::auth::SERVICE, crate::auth::SECURITY_NEGOTIATION) => Self::Negotiation,
+            (crate::auth::SERVICE, 0x2c | 0x13 | 0x28 | 0x0e | 0x0f) => Self::Authentication,
+            (0x01, 0x02 | 0x03 | 0x37) => Self::Capabilities,
+            (ACCOUNT_SERVICE, ACCOUNT_COMMAND) => Self::Account,
+            _ => Self::Session,
+        }
+    }
+}
+
+/// Where a virtual watch drops its link.
+///
+/// Every fault is deterministic: it depends only on the bytes and commands this connection
+/// received, never on the clock. A drop closes the link after the reply already produced for the
+/// triggering request, so the host sees the reply and then a clean end of stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkFault {
+    /// Deliver at most this many host-to-watch bytes, then close. The tail of the crossing write is
+    /// lost, so a partial frame can reach the watch, exactly like a cut RFCOMM link.
+    AfterBytes(usize),
+    /// Reply to this many decoded host messages, then close.
+    AfterFrames(u32),
+    /// Reply to the first request of this stage, then close.
+    AfterStage(LinkStage),
+}
+
+/// The one-shot corruption a virtual watch applies to its first reply batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyFault {
+    /// Write only this many bytes of the batch and then go silent. The link stays open, so the host
+    /// must reach its own deadline instead of seeing end of stream.
+    Truncate(usize),
+    /// Write the batch, then write it again.
+    Duplicate,
+}
+
+/// Where an unsolicited `37/02` DataSync push lands relative to the session reply it accompanies.
+///
+/// The push is a well-formed message the host must skip without answering. The default (no fault)
+/// is no push at all, and [`InjectedPush`] keeps its own placement for named requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushFault {
+    /// The push precedes the reply in the same read batch, so the host sees it while it waits.
+    BeforeReply,
+    /// The push is held and prepended to the next session reply batch.
+    NextBatch,
+}
+
 /// Handshake commands the HiChain classic peer answers on service `0x01`.
 const AUTH_COMMANDS: [u8; 8] = [0x01, 0x0e, 0x0f, 0x13, 0x16, 0x28, 0x2c, 0x33];
+
+/// An authentication peer plus the transaction key only the engine needs.
+///
+/// [`AuthPeer`] exposes the redacted [`SessionKey`] contract; the engine must configure the
+/// envelope with the lane's real credential length (32 bytes for classic HiChain, 16 for Lite).
+trait EngineAuthPeer: AuthPeer + SessionCredential + Send {}
+
+impl EngineAuthPeer for HiChainClassicPeer {}
+impl EngineAuthPeer for HiChainLitePeer {}
 
 /// One command the engine refused because the policy does not allow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -571,6 +672,21 @@ pub struct SimConfig {
     /// Models the watch that sends DataSync pushes before the session key exists
     /// (`docs/data/fit4-observed.md` quirk 14). `None` sends none, the default.
     pub auth_pushes: Option<AuthPushes>,
+    /// Ends the link after a byte, frame or stage threshold; `None` keeps it open.
+    ///
+    /// The named scenarios arm it with their own preset; a config-driven test sets any threshold
+    /// it needs.
+    pub link_fault: Option<LinkFault>,
+    /// Corrupts the first reply batch with a truncated or duplicated write.
+    pub reply_fault: Option<ReplyFault>,
+    /// Moves the scenario's unsolicited push before the reply or into the next batch.
+    pub push_fault: Option<PushFault>,
+    /// Whether a HiChain Lite watch already holds this host's 16-byte bonded credential.
+    ///
+    /// Only the `hichain-lite` scenario reads it. A first bind needs `false` (the watch reports
+    /// bond status `0x00` and the client sends `01/0e`); a reconnect needs `true` (status `0x01`),
+    /// because the Lite flow refuses the opposite status for each intent.
+    pub bonded: bool,
 }
 
 impl Default for SimConfig {
@@ -604,6 +720,10 @@ impl Default for SimConfig {
             session_limit: None,
             ignore_command: None,
             auth_pushes: None,
+            link_fault: None,
+            reply_fault: None,
+            push_fault: None,
+            bonded: false,
         }
     }
 }
@@ -640,6 +760,10 @@ impl std::fmt::Debug for SimConfig {
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .field("auth_pushes", &self.auth_pushes)
+            .field("link_fault", &self.link_fault)
+            .field("reply_fault", &self.reply_fault)
+            .field("push_fault", &self.push_fault)
+            .field("bonded", &self.bonded)
             .finish()
     }
 }
@@ -706,6 +830,74 @@ impl SimConfig {
     #[must_use]
     pub fn with_auth_pushes(mut self, pushes: AuthPushes) -> Self {
         self.auth_pushes = Some(pushes);
+        self
+    }
+
+    /// Ends the link after the configured threshold (see [`LinkFault`]).
+    #[must_use]
+    pub const fn with_link_fault(mut self, fault: LinkFault) -> Self {
+        self.link_fault = Some(fault);
+        self
+    }
+
+    /// Corrupts the first reply batch (see [`ReplyFault`]).
+    #[must_use]
+    pub const fn with_reply_fault(mut self, fault: ReplyFault) -> Self {
+        self.reply_fault = Some(fault);
+        self
+    }
+
+    /// Moves the scenario's unsolicited push (see [`PushFault`]).
+    #[must_use]
+    pub const fn with_push_fault(mut self, fault: PushFault) -> Self {
+        self.push_fault = Some(fault);
+        self
+    }
+
+    /// Marks the HiChain Lite watch as already bonded to this host (see [`SimConfig::bonded`]).
+    #[must_use]
+    pub const fn with_bonded(mut self, bonded: bool) -> Self {
+        self.bonded = bonded;
+        self
+    }
+
+    /// Fills in the fault a named scenario plays.
+    ///
+    /// An option the caller already set always wins, so a test can start from a scenario and
+    /// tighten one fault without losing the others. Called by [`SimWatch::new`], which means the
+    /// helper and the fixture export get the same behaviour without a second code path.
+    fn with_scenario_defaults(mut self) -> Self {
+        match self.scenario {
+            Scenario::DropAfterLinkParameters => {
+                self.link_fault
+                    .get_or_insert(LinkFault::AfterStage(LinkStage::LinkParameters));
+            }
+            Scenario::DropMidHandshake => {
+                self.link_fault
+                    .get_or_insert(LinkFault::AfterBytes(DROP_MID_HANDSHAKE_BYTES));
+            }
+            Scenario::DropAfterFirstRead => {
+                self.link_fault
+                    .get_or_insert(LinkFault::AfterStage(LinkStage::Session));
+            }
+            Scenario::TruncatedReply => {
+                self.reply_fault
+                    .get_or_insert(ReplyFault::Truncate(TRUNCATED_REPLY_BYTES));
+            }
+            Scenario::DuplicatedReply => {
+                self.reply_fault.get_or_insert(ReplyFault::Duplicate);
+            }
+            Scenario::PushesBeforeReply => {
+                self.push_fault.get_or_insert(PushFault::BeforeReply);
+            }
+            Scenario::PushesNextBatch => {
+                self.push_fault.get_or_insert(PushFault::NextBatch);
+            }
+            Scenario::SessionCut => {
+                self.session_limit.get_or_insert(SESSION_CUT_COMMANDS);
+            }
+            _ => {}
+        }
         self
     }
 
@@ -937,7 +1129,8 @@ struct DropState {
 pub struct SimWatch {
     config: SimConfig,
     dataset: Arc<SimDataset>,
-    peer: HiChainClassicPeer,
+    peer: Box<dyn EngineAuthPeer>,
+    link_parameters: crate::auth::LinkParametersReply,
     cipher: Option<EnvelopeCipher>,
     context: SimContext,
     capabilities: CapabilitiesResponder,
@@ -970,6 +1163,14 @@ pub struct SimWatch {
     /// Arbitrary unsolicited pushes sent with request replies, for
     /// [`SimConfig::injected_pushes`].
     injected_pushes_sent: u32,
+    /// Host-to-watch bytes delivered so far, for [`LinkFault::AfterBytes`].
+    bytes_received: usize,
+    /// Decoded host messages answered so far, for [`LinkFault::AfterFrames`].
+    frames_received: u32,
+    /// Pushes held for the next reply batch, for [`PushFault::NextBatch`].
+    pending_pushes: Vec<Message>,
+    /// True once the one-shot [`ReplyFault`] was applied.
+    reply_fault_used: bool,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -991,6 +1192,12 @@ impl SimWatch {
     /// Builds the virtual watch for `config`.
     #[must_use]
     pub fn new(config: SimConfig) -> Self {
+        let config = config.with_scenario_defaults();
+        // The scenario can negotiate a different LinkParams reply (HiChain Lite). Every later use
+        // — the peer, the envelope and the slice size — reads this effective value.
+        let link_parameters = config
+            .scenario
+            .apply_to_link_parameters(config.link_parameters);
         // A replay run dates the generated dataset with its own window, so the areas that are not
         // replayed line up with the raw files that are.
         let now = config
@@ -1009,10 +1216,9 @@ impl SimWatch {
             commands.remove(&0x01);
         }
         let dataset = Arc::new(dataset);
-        let peer =
-            HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
+        let peer = auth_peer(&config, link_parameters);
         let responders = responders(Arc::clone(&dataset), &config);
-        let slice_size = config.link_parameters.slice_size;
+        let slice_size = link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
         let context = SimContext {
             now,
@@ -1027,6 +1233,7 @@ impl SimWatch {
             config,
             dataset,
             peer,
+            link_parameters,
             cipher: None,
             context,
             capabilities,
@@ -1049,6 +1256,10 @@ impl SimWatch {
             sealed_on_plaintext_model: false,
             auth_pushes_sent: 0,
             injected_pushes_sent: 0,
+            bytes_received: 0,
+            frames_received: 0,
+            pending_pushes: Vec::new(),
+            reply_fault_used: false,
         }
     }
 
@@ -1060,11 +1271,11 @@ impl SimWatch {
     pub(crate) fn with_session(config: SimConfig, key: &[u8]) -> Result<Self, EngineError> {
         let mut watch = Self::new(config);
         if watch.config.model.transactions_encrypted() {
-            let method = watch.config.link_parameters.encryption_method.unwrap_or(0);
+            let method = watch.link_parameters.encryption_method.unwrap_or(0);
             watch.cipher = Some(EnvelopeCipher::new(
                 key.to_vec(),
                 method,
-                watch.config.link_parameters.support_type,
+                watch.link_parameters.support_type,
                 0,
             )?);
         }
@@ -1274,6 +1485,19 @@ impl SimWatch {
             });
         }
 
+        // A byte-budget drop keeps at most the prefix that fits: the rest of the crossing write is
+        // lost, exactly like a link that dies mid-frame.
+        let mut bytes = bytes;
+        let mut byte_cut = false;
+        if let Some(LinkFault::AfterBytes(limit)) = self.config.link_fault {
+            let remaining = limit.saturating_sub(self.bytes_received);
+            if remaining <= bytes.len() {
+                bytes = &bytes[..remaining];
+                byte_cut = true;
+            }
+            self.bytes_received = self.bytes_received.saturating_add(bytes.len());
+        }
+
         let messages = match self.decoder.push(bytes) {
             Ok(messages) => messages,
             Err(error) => {
@@ -1284,6 +1508,8 @@ impl SimWatch {
 
         let mut output = Vec::new();
         for request in messages {
+            self.frames_received = self.frames_received.saturating_add(1);
+            let stage = LinkStage::of(request.service, request.command);
             let batch = match self.dispatch(&request) {
                 Ok(batch) => batch,
                 Err(error) => {
@@ -1300,15 +1526,49 @@ impl SimWatch {
                     }
                 }
             }
-            if batch.close {
+            let frame_cut = matches!(
+                self.config.link_fault,
+                Some(LinkFault::AfterFrames(frames)) if self.frames_received >= frames
+            );
+            let stage_cut = matches!(
+                self.config.link_fault,
+                Some(LinkFault::AfterStage(cut)) if cut == stage
+            );
+            if batch.close || frame_cut || stage_cut {
                 self.closed = true;
                 return Ok(SimOutput::closing(output));
             }
         }
+        if byte_cut {
+            self.closed = true;
+            return Ok(SimOutput::closing(output));
+        }
         Ok(SimOutput {
-            bytes: output,
+            bytes: self.apply_reply_fault(output),
             closed: false,
         })
+    }
+
+    /// Applies the one-shot [`ReplyFault`] to a non-empty batch.
+    fn apply_reply_fault(&mut self, mut bytes: Vec<u8>) -> Vec<u8> {
+        if self.reply_fault_used || bytes.is_empty() {
+            return bytes;
+        }
+        let Some(fault) = self.config.reply_fault else {
+            return bytes;
+        };
+        self.reply_fault_used = true;
+        match fault {
+            ReplyFault::Truncate(length) => {
+                bytes.truncate(length);
+                bytes
+            }
+            ReplyFault::Duplicate => {
+                let copy = bytes.clone();
+                bytes.extend_from_slice(&copy);
+                bytes
+            }
+        }
     }
 
     /// One decoded request to one batch of replies.
@@ -1347,7 +1607,7 @@ impl SimWatch {
         let mut replies = self.peer.handle(request)?;
         // The link reply fixes the slice size every later reply is framed at.
         if request.command == crate::auth::LINK_PARAMETERS {
-            self.slice_size = self.config.link_parameters.slice_size;
+            self.slice_size = self.link_parameters.slice_size;
         }
         // The pushes travel with the step reply, before the session key exists on the host side.
         replies.extend(self.auth_push_batch());
@@ -1390,14 +1650,14 @@ impl SimWatch {
             // profile sets `transactions_encrypted = false`.
             return Ok(());
         }
-        let Some(key) = SessionCredential::session_credential(&self.peer) else {
+        let Some(key) = self.peer.session_credential() else {
             return Ok(());
         };
-        let method = self.config.link_parameters.encryption_method.unwrap_or(0);
+        let method = self.link_parameters.encryption_method.unwrap_or(0);
         self.cipher = Some(EnvelopeCipher::new(
             key.to_vec(),
             method,
-            self.config.link_parameters.support_type,
+            self.link_parameters.support_type,
             0,
         )?);
         Ok(())
@@ -1428,6 +1688,12 @@ impl SimWatch {
         } else {
             self.answer(&message)
         };
+        let delayed = std::mem::take(&mut self.pending_pushes);
+        self.injected_pushes_sent = self
+            .injected_pushes_sent
+            .saturating_add(u32::try_from(delayed.len()).unwrap_or(u32::MAX));
+        replies.splice(0..0, delayed);
+        self.apply_scenario_push(&mut replies);
         let close = self.apply_drop_mid_file(&message, &mut replies);
         self.inject_upload_pushes(&message, &mut replies);
         self.inject_unsolicited(&message, &mut replies);
@@ -1680,6 +1946,34 @@ impl SimWatch {
         }
         self.injected_pushes_sent = self.injected_pushes_sent.saturating_add(pushed);
     }
+
+    /// Places the scenario's unsolicited `37/02` push relative to this reply batch.
+    ///
+    /// `BeforeReply` inserts it at the front of the batch the host is already waiting on;
+    /// `NextBatch` holds it until the next session request, which is what a watch that interleaves
+    /// a delayed push looks like. Both travel sealed with the batch they join.
+    fn apply_scenario_push(&mut self, replies: &mut Vec<Message>) {
+        let Some(fault) = self.config.push_fault else {
+            return;
+        };
+        // A host answer (`01/10`, the `37/01` reply) is not a watch reply batch; a real watch does
+        // not start its push stream because the host answered one of its requests.
+        if replies.is_empty() {
+            return;
+        }
+        let push = Message::new(
+            PUSH_FAULT_PUSH.0,
+            PUSH_FAULT_PUSH.1,
+            INJECTED_PUSH_PAYLOAD.to_vec(),
+        );
+        match fault {
+            PushFault::BeforeReply => {
+                replies.insert(0, push);
+                self.injected_pushes_sent = self.injected_pushes_sent.saturating_add(1);
+            }
+            PushFault::NextBatch => self.pending_pushes.push(push),
+        }
+    }
 }
 
 /// Inserts `pushes` into `replies` at `index`, keeping the order of the existing messages.
@@ -1694,11 +1988,42 @@ fn is_auth_command(request: &Message) -> bool {
     request.service == crate::auth::SERVICE && AUTH_COMMANDS.contains(&request.command)
 }
 
+/// The authentication peer this connection plays.
+///
+/// Only `hichain-lite` selects the Lite peer; every other scenario keeps the classic peer, so the
+/// Fit 4 and MagicWatch 2 transcripts are unchanged.
+fn auth_peer(
+    config: &SimConfig,
+    link_parameters: crate::auth::LinkParametersReply,
+) -> Box<dyn EngineAuthPeer> {
+    if config.scenario == Scenario::HiChainLite {
+        return Box::new(HiChainLitePeer::new(
+            HiChainLiteConfig {
+                link_parameters,
+                device_status: 0x00,
+                pin: Pin::new(config.pin.clone()),
+                // A first bind needs `0x00` (the client then sends `01/0e`); a watch that already
+                // holds this host's credential reports `0x01`.
+                bond_status: u8::from(config.bonded),
+                bond_counter: 0x0000_0007,
+            },
+            SeededRandom::from_u64(config.seed),
+        ));
+    }
+    Box::new(HiChainClassicPeer::new(
+        peer_config(config, link_parameters),
+        SeededRandom::from_u64(config.seed),
+    ))
+}
+
 /// Auth peer configuration for one scenario.
-fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
+fn peer_config(
+    config: &SimConfig,
+    link_parameters: crate::auth::LinkParametersReply,
+) -> HiChainClassicConfig {
     let pinned = || Some(Pin::new(config.pin.clone()));
     let base = HiChainClassicConfig {
-        link_parameters: config.link_parameters,
+        link_parameters,
         pin: None,
         ..HiChainClassicConfig::default()
     };
@@ -1728,7 +2053,16 @@ fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
         | Scenario::PhoneBusy
         | Scenario::DropMidFile
         | Scenario::SlowLink
-        | Scenario::UnknownModel => HiChainClassicConfig {
+        | Scenario::UnknownModel
+        | Scenario::HiChainLite
+        | Scenario::DropAfterLinkParameters
+        | Scenario::DropMidHandshake
+        | Scenario::DropAfterFirstRead
+        | Scenario::TruncatedReply
+        | Scenario::DuplicatedReply
+        | Scenario::PushesBeforeReply
+        | Scenario::PushesNextBatch
+        | Scenario::SessionCut => HiChainClassicConfig {
             stored_auth_token: Some(config.stored_token),
             stored_token_is_verified: true,
             ..base

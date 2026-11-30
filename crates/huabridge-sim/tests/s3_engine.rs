@@ -21,7 +21,8 @@ use huabridge_proto::policy::{Area, Intent};
 use huabridge_proto::tlv::{Tlv, TlvField};
 use huabridge_sim::dataset::{KNOWN_SERVICES, TRU_SLEEP_DICT_ID};
 use huabridge_sim::engine::{
-    DEFAULT_PIN, MusicMetadataTiming, MusicStoredName, SimConfig, UploadPushPoint, Violation,
+    DEFAULT_PIN, LinkFault, MusicMetadataTiming, MusicStoredName, ReplyFault, SimConfig,
+    UploadPushPoint, Violation,
 };
 use huabridge_sim::scenario::UNKNOWN_MODEL_DEVICE_NAME;
 use huabridge_sim::transport::{
@@ -778,4 +779,129 @@ async fn discovery_lists_one_synthetic_fit4() {
     let unknown = SimDiscovery::for_scenario(Scenario::UnknownModel);
     let devices = unknown.paired_devices().await.expect("paired devices");
     assert_eq!(devices[0].name.as_deref(), Some(UNKNOWN_MODEL_DEVICE_NAME));
+}
+
+#[tokio::test]
+async fn a_byte_budget_drops_the_link_inside_the_first_request() {
+    let config =
+        SimConfig::for_scenario(Scenario::Default).with_link_fault(LinkFault::AfterBytes(10));
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    let error = client
+        .link_parameters()
+        .await
+        .expect_err("10 bytes cannot carry the link-parameters request");
+    assert!(
+        error == "link closed" || error.starts_with("write:"),
+        "unexpected error: {error}"
+    );
+    assert!(handle.is_closed());
+    assert!(handle.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_frame_budget_drops_the_link_after_answering_the_last_frame() {
+    let config =
+        SimConfig::for_scenario(Scenario::Default).with_link_fault(LinkFault::AfterFrames(1));
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    let link = client
+        .link_parameters()
+        .await
+        .expect("link parameters answered");
+    assert_eq!(link.support_type, 0x04);
+    assert!(handle.is_closed(), "the link ends after the first reply");
+    assert!(client.read_batch().await.is_err(), "nothing follows");
+}
+
+#[tokio::test]
+async fn the_truncated_reply_scenario_leaves_the_link_open_but_silent() {
+    let config = SimConfig::for_scenario(Scenario::TruncatedReply);
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    let request = Message::new(
+        0x01,
+        0x01,
+        Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]),
+    );
+    client.send_message(&request).await.expect("write request");
+    let wait = tokio::time::timeout(Duration::from_millis(50), client.read_batch()).await;
+    assert!(wait.is_err(), "the cut frame is never completed");
+    assert!(!handle.is_closed(), "a truncation is not a link close");
+    assert!(!client.closed);
+}
+
+#[tokio::test]
+async fn the_duplicate_reply_scenario_repeats_the_batch() {
+    let config = SimConfig::for_scenario(Scenario::DuplicatedReply);
+    let (transport, _handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    let request = Message::new(
+        0x01,
+        0x01,
+        Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]),
+    );
+    let first = client
+        .expect(&request, 0x01, 0x01)
+        .await
+        .expect("first reply");
+    let repeats: Vec<Message> = client
+        .take_extras()
+        .into_iter()
+        .filter(|message| message.service == 0x01 && message.command == 0x01)
+        .collect();
+    assert_eq!(repeats.len(), 1, "the whole batch is written twice");
+    assert_eq!(repeats[0].payload, first.payload);
+}
+
+#[tokio::test]
+async fn the_reply_fault_is_one_shot() {
+    let config = SimConfig::for_scenario(Scenario::Default).with_reply_fault(ReplyFault::Duplicate);
+    let (transport, _handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.link_parameters().await.expect("first reply");
+    let _ = client.take_extras();
+    // The second request is answered once.
+    let batch = client
+        .batch(&Message::new(
+            0x01,
+            0x16,
+            Tlv::encode(&[TlvField::new(0x01, Vec::new())]),
+        ))
+        .await
+        .expect("device status");
+    assert_eq!(
+        batch
+            .iter()
+            .filter(|message| message.service == 0x01 && message.command == 0x16)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_session_cut_scenario_refuses_the_command_after_twelve() {
+    let (mut client, handle) = reconnected(Scenario::SessionCut).await;
+    let payload = Tlv::encode(&[TlvField::new(0x01, KNOWN_SERVICES.to_vec())]);
+    for served in 0..12_u32 {
+        let replies = client
+            .encrypted(0x01, 0x02, payload.clone())
+            .await
+            .unwrap_or_else(|error| panic!("command {served}: {error}"));
+        assert_eq!(replies.len(), 1, "command {served} was refused early");
+    }
+    let replies = client
+        .encrypted(0x01, 0x02, payload)
+        .await
+        .expect("the cut reply still arrives");
+    let reply = replies
+        .iter()
+        .find(|message| message.service == 0x01 && message.command == 0x02)
+        .expect("the refused command keeps its service/command");
+    assert_eq!(
+        parse(reply).first(0x7f),
+        Some(&[0x00, 0x01, 0x86, 0xa4][..])
+    );
+    assert!(!handle.account_submitted());
+    assert!(handle.violations().is_empty());
 }

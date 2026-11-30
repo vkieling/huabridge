@@ -174,6 +174,71 @@ fn hello_open_write_data_and_close() {
     assert!(status.success(), "helper exit status: {status:?}");
 }
 
+/// Starts the helper with `args`, opens the virtual channel and returns the `01/01` support type.
+fn link_support_type(args: &[&str]) -> u8 {
+    let mut child = Command::new(BINARY)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn huabridge-sim-helper");
+    let mut stdin = child.stdin.take().expect("helper stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("helper stdout"));
+
+    let _ = next_event(&mut stdout);
+    send(
+        &mut stdin,
+        Request {
+            id: 1,
+            kind: RequestKind::Open {
+                address: "AA:BB:CC:DD:EE:FF".to_owned(),
+                uuid: protocol::HUAWEI_SERVICE_UUID.to_owned(),
+                channel: None,
+                timeout_ms: Some(5_000),
+            },
+        },
+    );
+    assert!(expect_result(&mut stdout, 1).ok);
+    let frames = encode(
+        &Message::new(
+            0x01,
+            0x01,
+            Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]),
+        ),
+        244,
+    )
+    .expect("encode link parameters");
+    send(
+        &mut stdin,
+        Request {
+            id: 2,
+            kind: RequestKind::Write {
+                bytes: protocol::Payload::new(frames.concat()),
+                timeout_ms: Some(5_000),
+            },
+        },
+    );
+    assert!(expect_result(&mut stdout, 2).ok);
+    let Event::Data(data) = next_event(&mut stdout) else {
+        panic!("expected a data event after the write result");
+    };
+    let messages = FrameDecoder::new()
+        .push(data.bytes.as_slice())
+        .expect("the reply is a frame");
+    let reply = Tlv::parse(&messages[0].payload).expect("link reply TLV");
+    let support = reply.first(0x07).expect("support type")[0];
+    drop(stdin);
+    let _ = child.wait();
+    support
+}
+
+#[test]
+fn the_hichain_lite_scenario_negotiates_support_type_two() {
+    assert_eq!(link_support_type(&["--scenario", "hichain-lite"]), 0x02);
+    assert_eq!(link_support_type(&["--scenario", "default"]), 0x04);
+}
+
 #[test]
 fn the_magicwatch2_model_is_selectable_and_advertises_support_type_one() {
     let mut child = Command::new(BINARY)

@@ -91,7 +91,12 @@ pub fn print_failure(error: &CliError, json: bool) {
 /// switch and are shared by every front end.
 #[must_use]
 pub fn usage() -> String {
-    String::from(
+    let scenarios = huabridge_sim::scenario::ALL
+        .iter()
+        .map(|scenario| scenario.name())
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
         "\
 HuaBridge — an unofficial desktop and CLI companion for Huawei watches
 
@@ -114,7 +119,7 @@ Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)
   --sim-files <dir>      serve the raw files of one samples/<run> directory
 
-  Scenarios: default first-bind resume-bind forgotten-step1 bad-proof phone-busy drop-mid-file slow-link unknown-model
+  Scenarios: {scenarios}
 
 probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.

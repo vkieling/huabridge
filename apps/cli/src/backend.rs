@@ -106,21 +106,16 @@ impl Backend {
     ///
     /// [`CliError::Usage`] naming the accepted scenarios.
     pub fn scenario_from_name(name: &str) -> Result<Scenario, CliError> {
-        match name {
-            "default" => Ok(Scenario::Default),
-            "first-bind" => Ok(Scenario::FirstBind),
-            "resume-bind" => Ok(Scenario::ResumeBind),
-            "forgotten-step1" => Ok(Scenario::ForgottenStep1),
-            "bad-proof" => Ok(Scenario::BadProof),
-            "phone-busy" => Ok(Scenario::PhoneBusy),
-            "drop-mid-file" => Ok(Scenario::DropMidFile),
-            "slow-link" => Ok(Scenario::SlowLink),
-            "unknown-model" => Ok(Scenario::UnknownModel),
-            other => Err(CliError::usage(format!(
-                "Unknown simulator scenario {other}; use default, first-bind, resume-bind, \
-                 forgotten-step1, bad-proof, phone-busy, drop-mid-file, slow-link or unknown-model"
-            ))),
-        }
+        Scenario::from_name(name).ok_or_else(|| {
+            let names: Vec<&str> = huabridge_sim::scenario::ALL
+                .iter()
+                .map(|scenario| scenario.name())
+                .collect();
+            CliError::usage(format!(
+                "Unknown simulator scenario {name}; use {}",
+                names.join(", ")
+            ))
+        })
     }
 
     /// The simulator backend the `--sim` switch selects.
