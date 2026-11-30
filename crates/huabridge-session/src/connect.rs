@@ -408,11 +408,30 @@ impl ConnectError {
             Self::Timeout { stage } => stage.is_before_session(),
             Self::Channel { stage, detail } => {
                 stage.is_before_session()
-                    && matches!(detail, ChannelError::Timeout | ChannelError::Closed)
+                    && match detail {
+                        ChannelError::Timeout | ChannelError::Closed => true,
+                        ChannelError::Transport(error) => transport_is_unreachable(error),
+                        _ => false,
+                    }
             }
             _ => false,
         }
     }
+}
+
+/// True when the transport failure is the "link was never usable" family.
+///
+/// A closed write (`Transport::write` after the watch vanished) is the same dead link as a read
+/// that returned end of stream; both must count towards the sync's consecutive-unreachable rule.
+const fn transport_is_unreachable(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::Timeout
+            | TransportError::Closed
+            | TransportError::Busy
+            | TransportError::SdpFailed(_)
+            | TransportError::Failed(_)
+    )
 }
 
 /// A B2 authentication flow failed.
@@ -995,7 +1014,7 @@ async fn connect_inner<T: Transport + 'static>(
         support_type,
         authentication_mode,
     };
-    let pairing_intent = choose_intent(&lifecycle, account, run.device_address, run.intent)?;
+    let pairing_intent = choose_intent(&lifecycle, account, run.device_address, run.intent, path)?;
     check_credential_state(
         &lifecycle,
         account,
@@ -1190,6 +1209,7 @@ fn choose_intent(
     account: &Account,
     device_address: Option<&str>,
     intent: SessionIntent,
+    path: AuthPath,
 ) -> Result<PairingIntent, ConnectError> {
     if lifecycle
         .verified_credential(account.id(), device_address)?
@@ -1202,7 +1222,10 @@ fn choose_intent(
             if lifecycle
                 .pending_credential(account.id(), device_address)?
                 .is_some()
+                && path == AuthPath::HiChain
             {
+                // Only classic HiChain has an op-1 token that op 2 can resume. A pending Lite
+                // credential is a bind that never reached its bond, so it restarts as a first bind.
                 Ok(PairingIntent::ResumeBind)
             } else {
                 Ok(PairingIntent::FirstBind)
@@ -1273,9 +1296,13 @@ fn check_credential_state(
             {
                 return Err(CredentialLifecycleError::CredentialAlreadyVerified.into());
             }
-            if lifecycle
-                .pending_credential(account_id, device_address)?
-                .is_some()
+            // A pending classic token is resumable and must not be replaced by a fresh bind. Lite
+            // registers a pending credential before its challenge too, but nothing can resume it
+            // after a drop, so a later pair starts over and replaces it (`apply_events`).
+            if path == AuthPath::HiChain
+                && lifecycle
+                    .pending_credential(account_id, device_address)?
+                    .is_some()
             {
                 return Err(CredentialLifecycleError::PendingCredentialExists.into());
             }
@@ -1484,6 +1511,16 @@ async fn authenticate_lite(context: AuthContext<'_>) -> Result<AuthOutcome, Conn
                 progress = flow.receive(&reply.payload).map_err(AuthError::from)?;
             }
             LiteProgress::Complete(authenticated) => {
+                if context.intent == PairingIntent::FirstBind {
+                    // The watch accepted the pending 16-byte credential in `01/0e`. That bond
+                    // acknowledgement is the Lite path's promotion proof; without it a later
+                    // connection would still see a pending record and could not reconnect.
+                    context.lifecycle.promote_pending(
+                        context.account_id,
+                        context.device_address,
+                        PromotionEvidence::HiChainLiteBondAccepted,
+                    )?;
+                }
                 return Ok(AuthOutcome {
                     session_key: authenticated.session_key,
                     encryption_counter: authenticated.encryption_counter,
@@ -1545,7 +1582,19 @@ fn apply_events(
     for event in events {
         match event {
             AuthEvent::PendingCredentialIssued(token) => {
-                lifecycle.begin_registration(&token, account_id, device_address, Some(&mode))?
+                match lifecycle.begin_registration(&token, account_id, device_address, Some(&mode))
+                {
+                    Ok(()) => {}
+                    // A Lite bind that never reached its bond left a pending record. It cannot be
+                    // resumed (there is no op-1 token to continue from), so the retry replaces it
+                    // with the fresh credential instead of being blocked for ever.
+                    Err(CredentialLifecycleError::PendingCredentialExists)
+                        if mode.path != AuthPath::HiChain =>
+                    {
+                        lifecycle.replace_pending(&token, account_id, device_address)?;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
             AuthEvent::PeerProofsVerified => {
                 lifecycle.promote_pending(

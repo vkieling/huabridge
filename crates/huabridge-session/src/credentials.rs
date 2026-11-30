@@ -181,12 +181,27 @@ pub enum CredentialLifecycleError {
 
 /// The proof that lets a pending credential become the verified one.
 ///
-/// Only the classic HiChain op-2
-/// exchange produces it, and only after both peer proofs verified.
+/// Classic HiChain produces it with the op-2 exchange. HiChain Lite has no op-1/op-2 pair: the
+/// client generates its 16-byte credential, saves it pending before the challenge, and the watch
+/// accepts it in the `01/0e` bond. That bond acknowledgement is the Lite equivalent, and the
+/// session key is the same credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromotionEvidence {
     /// The classic shared-HiChain bind exchange completed after both peer proofs were verified.
     ClassicHiChainBindProofsVerified,
+    /// The HiChain Lite watch accepted the pending 16-byte credential in the `01/0e` bond.
+    HiChainLiteBondAccepted,
+}
+
+impl PromotionEvidence {
+    /// The authentication path a record must have for this evidence to promote it.
+    #[must_use]
+    const fn path(self) -> AuthPath {
+        match self {
+            Self::ClassicHiChainBindProofsVerified => AuthPath::HiChain,
+            Self::HiChainLiteBondAccepted => AuthPath::HiChainLite,
+        }
+    }
 }
 
 /// The synthetic identity this host presents to the watch.
@@ -437,14 +452,15 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// Promotes the pending credential to the verified one and deletes the pending record.
     ///
-    /// Only called after
-    /// [`PromotionEvidence::ClassicHiChainBindProofsVerified`].
+    /// Called after [the evidence](PromotionEvidence) for the record's own authentication path:
+    /// classic HiChain's op-2 proofs, or the HiChain Lite bond acknowledgement.
     ///
     /// # Errors
     ///
     /// [`CredentialLifecycleError::NoPendingCredential`],
     /// [`CredentialLifecycleError::AccountMismatch`],
-    /// [`CredentialLifecycleError::PromotionEvidenceDoesNotMatchMode`] for a non-HiChain record,
+    /// [`CredentialLifecycleError::PromotionEvidenceDoesNotMatchMode`] when the evidence belongs
+    /// to another authentication path,
     /// [`CredentialLifecycleError::CredentialAlreadyVerified`], or a store failure.
     pub fn promote_pending(
         &self,
@@ -452,7 +468,6 @@ impl<'a> CredentialLifecycle<'a> {
         device_address: Option<&str>,
         evidence: PromotionEvidence,
     ) -> Result<AuthToken, CredentialLifecycleError> {
-        let _ = evidence;
         let Some(encoded) = self
             .store
             .read(CredentialSlot::PendingAuthCredential, device_address)?
@@ -461,7 +476,7 @@ impl<'a> CredentialLifecycle<'a> {
         };
         let record = decode_record(&encoded)?;
         self.check_account(&record, account_id)?;
-        if record.authentication_mode.map(|mode| mode.path) != Some(AuthPath::HiChain) {
+        if record.authentication_mode.map(|mode| mode.path) != Some(evidence.path()) {
             return Err(CredentialLifecycleError::PromotionEvidenceDoesNotMatchMode);
         }
         if let Some(encoded_verified) = self
@@ -1206,7 +1221,7 @@ mod tests {
     }
 
     #[test]
-    fn promotion_requires_a_hi_chain_record() {
+    fn promotion_evidence_must_match_the_authentication_path() {
         let store = MemoryStore::new();
         let lifecycle = CredentialLifecycle::new(&store);
         let lite = AuthenticationMode {
@@ -1214,13 +1229,9 @@ mod tests {
             support_type: 2,
             authentication_mode: 2,
         };
+        let token = AuthToken::new(vec![0x73; 16]);
         lifecycle
-            .begin_registration(
-                &AuthToken::new(vec![0x73; 32]),
-                ACCOUNT,
-                Some(ADDRESS),
-                Some(&lite),
-            )
+            .begin_registration(&token, ACCOUNT, Some(ADDRESS), Some(&lite))
             .expect("registration");
         assert_eq!(
             lifecycle
@@ -1237,6 +1248,23 @@ mod tests {
                 .verified_credential(ACCOUNT, Some(ADDRESS))
                 .expect("read")
                 .is_none()
+        );
+        // The bond acknowledgement is the Lite path's own evidence and promotes the record.
+        assert_eq!(
+            lifecycle
+                .promote_pending(
+                    ACCOUNT,
+                    Some(ADDRESS),
+                    PromotionEvidence::HiChainLiteBondAccepted
+                )
+                .expect("lite promotion"),
+            token
+        );
+        assert!(
+            lifecycle
+                .verified_credential(ACCOUNT, Some(ADDRESS))
+                .expect("read")
+                .is_some()
         );
     }
 

@@ -53,6 +53,15 @@ fn fit4_mode() -> AuthenticationMode {
     }
 }
 
+/// The HiChain Lite mode: support type 2, auth mode 2.
+fn lite_mode() -> AuthenticationMode {
+    AuthenticationMode {
+        path: AuthPath::HiChainLite,
+        support_type: 2,
+        authentication_mode: 2,
+    }
+}
+
 type RecordKey = (String, Option<String>);
 
 /// In-memory credential store, the stand-in for `FileCredentialStore` (the session must not depend
@@ -226,6 +235,13 @@ fn options(intent: SessionIntent) -> ConnectOptions<'static> {
     ConnectOptions::new(intent, clock())
         .with_device_address(SIM_ADDRESS)
         .with_timeout(Duration::from_secs(5))
+}
+
+/// The same options with a short per-request deadline, for faults that make the host wait.
+fn fast_options(intent: SessionIntent) -> ConnectOptions<'static> {
+    ConnectOptions::new(intent, clock())
+        .with_device_address(SIM_ADDRESS)
+        .with_timeout(Duration::from_millis(200))
 }
 
 /// The test's confirmed pair attempt, shared by `pair_recovering`'s two opens.
@@ -410,6 +426,118 @@ async fn first_bind_with_confirmation_uses_the_pin_and_promotes() {
             .expect("mode"),
         Some(fit4_mode())
     );
+    session.close().await;
+}
+
+#[tokio::test]
+async fn hichain_lite_first_bind_promotes_the_bonded_credential_and_reconnects() {
+    let store = MemoryStore::new();
+    let (transport, watch) = SimTransport::start(
+        SimConfig::for_scenario(Scenario::HiChainLite).with_intent(Intent::Pair),
+    )
+    .expect("start simulator");
+    let mut session = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Pair(BindConsent::Confirmed)),
+    )
+    .await
+    .expect("first Lite bind succeeds");
+
+    assert_eq!(session.pairing_intent_name(), "firstBind");
+    assert_eq!(session.authentication_path(), AuthPath::HiChainLite);
+    assert_eq!(session.support_type(), 0x02);
+    assert_eq!(session.authentication_mode(), 0x02);
+    assert_eq!(watch.state(), PeerState::Bound);
+    assert!(watch.violations().is_empty());
+
+    let lifecycle = CredentialLifecycle::new(&store);
+    // The Lite credential is the 16-byte value the client generated and the watch accepted in
+    // `01/0e`; it must be promoted, and nothing may remain pending.
+    let verified = lifecycle
+        .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+        .expect("verified")
+        .expect("a promoted credential");
+    assert_eq!(verified.len(), 16);
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending")
+            .is_none()
+    );
+    assert_eq!(
+        lifecycle
+            .verified_authentication_mode(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("mode"),
+        Some(lite_mode())
+    );
+    session.close().await;
+
+    // The same store reconnects: the natural second connection of a paired watch.
+    let (transport, watch) = SimTransport::start(
+        SimConfig::for_scenario(Scenario::HiChainLite)
+            .with_bonded(true)
+            .with_intent(Intent::Pair),
+    )
+    .expect("start simulator");
+    let mut session = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Pair(BindConsent::Confirmed)),
+    )
+    .await
+    .expect("Lite reconnect succeeds");
+    assert_eq!(session.pairing_intent_name(), "reconnect");
+    assert_eq!(session.authentication_path(), AuthPath::HiChainLite);
+    assert_eq!(watch.state(), PeerState::Bound);
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+#[tokio::test]
+async fn an_interrupted_lite_bind_is_replaced_instead_of_blocking_the_retry() {
+    let store = MemoryStore::new();
+    let lifecycle = CredentialLifecycle::new(&store);
+    // A first Lite bind that stopped after the pending credential was saved but before the bond.
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(vec![0x11; 16]),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&lite_mode()),
+        )
+        .expect("pending Lite record");
+
+    let (transport, watch) = SimTransport::start(
+        SimConfig::for_scenario(Scenario::HiChainLite).with_intent(Intent::Pair),
+    )
+    .expect("start simulator");
+    let mut session = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Pair(BindConsent::Confirmed)),
+    )
+    .await
+    .expect("the retry restarts the Lite bind");
+    assert_eq!(session.pairing_intent_name(), "firstBind");
+    let verified = lifecycle
+        .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+        .expect("verified")
+        .expect("the fresh credential is promoted");
+    assert_ne!(verified, AuthToken::new(vec![0x11; 16]));
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending")
+            .is_none()
+    );
+    assert_eq!(watch.state(), PeerState::Bound);
     session.close().await;
 }
 
@@ -769,6 +897,104 @@ async fn a_flood_of_pushes_during_authentication_stops_the_session_safely() {
             stage: ConnectStage::LinkParameters,
             detail: huabridge_session::channel::ChannelError::TooManyUnmatchedMessages,
         }
+    );
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_truncated_reply_reaches_the_request_deadline_instead_of_hanging() {
+    let (transport, watch) = simulator(Scenario::TruncatedReply, Intent::Fetch(Area::Capabilities));
+    let error = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        fast_options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect_err("the half frame is never completed");
+    assert_eq!(
+        error,
+        ConnectError::Timeout {
+            stage: ConnectStage::LinkParameters
+        }
+    );
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_duplicated_reply_stops_the_session_with_the_duplicate_error() {
+    let (transport, watch) =
+        simulator(Scenario::DuplicatedReply, Intent::Fetch(Area::Capabilities));
+    let error = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        fast_options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect_err("two copies of the awaited reply cannot be correlated");
+    assert_eq!(
+        error,
+        ConnectError::Channel {
+            stage: ConnectStage::LinkParameters,
+            detail: huabridge_session::channel::ChannelError::DuplicateResponse,
+        }
+    );
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_link_dropped_after_link_parameters_names_the_next_stage() {
+    let (transport, watch) = simulator(
+        Scenario::DropAfterLinkParameters,
+        Intent::Fetch(Area::Capabilities),
+    );
+    let error = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        fast_options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect_err("the link is gone before device status");
+    assert_eq!(
+        error,
+        ConnectError::Channel {
+            stage: ConnectStage::DeviceStatus,
+            detail: huabridge_session::channel::ChannelError::Transport(
+                huabridge_transport::TransportError::Closed
+            ),
+        }
+    );
+    assert!(error.is_unreachable());
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_link_dropped_mid_handshake_fails_at_authentication() {
+    let (transport, watch) = simulator(Scenario::DropMidHandshake, Intent::Pair);
+    let store = MemoryStore::new();
+    let error = huabridge_session::connect::connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        fast_options(SessionIntent::Pair(BindConsent::Confirmed)),
+    )
+    .await
+    .expect_err("700 bytes cannot finish the bind");
+    assert_eq!(error.stage(), ConnectStage::Authenticating);
+    assert!(error.is_unreachable(), "{error:?}");
+    // A partial bind must not leave a verified credential behind.
+    let lifecycle = CredentialLifecycle::new(&store);
+    assert!(
+        lifecycle
+            .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("verified")
+            .is_none()
     );
     assert!(watch.violations().is_empty());
 }

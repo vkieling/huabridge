@@ -422,9 +422,10 @@ end necessarily connects with when the name cannot be resolved.
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed
   (`docs/sim.md`, "Fit family"). `SimModel::MagicWatch2` plays the registry's plaintext Honor row:
   a fake `HONOR MagicWatch 2-` name, support type 1, classic HiChain, no envelope, no Fit 4 pushes
-  or quirks, and a 7-day capability-gated dataset (`docs/sim.md`, "Models"). `Scenario` still
-  controls faults only; `Scenario::UnknownModel` changes the product identity for any model, not
-  the protocol behaviour.
+  or quirks, and a 7-day capability-gated dataset (`docs/sim.md`, "Models"). `Scenario` controls
+  faults and one protocol choice: `Scenario::HiChainLite` negotiates support type 2 and selects the
+  Lite peer, and `Scenario::UnknownModel` changes the product identity for any model; the other
+  scenarios keep the model's protocol.
 - **UI strings naming the Watch Fit 4.** They are driven by the connected profile or generic now:
   `AppShell.tsx` uses `ConnectionSnapshot.model.displayName` for the brand scope and shows the
   support-tier / connection-limit notice; `WatchIdentity.tsx` and `lib/watch-art.ts` key the
@@ -500,7 +501,12 @@ pub struct SimContext {
 }
 pub enum SimModel { WatchFit4, Fit3, Fit4Pro, Fit5, Fit5Pro, MagicWatch2 }
 pub enum Scenario { Default, FirstBind, ResumeBind, BadProof, PhoneBusy, DropMidFile,
-                    SlowLink, UnknownModel }
+                    SlowLink, UnknownModel, HiChainLite, DropAfterLinkParameters,
+                    DropMidHandshake, DropAfterFirstRead, TruncatedReply, DuplicatedReply,
+                    PushesBeforeReply, PushesNextBatch, SessionCut }
+pub enum LinkFault { AfterBytes(usize), AfterFrames(u32), AfterStage(LinkStage) }
+pub enum ReplyFault { Truncate(usize), Duplicate }
+pub enum PushFault { BeforeReply, NextBatch }
 pub struct SimDataset;   // synthetic ground truth
 ```
 

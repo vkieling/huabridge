@@ -46,6 +46,24 @@ pub enum Scenario {
     SlowLink,
     /// The name matches no profile entry.
     UnknownModel,
+    /// A watch whose `01/33` negotiation selects the HiChain Lite exchange.
+    HiChainLite,
+    /// The link closes right after the `01/01` reply.
+    DropAfterLinkParameters,
+    /// The link closes 700 host bytes into the handshake.
+    DropMidHandshake,
+    /// The link closes after the first post-authentication command's reply.
+    DropAfterFirstRead,
+    /// The first reply batch is written with its last frame cut short and the link stays open.
+    TruncatedReply,
+    /// The first reply batch is written twice.
+    DuplicatedReply,
+    /// Every session reply batch carries an unsolicited push before the reply.
+    PushesBeforeReply,
+    /// Every session reply batch's unsolicited push arrives with the next batch instead.
+    PushesNextBatch,
+    /// The Fit 4 account cut after 12 served commands unless `1a/05` arrives.
+    SessionCut,
 }
 
 /// Synthetic dataset (`dataset.rs`).
@@ -175,18 +193,9 @@ mod tests {
     #[test]
     fn scenarios_cover_the_named_cases() {
         // The plan's scenario list, in order.
-        let scenarios = [
-            Scenario::Default,
-            Scenario::FirstBind,
-            Scenario::ResumeBind,
-            Scenario::ForgottenStep1,
-            Scenario::BadProof,
-            Scenario::PhoneBusy,
-            Scenario::DropMidFile,
-            Scenario::SlowLink,
-            Scenario::UnknownModel,
-        ];
-        assert_eq!(scenarios.len(), 9);
+        let scenarios = crate::scenario::ALL;
+        assert_eq!(scenarios.len(), 18);
+        assert_eq!(scenarios[0], Scenario::Default);
         assert_eq!(Scenario::default(), Scenario::Default);
     }
 }

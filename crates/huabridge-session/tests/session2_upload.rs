@@ -365,6 +365,54 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
 
 /// Batching changes only how the `28/06` frames of one round are written, never the bytes.
 ///
+/// The slow link chunks every write; the upload must still store the exact file.
+#[tokio::test]
+async fn an_upload_over_the_slow_link_keeps_every_byte() {
+    let file = track();
+    let metadata = metadata();
+    let config =
+        SimConfig::for_scenario(huabridge_sim::Scenario::SlowLink).with_intent(Intent::UploadMusic);
+    let (outcome, _, _, uploaded) = upload_with(
+        SimSessions::new(config),
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+    )
+    .await;
+    let outcome = outcome.expect("the upload finishes over a throttled link");
+    assert!(outcome.metadata_sent);
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_eq!(uploaded.bytes, file);
+    assert_eq!(uploaded.declared_size, file.len() as u32);
+}
+
+/// A push that precedes or follows the reply never becomes the upload reply.
+#[tokio::test]
+async fn an_upload_skips_pushes_ahead_of_or_behind_every_reply() {
+    let file = track();
+    let metadata = metadata();
+    for scenario in [
+        huabridge_sim::Scenario::PushesBeforeReply,
+        huabridge_sim::Scenario::PushesNextBatch,
+    ] {
+        let config = SimConfig::for_scenario(scenario).with_intent(Intent::UploadMusic);
+        let (outcome, _, _, uploaded) = upload_with(
+            SimSessions::new(config),
+            &UploadOptions::new(),
+            &file,
+            &metadata,
+        )
+        .await;
+        let outcome = outcome.expect("the upload finishes with pushes interleaved");
+        assert!(
+            outcome.metadata_sent,
+            "{scenario:?} lost the metadata answer"
+        );
+        let uploaded = uploaded.expect("the watch stored the track");
+        assert_eq!(uploaded.bytes, file, "{scenario:?} stored different bytes");
+    }
+}
+
 /// Both arms use the live Fit 4's round shape (935-byte sub-packets, eight per `28/05`), so a
 /// single concatenated transport write carries exactly the frames the sequential path sent one at
 /// a time. The watch must store the same file and the same SHA-256 either way.

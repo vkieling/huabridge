@@ -957,8 +957,16 @@ enum Attempt {
     Done(serde_json::Value, Option<Vec<WorkoutNumbers>>),
     /// The gate is not set.
     Skipped(String),
-    /// A resumable failure; the string is the error's short text and carries no wire bytes.
-    Retry(String),
+    /// A resumable failure; `message` is the error's short text and carries no wire bytes.
+    ///
+    /// `session_refused` distinguishes the watch's `0x000186A4` refusal from a link that stopped
+    /// answering: both reconnect, but only the refusal is the watch saying "no more commands".
+    Retry {
+        /// The error's short text (no payload bytes).
+        message: String,
+        /// True when the reason is the watch's own session-limit refusal.
+        session_refused: bool,
+    },
     /// The area failed.
     Failed(String),
     /// The area's link never opened; `fetch_areas` decides whether that ends the run.
@@ -1121,11 +1129,14 @@ async fn run_area<O: SessionOpener>(
                     timing,
                 };
             }
-            Attempt::Retry(reason) => {
+            Attempt::Retry {
+                message,
+                session_refused,
+            } => {
                 let completed = resume.completed();
                 if completed > last_completed {
                     progress.event(FetchEvent::Message(format!(
-                        "connection ended after {completed} items ({reason}); reconnecting to resume"
+                        "connection ended after {completed} items ({message}); reconnecting to resume"
                     )));
                     if !options.pause_between_areas.is_zero() {
                         let pause_started = Instant::now();
@@ -1137,18 +1148,28 @@ async fn run_area<O: SessionOpener>(
                 } else if stalled {
                     timing.outcome = TimingOutcome::Error;
                     timing.files = files_timing;
+                    // Name the cause the caller can act on: a refusal means the watch ended the
+                    // session, while a silent drop/timeout means the link itself went away. Both
+                    // stop here after one retry, but "refused" would be false for the second.
+                    let reason = if session_refused {
+                        "the watch refused further commands on a fresh session".to_owned()
+                    } else {
+                        format!("the watch stopped answering after a reconnect: {message}")
+                    };
                     return AreaRun {
-                        outcome: AreaOutcome::Error(
-                            "the watch refused further commands on a fresh session".to_owned(),
-                        ),
+                        outcome: AreaOutcome::Error(reason),
                         raw_files,
                         unreachable: false,
                         timing,
                     };
                 } else {
-                    progress.event(FetchEvent::Message(
-                        "the watch refused further commands; reconnecting for this area".to_owned(),
-                    ));
+                    progress.event(FetchEvent::Message(if session_refused {
+                        "the watch refused further commands; reconnecting for this area".to_owned()
+                    } else {
+                        format!(
+                            "the connection ended again ({message}); reconnecting for this area"
+                        )
+                    }));
                     stalled = true;
                 }
             }
@@ -1249,7 +1270,10 @@ async fn attempt_area<O: SessionOpener>(
     match result {
         Ok((value, numbers)) => Attempt::Done(value, numbers),
         Err(AreaError::Unsupported(reason)) => Attempt::Skipped(reason),
-        Err(error) if error.is_resumable() => Attempt::Retry(error.to_string()),
+        Err(error) if error.is_resumable() => Attempt::Retry {
+            message: error.to_string(),
+            session_refused: error.is_session_too_long(),
+        },
         Err(error) => Attempt::Failed(error.to_string()),
     }
 }

@@ -13,10 +13,11 @@ use std::time::Duration;
 use huabridge_transport::memory::MemoryLinkConfig;
 
 use crate::Scenario;
+use crate::auth::LinkParametersReply;
 use crate::dataset::SimDataset;
 
 /// Every scenario, in the order the plan lists them.
-pub const ALL: [Scenario; 9] = [
+pub const ALL: [Scenario; 18] = [
     Scenario::Default,
     Scenario::FirstBind,
     Scenario::ResumeBind,
@@ -26,6 +27,15 @@ pub const ALL: [Scenario; 9] = [
     Scenario::DropMidFile,
     Scenario::SlowLink,
     Scenario::UnknownModel,
+    Scenario::HiChainLite,
+    Scenario::DropAfterLinkParameters,
+    Scenario::DropMidHandshake,
+    Scenario::DropAfterFirstRead,
+    Scenario::TruncatedReply,
+    Scenario::DuplicatedReply,
+    Scenario::PushesBeforeReply,
+    Scenario::PushesNextBatch,
+    Scenario::SessionCut,
 ];
 
 /// Address every synthetic scenario reports. Obviously fake (privacy rules).
@@ -61,6 +71,15 @@ impl Scenario {
             Self::DropMidFile => "drop-mid-file",
             Self::SlowLink => "slow-link",
             Self::UnknownModel => "unknown-model",
+            Self::HiChainLite => "hichain-lite",
+            Self::DropAfterLinkParameters => "drop-after-link-parameters",
+            Self::DropMidHandshake => "drop-mid-handshake",
+            Self::DropAfterFirstRead => "drop-after-first-read",
+            Self::TruncatedReply => "truncated-reply",
+            Self::DuplicatedReply => "duplicated-reply",
+            Self::PushesBeforeReply => "pushes-before-reply",
+            Self::PushesNextBatch => "pushes-next-batch",
+            Self::SessionCut => "session-cut",
         }
     }
 
@@ -85,6 +104,23 @@ impl Scenario {
             Self::DropMidFile => "the link vanishes after half of the first file",
             Self::SlowLink => "every write arrives in 64-byte chunks with a delay",
             Self::UnknownModel => "a different device name and fewer capabilities",
+            Self::HiChainLite => {
+                "a HiChain Lite watch: PIN, 01/13 challenge, bond parameters and bond"
+            }
+            Self::DropAfterLinkParameters => {
+                "the link closes right after the link-parameters reply"
+            }
+            Self::DropMidHandshake => "the link closes 700 bytes into the handshake",
+            Self::DropAfterFirstRead => {
+                "the link closes after the first post-authentication command"
+            }
+            Self::TruncatedReply => "the first reply frame is cut short and the link stays open",
+            Self::DuplicatedReply => "the watch repeats its first reply",
+            Self::PushesBeforeReply => "an unsolicited push precedes every session reply",
+            Self::PushesNextBatch => "an unsolicited push arrives with the next reply batch",
+            Self::SessionCut => {
+                "the account-judgment cut (about 26 s) after 12 commands unless 1a/05 arrives"
+            }
         }
     }
 
@@ -116,6 +152,22 @@ impl Scenario {
         match self {
             Self::SlowLink => Some((SLOW_LINK_CHUNK, SLOW_LINK_DELAY)),
             _ => None,
+        }
+    }
+
+    /// Link-parameters reply this scenario negotiates.
+    ///
+    /// Only `hichain-lite` changes it: support type `0x02` makes the client send auth mode `0x02`
+    /// and dispatch the HiChain Lite peer (`docs/sim.md`, "HiChain Lite"). Every other scenario
+    /// keeps the model's own reply, so the Fit 4 fixtures stay unchanged.
+    #[must_use]
+    pub fn apply_to_link_parameters(self, reply: LinkParametersReply) -> LinkParametersReply {
+        match self {
+            Self::HiChainLite => LinkParametersReply {
+                support_type: 0x02,
+                ..reply
+            },
+            _ => reply,
         }
     }
 
@@ -171,6 +223,25 @@ mod tests {
             } else {
                 assert_eq!(config, MemoryLinkConfig::default());
                 assert_eq!(scenario.helper_chunks(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_hichain_lite_scenario_changes_the_link_reply() {
+        let base = LinkParametersReply::fit4();
+        assert_eq!(
+            Scenario::HiChainLite
+                .apply_to_link_parameters(base)
+                .support_type,
+            0x02
+        );
+        for scenario in ALL {
+            let reply = scenario.apply_to_link_parameters(base);
+            if scenario == Scenario::HiChainLite {
+                assert_eq!(reply.support_type, 0x02);
+            } else {
+                assert_eq!(reply, base, "{scenario:?} changed the link reply");
             }
         }
     }

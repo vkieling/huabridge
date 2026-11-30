@@ -23,8 +23,9 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 - **Authentication.** The HiChain classic peer (`auth/hichain_classic.rs`) with the Fit 4 quirks
   from `docs/fit4-connection-flow.md`: NUL-terminated JSON and a zeroed op-2 result request ID.
   The PIN is a fake six-digit value (`123456`); the stored `authToken` is 32 bytes of `0x5a`.
-  The legacy (`01/13`) and HiChain Lite peers exist and are replay-tested against the S1 fixtures,
-  but the engine selects the classic path for every model and every scenario.
+  The legacy (`01/13`) and HiChain Lite peers exist and are replay-tested against the S1 fixtures.
+  The engine selects the classic path for every model and every scenario except `hichain-lite`,
+  which selects the Lite peer (`01/2c`, `01/13`, `01/0f`, `01/0e`) and support type `0x02`.
 - **Transaction envelope.** On the Fit 4, once the peer has a session credential the engine opens
   an `EnvelopeCipher` with the negotiated support type (4, which always seals with AES-GCM) and
   answers every encrypted request with an encrypted reply; `01/07` and `01/08` refuse a plaintext
@@ -93,7 +94,8 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
   link-params or `01/33` trace exists in this workspace. The reference client's dispatch is what the choice
   rests on; the first live `diagnose --report` must confirm support type `1` and auth path
   `hiChain`. If the watch reports support type `2`, the same profile would take the HiChain Lite
-  branch, which the simulator still cannot reach through the engine (`docs/sim.md`, known gaps).
+  branch; `--scenario hichain-lite` reproduces that exchange, but it is a separate protocol
+  scenario and does not change the MagicWatch 2 model's support type.
 - **Plaintext transactions.** The engine never opens `EnvelopeCipher` for this model. Every area
   request and reply stays plaintext, and `01/07`/`01/08` are answered in the clear instead of
   returning `0x000186AA`. A sealed request arriving on a plaintext model is a client that ignored
@@ -167,8 +169,47 @@ Fit 4 because the reference client has no model-specific code for them:
 | `bad-proof` | The watch's first op-1 proof is corrupted; the client must stop before binding. |
 | `phone-busy` | The link never answers link parameters and closes on the first write. |
 | `drop-mid-file` | The link vanishes after about half of the first file's bytes. |
-| `slow-link` | Every write arrives in 64-byte chunks, 10 ms apart. |
+| `slow-link` | Every write arrives in 64-byte chunks, 10 ms apart (about 6.4 KB/s). |
 | `unknown-model` | Different name/model and fewer capabilities (workouts, music, three expanded bits). |
+| `hichain-lite` | A HiChain Lite watch: support type 2, PIN, `01/13` challenge, `01/0f`/`01/0e` bond. |
+| `drop-after-link-parameters` | The link closes right after the `01/01` reply. |
+| `drop-mid-handshake` | The link closes after 700 host bytes, inside the HiChain op-1 exchange. |
+| `drop-after-first-read` | The link closes after the first post-authentication command's reply. |
+| `truncated-reply` | The first reply batch is cut to 8 bytes and the link stays open (a deadline, not a close). |
+| `duplicated-reply` | The first reply batch is written twice, so the host must not accept the duplicate. |
+| `pushes-before-reply` | An unsolicited `37/02` precedes every session reply in the same batch. |
+| `pushes-next-batch` | That push is held until the next session reply batch instead. |
+| `session-cut` | The account-judgment cut after 12 served commands unless `1a/05` arrives. |
+
+The fault scenarios are deterministic: all of them are derived from the connection's own input
+bytes, never from a clock or the OS. `--seed` still controls the synthetic dataset, PIN IVs,
+nonces and envelope IVs. A scenario only changes the watch's behaviour; request/reply shapes stay
+documented, so the client follows the same path whether the virtual watch is healthy or faulty.
+
+`session-cut` models the live Fit 4's account judgment for a client that does **not** submit
+`1a/05` (for example `--no-submit-account` in a diagnostics run). It counts served
+post-authentication commands instead of the live ~26 s, exactly like
+`SimConfig::with_session_limit`, and a `1a/05` on the connection disarms it.
+
+### Config-driven faults
+
+Every scenario is a preset over the same options, which an in-process test can arm directly:
+
+| Option | Fault |
+|---|---|
+| `with_link_fault(LinkFault::AfterBytes(n))` | Deliver at most `n` host bytes, then close. The tail of the crossing write is lost, so a partial frame can reach the watch. |
+| `with_link_fault(LinkFault::AfterFrames(n))` | Reply to `n` decoded host messages, then close after the last reply. |
+| `with_link_fault(LinkFault::AfterStage(LinkStage::…))` | Reply to the first request of that stage (`LinkParameters`, `DeviceStatus`, `Negotiation`, `Authentication`, `Capabilities`, `Account`, `Session`), then close. |
+| `with_reply_fault(ReplyFault::Truncate(n))` | Write only `n` bytes of the first reply batch and stay open. |
+| `with_reply_fault(ReplyFault::Duplicate)` | Write the first reply batch twice. |
+| `with_push_fault(PushFault::BeforeReply)` | Put an unsolicited `37/02` at the front of every session reply batch. |
+| `with_push_fault(PushFault::NextBatch)` | Hold that push and prepend it to the next batch. |
+| `with_bonded(bool)` | HiChain Lite only: the watch already holds this host's 16-byte credential (`true` for a reconnect). |
+
+A scenario's preset never overrides an option the caller set, so a test can start from
+`hichain-lite` and tighten one fault. `SimWatch::new` applies the preset, which means the helper,
+the fixture export and an in-process test take the same path.
+
 
 In-process tests can also inject unsolicited `37/01` pushes into a music upload with
 `SimConfig::with_upload_pushes` (one `UploadPushPoint` per position: before the file-info ack,
@@ -188,6 +229,30 @@ shape: 935-byte `28/06` sub-packets and 7,480-byte `28/05` rounds (eight sub-pac
 with the next `28/05` only once the whole requested range is stored, which is what makes a round
 one batch on the host side. The default stays the synthetic 4,096-byte unit and request, so
 exported fixtures do not change.
+
+### HiChain Lite (`--scenario hichain-lite`)
+
+The scenario plays a watch that negotiates support type `0x02`; the `01/33` reply is tag `02 = 01`
+before a bind and `02` after one, so the client's selector dispatches `AuthPath::HiChainLite`. The
+engine then uses `auth/hichain_lite.rs`, not the classic peer:
+
+- first bind (`with_bonded(false)`, the default): `01/2c` PIN, `01/13` challenge, `01/0f` bond
+  parameters with status `0x00`, `01/0e` bond. The 16-byte credential the client generated is the
+  transaction key, and the support-type-2 envelope is AES-CBC;
+- reconnect (`with_bonded(true)`): the watch reports bond status `0x01`, and the same exchange runs
+  with the stored 16-byte credential. `LiteFlow` distinguishes the intent: a first bind refuses a
+  status-`0x01` watch and a reconnect refuses a status-`0x00` one, so the two configs cannot be
+  mixed up.
+
+The client promotes the pending Lite credential when the watch accepts it in `01/0e`
+(`PromotionEvidence::HiChainLiteBondAccepted`). That is the Lite counterpart of the classic op-2
+promotion: the bond acknowledgement is the only watch-side proof in that path, and the session key
+is the same credential. An interrupted Lite bind leaves a pending record; a later `pair` cannot
+resume it (there is no op-1 token), so it restarts and replaces that record instead of being blocked
+by `PendingCredentialExists`.
+
+The helper/CLI accept the scenario like any other. A second connection in a test is a new
+`SimConfig` with `with_bonded(true)` and the same credential store.
 
 ### Authentication pushes (`SimConfig::with_auth_pushes`)
 
@@ -224,7 +289,7 @@ no clock, so the live timer becomes a count of served post-authentication comman
   `SimWatch::account_submitted()` reports it;
 - `None` (the default) keeps the unlimited connection the exported fixtures describe, because the
   default scenario is also the fixture export and conformance path. Tests arm the model with
-  `with_session_limit`.
+  `with_session_limit`; `--scenario session-cut` is the same model with a 12-command window.
 
 `without_answer(service, command)` makes the virtual watch ignore one command, so a client step
 times out while the link stays usable; it models the Fit 4 ignoring a request it does not
@@ -265,7 +330,15 @@ end to end:
 cargo run -p huabridge-sim --bin huabridge-sim-helper -- --scenario default --seed 7
 cargo run -p huabridge-sim --bin huabridge-sim-helper -- --model magicwatch2
 cargo run -p huabridge-sim --bin huabridge-sim-helper -- --model fit4pro
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --scenario hichain-lite
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --scenario truncated-reply
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --scenario session-cut
 ```
+
+`--scenario session-cut` only shows the cut when the client does not submit `1a/05`; run the CLI's
+simulator mode with `--no-submit-account` (a diagnostics run) to reproduce it. `--scenario
+hichain-lite` is a first bind; a reconnect needs a watch that already holds the credential, which
+the helper does not model across `open` calls (see "Known gaps").
 
 It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `write` and `close`
 from the simulator. `open` returns MTU 244; `write` feeds the engine and returns its bytes as
@@ -343,6 +416,8 @@ the S1 fixtures already cover.
 
 - **Bluetooth-level behaviour is not modelled.** There is no RFCOMM, SDP, pairing confirmation,
   connection interval or packet loss; the helper reports an MTU and an RFCOMM channel as constants.
+  Packet loss and link drops are modelled as whole-message faults (`LinkFault`), not as corrupt or
+  reordered bytes inside a frame.
 - **The `1a/05` reply was never captured** (`docs/fit4-connection-flow.md`, open points). By
   default the simulator replies with an empty TLV body and appends the two documented pushes, and a
   client must keep reporting "received but unclassified". `SimConfig::with_account_reply` can serve
@@ -350,11 +425,15 @@ the S1 fixtures already cover.
   evidence run (`docs/evidence.md`) can prove it records a reply's tags and lengths end to end.
 - **Health values are synthetic.** Counts and ranges follow `docs/data/fit4-observed.md`, but no
   value is copied from the development watch.
-- **Only the HiChain classic path is reachable through the engine.** Legacy and Lite peers exist and
-  are fixture-tested, but no model or scenario selects them yet. The MagicWatch 2 deliberately uses
-  the support-type-1 classic branch; if a live watch turns out to be HiChain Lite, that gap blocks
-  it until the engine can select the Lite peer (and the credential lifecycle can promote a Lite
-  credential).
+- **HiChain Lite is reachable only through the `hichain-lite` scenario.** The legacy path
+  (`01/13` without a bond) still has no model or scenario that selects it; it is fixture-tested
+  only. The MagicWatch 2 deliberately uses the support-type-1 classic branch. A live watch that
+  turns out to be Lite can now be reproduced, but the Lite credential lifecycle is proven offline
+  only against the documented `01/0e` bond, not against a real watch.
+- **The Lite bond status is a config flag, not learned state.** A new connection plays
+  `with_bonded(false)` unless the test says otherwise, because the simulator has no watch-side bond
+  table across connections. The helper always starts a fresh engine per `open`, so a helper-driven
+  Lite sequence is a first bind each time.
 - **The simulator does not enforce client deadlines or retries.** It reacts to what it receives; the
   Swift/Rust session layers own timing. The responder-level command limit (4096 per connection) is
   enforced.
