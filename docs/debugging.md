@@ -91,6 +91,25 @@ capability discovery, as the reference client does. With `HUABRIDGE_TRACE=1` loo
 
   The trace includes every nearby device and its identifiers; keep it local.
 
+## Linux (unverified)
+
+There is no `.app` wrapper on Linux; build the CLI with `cargo build -p huabridge-fit` (or the
+release equivalent) and run it from the target directory. Live access needs a running `bluetoothd`
+and the D-Bus development headers at build time; [`linux.md`](linux.md) records the dependency and
+the verification still owed.
+
+- `doctor` prints `Platform: Linux`; `diagnose` has no `cachedHuaweiRFCOMMChannel`, because BlueZ
+  does not expose the SDP channel over D-Bus. A missing value there is expected.
+- `journalctl -u bluetooth -f` (or `journalctl -u bluetoothd -f`) is the Linux equivalent of the
+  macOS `log stream` in §4. `busctl tree org.bluez` shows adapters and devices without opening
+  anything; `bluetoothctl info AA:BB:CC:DD:EE:FF` shows the cached UUIDs.
+- Each open registers one RFCOMM client profile with BlueZ. If `busctl introspect org.bluez
+  /org/bluez` still lists a profile after an area closed, the transport did not drop its handle —
+  that is a bug, not a watch problem.
+- BlueZ error classes map to the same `TransportError` names as the helper; the table is in
+  [`linux.md`](linux.md#error-mapping). The raw D-Bus message is deliberately not printed because
+  it can contain the device address.
+
 ## Unreachable watch / Huawei Health holding the link
 
 The run fails every area with `transport timed out` and each area waits about 12 s (the desktop's

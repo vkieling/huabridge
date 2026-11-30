@@ -79,7 +79,9 @@ the Honor Watch 4, Watch 5, Watch 5 Pro and Watch 6 use the Honor UUID. The firs
 MagicWatch is an LE model, not a Classic one.
 
 The RFCOMM channel is not part of the registry: it comes from the SDP record at connect time (16
-on the development Watch Fit 4, see the connection-flow document).
+on the development Watch Fit 4, see the connection-flow document). macOS asks IOBluetooth for the
+cached record; Linux asks BlueZ to resolve it through a registered RFCOMM client profile, because
+the BlueZ D-Bus API does not expose the channel (see [`../linux.md`](../linux.md)).
 
 ## Authentication hints
 
