@@ -1,9 +1,8 @@
 /**
  * Deterministic synthetic data for every screen.
  *
- * Magnitudes follow `docs/data/fit4-observed.md` (7-day activity with plausible steps, HR 45–174,
- * SpO₂ 94–99, 43 workouts in 30 days, TruSleep dictionary stages 1–5, 19 watchfaces, battery in
- * the 90s).
+ * Magnitudes stay in plausible adult ranges: 7-day activity, HR 46–176, SpO₂ 95–99, a few
+ * weeks of workouts, TruSleep dictionary stages 1–5, 12 watchfaces, battery in the 70s.
  * Nothing here is a real reading: the account, the watch and the routes are invented.
  *
  * A `?mock=loading|empty|error|slow` query flag (before the hash, or inside it) puts every screen
@@ -325,7 +324,7 @@ const WORKOUT_PLAN: { date: IsoDate; kind: WorkoutKind; hour: number; minute: nu
       const minute = offset === 0 ? 12 : Math.round(between(0, 55));
       const distance =
         kind === "running"
-          ? roundFor(between(5.2, 21.3), 2)
+          ? roundFor(between(5.2, 18.4), 2)
           : kind === "cycling"
             ? roundFor(between(18, 46), 1)
             : kind === "walking"
@@ -932,7 +931,7 @@ const WATCH_SETTINGS: WatchSettingGroup[] = [
     description: "The face the watch marks as current.",
     rows: [
       { label: "Watchface", value: "Digital grid" },
-      { label: "Installed faces", value: "18 of 19 slots used" },
+      { label: "Installed faces", value: "11 of 12 slots used" },
       { label: "Screen", value: "408 × 480, 1.82 in" },
       { label: "Brightness", value: "Not readable from this watch" },
     ],
@@ -1149,18 +1148,18 @@ let mockMusic: MusicLibrary = {
 const DEVICE: DeviceInfo = {
   deviceId: "dev-fit4-01",
   productModel: "Watch Fit 4",
-  firmware: "20.0.0.58(C00M01)",
-  hardware: "FT4-A",
+  firmware: "SIM-1.0.0.1",
+  hardware: "SIM-HW-FIT4",
   packageName: "com.huawei.health.watch.fit4",
   region: "Europe",
   serialMasked: "FF:FF:FF:xx:xx:xx",
-  batteryPercent: 93,
+  batteryPercent: 76,
   charging: false,
   serviceCount: 27,
   watchfaces: [
     {
       name: "Digital grid",
-      fileName: "face_013.hwt",
+      fileName: "face_001.hwt",
       current: true,
       active: true,
       version: "2.10.5",
@@ -1294,7 +1293,7 @@ const CAPABILITIES: CapabilityReport = {
     { id: "files", label: "Files", gate: "07/16, 20/09, bit 106", status: "supported", note: "GPS and PDR parse; the stress file version is unparsed." },
     { id: "device", label: "Device information", gate: "service 0x01", status: "supported", note: "01/07 and 01/08 must be encrypted." },
     { id: "alarms", label: "Alarms", gate: "08/03", status: "supported", note: "Smart alarm is not advertised." },
-    { id: "watchfaces", label: "Watchfaces", gate: "27/01, 27/02", status: "supported", note: "19 installed, names read with 27/06." },
+    { id: "watchfaces", label: "Watchfaces", gate: "27/01, 27/02", status: "supported", note: "12 installed, names read with 27/06." },
     { id: "apps", label: "Apps", gate: "2A/03, 2A/06", status: "supported", note: "Two applications installed." },
     { id: "music", label: "Music", gate: "25/04, 25/05", status: "supported", note: "Nothing stored on the watch." },
     { id: "contacts", label: "Contacts", gate: "service 0x03", status: "not-supported", note: "0x03 is absent from the service list." },
@@ -2302,7 +2301,7 @@ const CONNECTION: ConnectionSnapshot = {
   deviceName: "Watch Fit 4",
   since: "2026-11-22T16:30:00+01:00",
   detail: "Bluetooth link",
-  batteryPercent: 93,
+  batteryPercent: 76,
   charging: false,
   pairing: "paired",
   lastSync: {
@@ -2515,7 +2514,7 @@ const DEVICES: DeviceSummary[] = [
     id: "dev-fit4-01",
     name: "Watch Fit 4",
     model: "Watch Fit 4",
-    firmware: "20.0.0.58",
+    firmware: "SIM-1.0.0.1",
     addressMasked: "AA:BB:CC:DD:EE:FF",
     pairing: "paired",
     lastSeen: "2026-11-22T16:38:00+01:00",
@@ -2533,7 +2532,7 @@ const DEVICES: DeviceSummary[] = [
     id: "dev-fit4-03",
     name: "Watch Fit 4 (re-paired with phone)",
     model: "Watch Fit 4",
-    firmware: "20.0.0.58",
+    firmware: "SIM-1.0.0.1",
     addressMasked: "22:33:44:55:66:77",
     pairing: "attention",
     lastSeen: "2026-11-19T08:10:00+01:00",
@@ -2871,7 +2870,7 @@ export const mockSource: DataSource = {
         stress: { avg: 22, max: 24, level: "low" },
         spo2: { avg: 97, min: 97, latest: 97 },
         sleep: null,
-        batteryPercent: 93,
+        batteryPercent: 76,
         lastSyncAt: "2026-11-22T16:30:00+01:00",
         hourly,
       };

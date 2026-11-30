@@ -207,7 +207,7 @@ fn every_summary_reply_matches_the_dataset() {
 }
 
 #[test]
-fn the_documented_long_run_reports_vo2max_near_51_8() {
+fn the_synthetic_long_run_reports_its_vo2max() {
     let dataset = dataset(51);
     let truth = dataset
         .workouts
@@ -223,13 +223,13 @@ fn the_documented_long_run_reports_vo2max_near_51_8() {
     )]);
     let reply = handle_single(&mut responder, &request_container(0x08, payload), &mut ctx);
     let summary = summary_from_reply(&reply.payload);
-    assert_eq!(summary.max_met, Some(969_101));
+    assert_eq!(summary.max_met, Some(LONG_RUN_MAX_MET));
     assert!(
-        (summary.vo2_max() - 51.76).abs() < 0.01,
+        (summary.vo2_max() - 43.75).abs() < 0.01,
         "VO2max {}",
         summary.vo2_max()
     );
-    assert!((truth.vo2_max_ml_kg_min() - 51.76).abs() < 0.01);
+    assert!((truth.vo2_max_ml_kg_min() - 43.75).abs() < 0.01);
 }
 
 #[test]

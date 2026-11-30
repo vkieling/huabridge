@@ -25,10 +25,9 @@ pub const ACTIVITY_DAYS: u32 = 30;
 
 /// Minutes covered by one `07/0B` record.
 ///
-/// 34 minutes gives 43 records per day (the last one holds the 12-minute remainder), close to the
-/// 303 records the development Fit 4 returned for 7 days (`docs/data/fit4-observed.md`) and well
-/// below the default `--max-records 2000`.
-pub const ACTIVITY_RECORD_MINUTES: usize = 34;
+/// 36 minutes gives 40 records per day (the last one holds the 24-minute remainder), a plausible
+/// page count that stays well below the default `--max-records 2000`.
+pub const ACTIVITY_RECORD_MINUTES: usize = 36;
 
 /// Minutes per day, used to date generated records.
 const MINUTES_PER_DAY: u32 = 24 * 60;
@@ -71,8 +70,8 @@ pub const SIM_PACKAGE_NAME: &str = "com.huawei.health";
 pub const SIM_REGION_CODE: u16 = 1;
 /// OTA signature length the observed watch reports.
 pub const SIM_OTA_SIGNATURE_LENGTH: u16 = 512;
-/// Battery percentage the observed watch reported (`docs/data/fit4-observed.md`).
-pub const SIM_BATTERY_PERCENT: u8 = 93;
+/// Synthetic battery percentage, deliberately not a reading from a real watch.
+pub const SIM_BATTERY_PERCENT: u8 = 76;
 
 /// Fake Bluetooth name of the virtual Honor MagicWatch 2.
 ///
@@ -161,16 +160,16 @@ pub const FIT5PRO_SERIAL_NUMBER: &str = "SIM0000000006";
 /// Battery percentage the virtual Watch Fit 5 Pro reports.
 pub const FIT5PRO_BATTERY_PERCENT: u8 = 84;
 
-/// `maxMET` of the 21.3 km run: `969101 × 3.5 ÷ 65536 = 51.76 ml/kg/min` (`docs/data/fit4-observed.md`).
-pub const LONG_RUN_MAX_MET: u32 = 969_101;
+/// `maxMET` of the synthetic long run: `819200 × 3.5 ÷ 65536 = 43.75 ml/kg/min`.
+pub const LONG_RUN_MAX_MET: u32 = 819_200;
 
 /// Dictionary id of the TruSleep `sequence_data` file (`docs/data/sleep.md`).
 pub const TRU_SLEEP_DICT_ID: u32 = 700_013;
 /// File type of the TruSleep `sequence_data` file (`docs/data/files.md`).
 pub const TRU_SLEEP_FILE_TYPE: u16 = 0x16;
 
-/// Number of stale TruSleep records the development watch held (`docs/data/fit4-observed.md`).
-pub const TRU_SLEEP_RECORD_COUNT: usize = 43;
+/// Number of stale TruSleep records in the synthetic file.
+pub const TRU_SLEEP_RECORD_COUNT: usize = 37;
 
 /// How many days before `now` the stale TruSleep records start.
 const TRU_SLEEP_AGE_DAYS: u32 = 200;
@@ -972,16 +971,15 @@ impl Builder {
         let hour = (timestamp % SECONDS_PER_DAY) / 3_600;
         let minute_of_day = (timestamp % SECONDS_PER_DAY) / 60;
         let sleeping = !(6..23).contains(&hour);
-        // A 20-minute hard interval every evening exercises the top of the observed HR range.
+        // A 20-minute hard interval every evening exercises the top of the synthetic HR range.
         let hard_interval = (18 * 60..18 * 60 + 20).contains(&minute_of_day);
 
         let (steps, heart_rate, base_calories) = if sleeping {
-            (0, 45 + self.between(0, 10), 950_u32)
+            (0, 46 + self.between(0, 10), 950_u32)
         } else if hard_interval {
             let heart_rate = if minute_of_day == 18 * 60 {
-                // One documented peak per day so the generator provably covers the top of the
-                // observed range (`docs/data/fit4-observed.md`).
-                174
+                // One peak per day so the generator provably covers the top of its own range.
+                176
             } else {
                 150 + self.between(0, 23)
             };
@@ -997,10 +995,10 @@ impl Builder {
         };
 
         let calories_millicalories = if minute_of_day == 18 * 60 {
-            // The observed 13 680 millicalories for a 12 km/h minute.
-            13_680
+            // The synthetic brisk-minute ceiling, in millicalories.
+            12_840
         } else {
-            (base_calories + steps * 55 + self.between(0, 300)).min(13_680)
+            (base_calories + steps * 55 + self.between(0, 300)).min(12_840)
         };
         let distance_meters = u16::try_from(steps * 7 / 10).unwrap_or(u16::MAX);
 
@@ -1009,8 +1007,8 @@ impl Builder {
             steps: u16::try_from(steps).unwrap_or(u16::MAX),
             calories_millicalories: u16::try_from(calories_millicalories).unwrap_or(u16::MAX),
             distance_meters,
-            heart_rate: u8::try_from(heart_rate.min(174)).unwrap_or(174),
-            spo2: u8::try_from(94 + self.between(0, 5)).unwrap_or(99),
+            heart_rate: u8::try_from(heart_rate.min(176)).unwrap_or(176),
+            spo2: u8::try_from(95 + self.between(0, 4)).unwrap_or(99),
             resting_heart_rate: u8::try_from(52 + self.between(0, 8)).unwrap_or(60),
         }
     }
@@ -1156,8 +1154,8 @@ impl Builder {
         let window_start = self.today_start() - ACTIVITY_DAYS * SECONDS_PER_DAY;
         let mut workouts = Vec::new();
 
-        for index in 0..43_u32 {
-            let day = index * ACTIVITY_DAYS / 43;
+        for index in 0..31_u32 {
+            let day = index * ACTIVITY_DAYS / 31;
             let day_start = window_start + day * SECONDS_PER_DAY;
             let start = day_start + self.between(6, 19) * 3_600 + self.between(0, 59) * 60;
             let kind_index = usize::try_from(index).unwrap_or(0) % WORKOUT_KINDS.len();
@@ -1238,26 +1236,26 @@ impl Builder {
         })
     }
 
-    /// The observed 21.3 km run: `maxMET = 969101`, i.e. VO₂max 51.76 ml/kg/min.
+    /// The synthetic long run: `maxMET = 819200`, i.e. VO₂max 43.75 ml/kg/min.
     fn long_run(&mut self, start: u32) -> WorkoutTruth {
-        let duration_seconds = 128 * 60;
-        let distance_meters = 21_300;
+        let duration_seconds = 112 * 60;
+        let distance_meters = 18_400;
         self.finish_workout(WorkoutParts {
             activity_type: 1,
             start,
             duration_seconds,
             distance_meters,
             steps: distance_meters * 125 / 100,
-            calories: 128 * 11,
-            min_heart_rate: 88,
-            max_heart_rate: 174,
-            workout_load: 142,
-            aerobic_effect_tenths: 41,
-            anaerobic_effect_tenths: 18,
+            calories: 112 * 11,
+            min_heart_rate: 86,
+            max_heart_rate: 172,
+            workout_load: 128,
+            aerobic_effect_tenths: 38,
+            anaerobic_effect_tenths: 15,
             max_met: LONG_RUN_MAX_MET,
-            recovery_time_minutes: 48,
-            elevation_gain_tenths: 1_250,
-            elevation_loss_tenths: 1_240,
+            recovery_time_minutes: 44,
+            elevation_gain_tenths: 980,
+            elevation_loss_tenths: 970,
             base_altitude_tenths: 420,
             pace_splits: true,
             spo2: true,
@@ -1493,10 +1491,10 @@ impl Builder {
     }
 
     fn gps_track(&mut self, start: u32, pages: usize, long_run: bool) -> Vec<GeoPointTruth> {
-        // The observed 21.3 km run produced 7 542 GPS points: one point per second over its
-        // 128 minutes. Other runs get a few hundred points at 5-second spacing.
+        // The synthetic long run gets one GPS point per second over its 112 minutes. Other runs
+        // get a few hundred points at 5-second spacing.
         let count = if long_run {
-            7_542
+            6_600
         } else {
             (240 + pages * 60 + usize::try_from(self.between(0, 120)).unwrap_or(0)).min(600)
         };

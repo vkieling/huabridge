@@ -22,8 +22,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 | `sleep` | Basic records over 30 days, but they are not sleep: the type codes are short daytime watch states, none starts in the small hours, and nearly all are under 30 minutes. The reference client names only 6/7 as sleep. The real nights are the sleep dictionary entries in `files`, all older entries |
 | `workouts` | A few weeks of workouts, `newSteps = true`. A recorded long run's `maxMET` maps to a plausible **VO₂max** for an adult |
 | `alarms` | 0 event alarms; smart alarm not advertised |
-| `watchfaces` | 19 installed faces plus display names |
-| `apps` | 2 applications; platform parameters present |
+| `watchfaces` | A dozen installed faces plus display names |
+| `apps` | A few applications; platform parameters present |
 | `music` | `frameCount = 0`, 0 tracks, 1 playlist: nothing stored on the watch |
 | `contacts` | unsupported (`0x03` absent) |
 | `files` | `sequence_data` is a small dictionary of older sleep entries; recent sleep is not in the dictionary. The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). A later 2026-11-22 run with a 30-day window was answered with `7F = 0x00023281` (the watch has no data for the window); the rejection is reported in `sleep` and the legacy fallback still runs. Stress file uses an unparsed version (3584). GPS and PDR tracks parse for one run |

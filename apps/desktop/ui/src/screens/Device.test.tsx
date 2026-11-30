@@ -37,12 +37,12 @@ const NOT_READ = "The capabilities read has not been made for this watch.";
 const DEVICE: DeviceInfo = {
   deviceId: "dev-fit4-01",
   productModel: "Watch Fit 4",
-  firmware: "20.0.0.58",
-  hardware: "FT4-A",
+  firmware: "SIM-1.0.0.1",
+  hardware: "SIM-HW-FIT4",
   packageName: "com.huawei.health.watch.fit4",
   region: "Europe",
   serialMasked: "FF:FF:FF:xx:xx:xx",
-  batteryPercent: 93,
+  batteryPercent: 76,
   charging: false,
   serviceCount: 7,
   watchfaces: [],
@@ -96,7 +96,7 @@ const CONNECTION: ConnectionSnapshot = {
   deviceName: "Watch Fit 4",
   since: "2026-11-22T16:30:00+01:00",
   detail: "Bluetooth link",
-  batteryPercent: 93,
+  batteryPercent: 76,
   charging: false,
   pairing: "paired",
   lastSync: null,
@@ -190,7 +190,7 @@ describe("Device Link panel", () => {
     });
 
     // The header reads the friendly product name, never the registry's capitals.
-    expect(markup).toContain("Watch Fit 4 · firmware 20.0.0.58");
+    expect(markup).toContain("Watch Fit 4 · firmware SIM-1.0.0.1");
     expect(markup).not.toContain("HUAWEI WATCH FIT 4 · firmware");
     expect(markup).toContain(">Pairing<");
     expect(markup).toContain(">Saved pairing<");
@@ -273,7 +273,7 @@ describe("Device Link panel", () => {
     expect(markup).not.toContain("progress-track");
     expect(markup).not.toContain("progress-fill");
     expect(markup).toContain("Battery");
-    expect(markup).toContain("93");
+    expect(markup).toContain("76");
     expect(markup).toContain("On battery");
   });
 
@@ -293,9 +293,9 @@ describe("Device Link panel", () => {
     const markup = await render();
     const fill = /class="battery-fill"[^>]*width="([\d.]+)"/.exec(markup);
 
-    expect(markup).toContain('data-battery-level="93"');
+    expect(markup).toContain('data-battery-level="76"');
     expect(markup).toContain('data-battery-charging="false"');
-    expect(fill?.[1]).toBe("11.2");
+    expect(fill?.[1]).toBe("9.1");
   });
 
   it("draws the outline alone when the level is unknown", async () => {

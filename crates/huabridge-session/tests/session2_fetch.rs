@@ -47,7 +47,8 @@ use huabridge_session::music_upload::{read_upload_capabilities, upload_problem};
 use huabridge_sim::areas::RESULT_NO_DATA;
 use huabridge_sim::areas::SESSION_COMMAND_LIMIT;
 use huabridge_sim::areas::other::{
-    MusicLibraryModel, MusicPageFault, MusicPlaylistModel, MusicTrackModel, WATCHFACE_COUNT,
+    APP_COUNT, MusicLibraryModel, MusicPageFault, MusicPlaylistModel, MusicTrackModel,
+    WATCHFACE_COUNT,
 };
 use huabridge_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
@@ -729,7 +730,7 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
         expected_sleep[0].periods[0].start
     );
 
-    // workouts: the observed long run's VO2max and every workout.
+    // workouts: the synthetic long run's VO2max and every workout.
     let workouts = area_json(&report, Area::Workouts);
     let expected_workouts: Vec<_> = truth
         .workouts
@@ -762,8 +763,8 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
         .as_f64()
         .expect("VO2max number");
     assert!(
-        (vo2 - 51.76).abs() < 0.01,
-        "VO2max should be 51.76, got {vo2}"
+        (vo2 - 43.75).abs() < 0.01,
+        "VO2max should be 43.75, got {vo2}"
     );
     assert_eq!(
         long_json["data"].as_array().map(Vec::len),
@@ -787,7 +788,7 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
         Some(WATCHFACE_COUNT)
     );
     let apps = area_json(&report, Area::Apps);
-    assert_eq!(apps["apps"].as_array().map(Vec::len), Some(2));
+    assert_eq!(apps["apps"].as_array().map(Vec::len), Some(APP_COUNT));
     assert_eq!(apps["parameters"]["osVersion"], "5.1");
     let music = area_json(&report, Area::Music);
     assert_eq!(music["frameCount"], 0);

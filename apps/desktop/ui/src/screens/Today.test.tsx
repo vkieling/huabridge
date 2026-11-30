@@ -348,7 +348,7 @@ describe("Today history", () => {
     const markup = await renderToday({ date: "2026-11-16" });
 
     expect(markup).toContain("Monday 16 November");
-    expect(markup).not.toContain("battery 93%");
+    expect(markup).not.toContain("battery 76%");
     expect(markup).not.toContain("so far");
     expect(markup).toContain("Seven days to Mon 16 Nov");
     expect(markup).toContain("Best day in the last 30 days:");
@@ -376,7 +376,7 @@ describe("Today history", () => {
     const fallback = { ...night!, date: "2026-11-15" };
     const markup = await renderToday({ day: { ...day, sleep: fallback } });
 
-    expect(markup).toContain("battery 93%");
+    expect(markup).toContain("battery 76%");
     expect(markup).toContain("(Sun 15 Nov)");
     expect(markup).toContain("Most recent recorded night (Sun 15 Nov).");
   });

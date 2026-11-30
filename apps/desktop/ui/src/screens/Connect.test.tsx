@@ -76,7 +76,7 @@ const THIRD: DeviceSummary = {
   id: "dev-third",
   name: "HUAWEI WATCH FIT 4 (phone again)",
   model: "HUAWEI WATCH FIT 4",
-  firmware: "20.0.0.58",
+  firmware: "SIM-1.0.0.1",
   addressMasked: "22:33:44:55:66:77",
   pairing: "attention",
   lastSeen: "2026-11-19T08:10:00+01:00",
