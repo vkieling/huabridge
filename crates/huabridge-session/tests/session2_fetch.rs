@@ -411,6 +411,10 @@ struct SimOpener {
     /// Opens these areas' links as the phone-busy watch (no answer, link dropped); other areas
     /// use the normal scenario.
     unreachable: Vec<Area>,
+    /// Plays this scenario for one area's first connection, then the normal scenario.
+    first_scenario: Option<(Area, Scenario)>,
+    /// A link fault armed on every connection, for a watch that always drops at one point.
+    link_fault: Option<huabridge_sim::engine::LinkFault>,
 }
 
 impl SimOpener {
@@ -428,6 +432,8 @@ impl SimOpener {
             submit_account: true,
             session_limit: None,
             unreachable: Vec::new(),
+            first_scenario: None,
+            link_fault: None,
         }
     }
 
@@ -478,13 +484,38 @@ impl SimOpener {
         self.unreachable.push(area);
         self
     }
+
+    /// Plays `scenario` on `area`'s first connection only, then the normal scenario.
+    fn faulting_first(mut self, area: Area, scenario: Scenario) -> Self {
+        self.first_scenario = Some((area, scenario));
+        self
+    }
+
+    /// Arms one link fault on every connection (see [`LinkFault`]).
+    fn with_link_fault(mut self, fault: huabridge_sim::engine::LinkFault) -> Self {
+        self.link_fault = Some(fault);
+        self
+    }
 }
 
 impl SessionOpener for SimOpener {
     async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
         let first_open = !self.opened.contains(&area);
+        let one_shot = if first_open {
+            self.first_scenario
+                .as_ref()
+                .filter(|(target, _)| *target == area)
+                .map(|(_, scenario)| *scenario)
+        } else {
+            None
+        };
+        if one_shot.is_some() {
+            self.first_scenario = None;
+        }
         let scenario = if self.unreachable.contains(&area) {
             Scenario::PhoneBusy
+        } else if let Some(scenario) = one_shot {
+            scenario
         } else if self.drop_first_files_link {
             if area == Area::Files && first_open {
                 Scenario::DropMidFile
@@ -497,6 +528,9 @@ impl SessionOpener for SimOpener {
         let mut config = SimConfig::for_scenario(scenario).with_intent(Intent::Fetch(area));
         if let Some(limit) = self.session_limit {
             config = config.with_session_limit(limit);
+        }
+        if let Some(fault) = self.link_fault {
+            config = config.with_link_fault(fault);
         }
         let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
         self.handles.push(watch);
@@ -883,6 +917,75 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
     )));
 }
 
+/// A push that precedes or follows the reply never becomes the reply, in any area.
+///
+/// The live Fit 4 interleaves `37/01`/`37/02` with session traffic, and the read batch is the only
+/// ordering guarantee the wire has. This runs every area against both placements: the reply the
+/// host waits for still arrives, every push is skipped and nothing reaches the watch's policy
+/// refusal.
+#[tokio::test]
+async fn fetch_all_skips_pushes_before_or_after_every_reply() {
+    for scenario in [Scenario::PushesBeforeReply, Scenario::PushesNextBatch] {
+        let mut opener = SimOpener::new(scenario);
+        let report = fetch_all(
+            &mut opener,
+            &options(window(2, 200)),
+            &mut huabridge_session::fetch::NullFetchProgress,
+        )
+        .await;
+        for area in FETCH_ORDER {
+            let outcome = report.area(area).expect("every area is reported");
+            assert!(
+                !matches!(outcome, AreaOutcome::Error(_)),
+                "{scenario:?} {area:?}: {outcome:?}"
+            );
+        }
+        assert_no_violations(&opener);
+        assert!(
+            opener
+                .handles
+                .iter()
+                .any(|handle| handle.injected_pushes_sent() > 0),
+            "{scenario:?} never put a push on the wire"
+        );
+    }
+}
+
+/// A link dropped after a reply, not inside a file, resumes the area on the next connection.
+#[tokio::test]
+async fn a_drop_after_the_first_read_resumes_the_area() {
+    let fetch_window = window(7, 2_000);
+    let opts = options(fetch_window);
+
+    let mut clean = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut clean,
+        &[Area::Activity],
+        &opts,
+        &mut huabridge_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let expected = area_json(&baseline, Area::Activity);
+
+    let mut dropped = SimOpener::new(Scenario::Default)
+        .faulting_first(Area::Activity, Scenario::DropAfterFirstRead);
+    let resumed = fetch_areas(
+        &mut dropped,
+        &[Area::Activity],
+        &opts,
+        &mut huabridge_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(
+        opened_for(&dropped, Area::Activity) >= 2,
+        "the drop must force one reconnect"
+    );
+    let actual = area_json(&resumed, Area::Activity);
+    assert_eq!(actual["records"], expected["records"]);
+    assert_eq!(actual["recordsTruncated"], false);
+    assert_no_violations(&dropped);
+}
+
 /// A link that drops once mid-file no longer fails the area.
 ///
 /// The Swift/RR behaviour lost the whole files area when the link vanished inside a transfer. With
@@ -1219,6 +1322,33 @@ async fn a_first_request_refusal_fails_after_one_retry() {
     assert_eq!(
         area_error(&report, Area::Activity),
         "the watch refused further commands on a fresh session"
+    );
+    assert_eq!(opened_for(&opener, Area::Activity), 2);
+    assert_no_violations(&opener);
+}
+
+/// Test 3b: a link that always drops is not described as a watch refusal.
+#[tokio::test]
+async fn a_link_that_always_drops_names_the_drop_not_a_refusal() {
+    let mut opener = SimOpener::new(Scenario::Default).with_link_fault(
+        huabridge_sim::engine::LinkFault::AfterStage(huabridge_sim::engine::LinkStage::Account),
+    );
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 2_000)),
+        &mut huabridge_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let error = area_error(&report, Area::Activity);
+    assert!(
+        error.starts_with("the watch stopped answering after a reconnect:"),
+        "the drop must name itself: {error}"
+    );
+    assert!(
+        !error.contains("refused"),
+        "a drop is not a refusal: {error}"
     );
     assert_eq!(opened_for(&opener, Area::Activity), 2);
     assert_no_violations(&opener);
