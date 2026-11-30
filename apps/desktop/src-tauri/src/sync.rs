@@ -1008,11 +1008,21 @@ fn files_covered_sources(value: &serde_json::Value, window: &FetchWindow) -> Vec
     }
     if value
         .get("workoutFiles")
-        .is_some_and(serde_json::Value::is_array)
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|files| files.iter().all(trajectory_file_complete))
     {
         sources.push(SOURCE_TRAJECTORIES);
     }
     sources
+}
+
+/// True when one `workoutFiles` entry stored its whole trajectory.
+///
+/// A `gpsError` or `pdrError` means the file was not consumed: the workout is still retried by the
+/// per-workout marker, but claiming window coverage here would narrow the listing past it on the
+/// next run (a failed GPS file is not proof that the requested window was read).
+fn trajectory_file_complete(file: &serde_json::Value) -> bool {
+    file.get("gpsError").is_none() && file.get("pdrError").is_none()
 }
 
 /// Records the coverage a successfully persisted area proves.
@@ -3144,6 +3154,22 @@ mod tests {
             covered_sources(Area::Files, &AreaOutcome::Ok(partial), &window),
             vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
             "a failed stress sub-read must not advance stress coverage"
+        );
+
+        // A workout trajectory that failed is not a consumed payload: a later incremental run must
+        // still list its workout, so the trajectory window may not advance.
+        let partial_trajectory = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "skipped": "20/09 auto stress is not advertised" },
+            "workoutFiles": [
+                { "workoutNumber": 7, "gpsError": "2C/04 timed out" },
+                { "workoutNumber": 8, "gps": { "points": [] }, "pdrError": "2C/01 no data" }
+            ]
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(partial_trajectory), &window),
+            vec![SOURCE_FILES_SLEEP],
+            "a partial trajectory must not advance the trajectory coverage"
         );
 
         let gated = serde_json::json!({
