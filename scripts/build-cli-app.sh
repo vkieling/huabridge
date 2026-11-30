@@ -31,14 +31,20 @@ if [ ! -x "$HELPER" ]; then
     exit 1
 fi
 
-APP="$ROOT/target/HuaBridge.app"
+TARGET="${CARGO_TARGET_DIR:-"$ROOT/target"}"
+case "$TARGET" in
+    /*) ;;
+    *) TARGET="$ROOT/$TARGET" ;;
+esac
+
+APP="$TARGET/HuaBridge.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
-cp "$ROOT/target/release/huabridge-fit" "$MACOS/huabridge-fit"
+cp "$TARGET/release/huabridge-fit" "$MACOS/huabridge-fit"
 cp "$HELPER" "$MACOS/huabridge-bt-helper"
 cp "$ROOT/apps/cli/Info.plist" "$CONTENTS/Info.plist"
 

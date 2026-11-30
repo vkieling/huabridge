@@ -593,6 +593,27 @@ fn pair_first_bind_reports_the_swift_keys_and_stores_the_credential() {
 }
 
 #[test]
+fn a_first_bind_credential_reconnects_on_the_following_read() {
+    let home = TempHome::new("pair-then-fetch");
+    let pair = command(&home)
+        .args(["pair", "--sim", "first-bind", "--confirm-same-account-pair"])
+        .output()
+        .expect("run pair");
+    assert!(pair.status.success(), "{pair:?}");
+
+    let output = command(&home)
+        .args(["fetch", "capabilities", "--sim", "default", "--json"])
+        .output()
+        .expect("run fetch");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    let services = value["capabilities"]["services"]
+        .as_array()
+        .expect("capability services");
+    assert!(!services.is_empty(), "{value}");
+}
+
+#[test]
 fn pair_reconnects_with_a_stored_credential() {
     let home = TempHome::new("pair-reconnect");
     home.seed_credential();

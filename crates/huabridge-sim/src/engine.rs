@@ -1705,6 +1705,10 @@ fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
     match config.scenario {
         Scenario::FirstBind => HiChainClassicConfig {
             pin: pinned(),
+            // The engine has no memory between processes. Issue the same fixed token the bound
+            // scenarios store, so `pair --sim first-bind` followed by a `--sim default` read
+            // reconnects exactly as a watch that kept the credential would.
+            issued_auth_token: Some(config.stored_token),
             ..base
         },
         Scenario::BadProof => HiChainClassicConfig {
