@@ -1,7 +1,8 @@
 /**
- * The About screen: identity, licence, source, no-affiliation and the bundled notices dialog.
+ * The About screen: identity, licence and links, the no-affiliation line and the bundled notices
+ * dialog.
  *
- * Static markup covers the page copy; a jsdom render opens the Radix dialog to prove the notices
+ * Static markup covers the page; a jsdom render opens the Radix dialog to prove the notices
  * document reaches a scrollable region. Both use cache seeds, so no mock latency is involved.
  */
 
@@ -15,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { AboutInfo } from "../data/types";
 import { keys } from "../lib/keys";
-import About, { ThirdPartyNoticesDialog } from "./About";
+import About, { DOCUMENTATION, ThirdPartyNoticesDialog } from "./About";
 
 const ABOUT: AboutInfo = {
   name: "HuaBridge",
@@ -63,9 +64,10 @@ describe("About HuaBridge", () => {
 
     expect(markup).toContain("About HuaBridge");
     expect(markup).toContain(ABOUT.tagline);
-    expect(markup).toContain("Version 0.1.0");
+    expect(markup).toContain("0.1.0");
     expect(markup).toContain("AGPL-3.0-or-later");
     expect(markup).toContain(`href="${ABOUT.sourceUrl}"`);
+    expect(markup).toContain(`href="${DOCUMENTATION}"`);
     expect(markup).toContain('rel="noopener noreferrer"');
   });
 
@@ -75,12 +77,12 @@ describe("About HuaBridge", () => {
     expect(markup).toContain(
       "Unofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts.",
     );
+    expect(markup).toContain("Protocol knowledge from");
     expect(markup).toContain("Gadgetbridge");
     expect(markup).toContain("codeberg.org/Freeyourgadget/Gadgetbridge");
-    expect(markup).toContain("AGPL-3.0-or-later");
   });
 
-  it("offers the third-party notices and explains where they ship", () => {
+  it("offers the third-party notices and names the bundled files", () => {
     const markup = renderPage();
 
     expect(markup).toContain("Third-party notices");
