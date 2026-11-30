@@ -206,6 +206,12 @@ The persistent secret is the **op-1 authToken**, never the op-2 session key. `pa
 
   The stale rule is deliberately narrow: **only** a classic HiChain `PeerProofRejected`, or a `PeerRefused` at protocol step 1, **and only while a verified credential is stored for this watch**. A verified credential always selects `Reconnect` (op 2), so a step-1 refusal in that state is the first op-2 step; a first bind has no verified credential and is never retried, and a refusal at a later step keeps its own error.
 
+**HiChain Lite** (`docs/sim.md`, `--scenario hichain-lite`) has no op-1/op-2 token pair. The client
+draws the 16-byte credential, saves it pending before the challenge, and promotes it when the watch
+accepts it in the `01/0e` bond; the session key is that same credential. A Lite bind interrupted
+before the bond cannot be resumed, so the next `pair` restarts and replaces the pending record. The
+`resumeBind` intent above is classic HiChain only.
+
 ## Open points
 
 - The `1a/05` reply has not been captured; three sends were each cut off by pushes before the ignore logic landed. The reply is logged without being interpreted, so even a received reply is reported as `receivedButUnclassified`.
