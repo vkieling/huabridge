@@ -161,7 +161,7 @@ Fit 4 because the reference client has no model-specific code for them:
 | `--scenario` | Behaviour |
 |---|---|
 | `default` | Bound watch; the client reconnects with the stored `authToken` (op 2). |
-| `first-bind` | Nothing stored: PIN fetch, op 1, then op 2. |
+| `first-bind` | Nothing stored: PIN fetch, op 1, then op 2. Issues the fixed `0x5a` test token, so a later `default` run reconnects with the credential the pairing command stored. |
 | `resume-bind` | A pending `authToken` only (op 1 finished, op 2 did not): op 2, then promotion. |
 | `forgotten-step1` | A bound watch that forgot this Mac: the first op-2 step is refused with `errorCode` -1 (live 2026-11-23), so a read reports a stale pairing and `pair` rebinds. |
 | `bad-proof` | The watch's first op-1 proof is corrupted; the client must stop before binding. |

@@ -76,6 +76,10 @@ pub struct HiChainClassicConfig {
     pub stored_auth_token: Option<[u8; 32]>,
     /// True when `stored_auth_token` is the verified credential rather than the pending one.
     pub stored_token_is_verified: bool,
+    /// Token op 1 issues instead of a random one. The engine pins this to `stored_token`, so an
+    /// unbound watch issues the same fixed credential the client stores and a later `default`
+    /// run reconnects without carrying state between processes.
+    pub issued_auth_token: Option<[u8; 32]>,
     /// Fault scenario: corrupt the first peer proof of op 1 (fixture `bad-peer-proof`).
     pub corrupt_first_peer_proof: bool,
     /// Fault scenario: refuse this op-2 `message` with `errorCode` `-1` (`forgotten-step1`).
@@ -100,6 +104,7 @@ impl Default for HiChainClassicConfig {
             pin: None,
             stored_auth_token: None,
             stored_token_is_verified: false,
+            issued_auth_token: None,
             corrupt_first_peer_proof: false,
             refuse_op2_message: None,
             op2_result_request_id: Op2ResultRequestId::Zero,
@@ -122,6 +127,10 @@ impl std::fmt::Debug for HiChainClassicConfig {
                 &self.stored_auth_token.as_ref().map(|_| "<redacted>"),
             )
             .field("stored_token_is_verified", &self.stored_token_is_verified)
+            .field(
+                "issued_auth_token",
+                &self.issued_auth_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("corrupt_first_peer_proof", &self.corrupt_first_peer_proof)
             .field("refuse_op2_message", &self.refuse_op2_message)
             .field("op2_result_request_id", &self.op2_result_request_id)
@@ -438,8 +447,14 @@ impl HiChainClassicPeer {
         let encrypted = hex_field(payload, "encData")?;
         let challenge = open_gcm(&session_key, &nonce, &encrypted, EXCHANGE_AAD)?;
 
-        let mut token = [0_u8; 32];
-        token.copy_from_slice(&random_bytes(&*self.random, 32)?);
+        let token = match self.config.issued_auth_token {
+            Some(token) => token,
+            None => {
+                let mut token = [0_u8; 32];
+                token.copy_from_slice(&random_bytes(&*self.random, 32)?);
+                token
+            }
+        };
         let response_nonce = random_bytes(&*self.random, 12)?;
         let encrypted_token = seal_gcm(&session_key, &response_nonce, &token, &challenge)?;
 
