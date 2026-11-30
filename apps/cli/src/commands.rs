@@ -44,26 +44,32 @@ pub const DEFAULT_SAMPLE_ROOT: &str = "samples";
 /// Default cap on indexed records (`HuaweiFetchOptions.maxRecords`).
 pub const DEFAULT_MAX_RECORDS: u64 = 2_000;
 
+/// Name of the live transport in `doctor` output.
+fn platform_label(sim: bool) -> &'static str {
+    if sim {
+        "simulator"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "linux") {
+        "Linux"
+    } else {
+        "unsupported"
+    }
+}
+
 /// `doctor`: platform and controller state, no connection.
 ///
-/// The simulator reports itself instead of a macOS controller.
+/// The simulator reports itself instead of a live Bluetooth controller.
 ///
 /// # Errors
 ///
-/// The helper spawn/diagnose failure on macOS.
+/// The platform spawn/diagnose failure on a live path.
 pub async fn doctor(backend: &Backend, json: bool) -> Result<(), CliError> {
     let (available, power_state) = backend.controller().await?;
     let mut result = Map::new();
     result.insert(
         "platform".to_owned(),
-        Value::String(
-            if backend.is_sim() {
-                "simulator"
-            } else {
-                "macOS"
-            }
-            .to_owned(),
-        ),
+        Value::String(platform_label(backend.is_sim()).to_owned()),
     );
     result.insert(
         "bluetoothControllerAvailable".to_owned(),
@@ -80,14 +86,7 @@ pub async fn doctor(backend: &Backend, json: bool) -> Result<(), CliError> {
     result.insert("authenticationAttempted".to_owned(), Value::Bool(false));
     result.insert("healthDataAccessed".to_owned(), Value::Bool(false));
     emit(&result, json, || {
-        println!(
-            "Platform: {}",
-            if backend.is_sim() {
-                "simulator"
-            } else {
-                "macOS"
-            }
-        );
+        println!("Platform: {}", platform_label(backend.is_sim()));
         println!(
             "Bluetooth controller: {}",
             if available {
@@ -108,7 +107,7 @@ pub async fn doctor(backend: &Backend, json: bool) -> Result<(), CliError> {
 ///
 /// # Errors
 ///
-/// The helper failure on macOS.
+/// The platform failure on a live path.
 pub async fn devices(backend: &Backend, json: bool) -> Result<(), CliError> {
     let devices = backend.paired_devices().await?;
     let list = device_values(&devices);
@@ -137,7 +136,7 @@ pub async fn devices(backend: &Backend, json: bool) -> Result<(), CliError> {
 ///
 /// # Errors
 ///
-/// The helper failure on macOS.
+/// The platform failure on a live path.
 pub async fn scan(backend: &Backend, timeout: Duration, json: bool) -> Result<(), CliError> {
     let devices = backend.scan(timeout).await?;
     let list = device_values(&devices);
@@ -224,7 +223,7 @@ pub async fn probe(
     verbose: bool,
 ) -> Result<(), CliError> {
     eprintln!(
-        "Safety: this sends one unencrypted link-parameters query only. No authentication, pairing API, reset, or sync command is used. macOS/watch may still request Bluetooth pairing as part of opening RFCOMM; cancel that prompt if it appears."
+        "Safety: this sends one unencrypted link-parameters query only. No authentication, pairing API, reset, or sync command is used. The OS or the watch may still request Bluetooth pairing as part of opening RFCOMM; cancel that prompt if it appears."
     );
     if verbose {
         eprintln!("Connecting…");
@@ -304,7 +303,7 @@ pub async fn probe(
     Ok(())
 }
 
-/// `diagnose`: what macOS already knows plus the stored-credential state.
+/// `diagnose`: what the OS already knows plus the stored-credential state.
 ///
 /// Like Swift, the plain result is
 /// always JSON; `--json` changes nothing there.
@@ -316,7 +315,7 @@ pub async fn probe(
 ///
 /// # Errors
 ///
-/// The helper failure on macOS, or a simulator policy violation while reading the report.
+/// The platform failure on a live path, or a simulator policy violation while reading the report.
 pub async fn diagnose(
     backend: &mut Backend,
     json: bool,
@@ -1447,7 +1446,7 @@ fn device_values(devices: &[huabridge_transport::DeviceRef]) -> Vec<Value> {
         .collect()
 }
 
-/// The watch name for output: the paired name when macOS knows it, else `Unknown device`.
+/// The watch name for output: the paired name when the platform knows it, else `Unknown device`.
 async fn resolved_device_name(backend: &Backend) -> String {
     if backend.is_sim() {
         return backend.device_name().to_owned();

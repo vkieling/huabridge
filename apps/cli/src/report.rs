@@ -101,7 +101,7 @@ pub struct SdpReport {
 /// Radio-free host state, copied from a whitelist of helper keys.
 #[derive(Debug, Clone)]
 pub struct HostReport {
-    /// The macOS privacy (TCC) grant.
+    /// The OS privacy grant (TCC on macOS; `notApplicable` on Linux).
     pub bluetooth_authorization: Option<String>,
     /// IOBluetooth's view: the watch is paired.
     pub paired: Option<bool>,

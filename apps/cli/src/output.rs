@@ -120,7 +120,7 @@ probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.
 The Huawei user ID is read from HUABRIDGE_USER_ID (environment, else the nearest .env, else the app's ~/.config/huabridge/account.json); it is only shown masked.
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
-diagnose reads only state macOS already has. HUABRIDGE_TRACE=1 prints a redacted wire trace.
+diagnose reads only Bluetooth state the OS already has. HUABRIDGE_TRACE=1 prints a redacted wire trace.
 diagnose --report also queries SDP and, with a verified credential, reads capabilities and product
 versions on one read-only session; it never binds. Its output is safe to paste into an issue.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.

@@ -21,6 +21,13 @@ serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# BlueZ D-Bus discovery + kernel RFCOMM sockets. `bluetoothd` is needed for paired/scan/SDP;
+# `rfcomm` alone opens a channel when its number is known. See docs/linux.md.
+bluer = { version = "0.17.4", default-features = false, features = ["bluetoothd", "rfcomm"] }
+# `Stream` is polled directly in the SDP/profile path; bluer already depends on this crate.
+futures-core = "0.3.32"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 huabridge-test-fixtures.workspace = true
