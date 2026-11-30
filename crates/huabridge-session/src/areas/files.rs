@@ -47,7 +47,7 @@ use super::{AreaError, ConnectionBudget, ReaderOptions, epoch_seconds, iso};
 use crate::areas::device::setting_related;
 use crate::channel::{ChannelError, EncryptedRequest};
 use crate::connect::AuthenticatedSession;
-use crate::fetch::{FetchEvent, FetchProgressSink, FetchWindow};
+use crate::fetch::{FetchEvent, FetchProgressSink, FetchWindow, NullFetchProgress};
 
 /// Timeout the Swift downloader applies to `2C/01` and `2C/03` (`timeout: 12`).
 const INIT_TIMEOUT: Duration = Duration::from_secs(12);
@@ -1031,7 +1031,7 @@ async fn read_dictionary_sleep(
 /// `sequence_data` init with `7f = 0x00023281` on 2026-11-22 (`docs/data/fit4-observed.md`). A
 /// session refusal (`0x000186A4`) is resumable, is returned before this check, and must stay a
 /// reconnect rather than a fallback.
-fn is_empty_dictionary(error: &AreaError) -> bool {
+pub(crate) fn is_empty_dictionary(error: &AreaError) -> bool {
     match error {
         AreaError::Transfer(FileTransferError::NoData) => true,
         AreaError::Transfer(FileTransferError::Incomplete { received, .. }) => *received == 0,
@@ -1277,13 +1277,55 @@ async fn read_workout_files(
 }
 
 /// One connection's file transfers.
-struct Transfer<'a> {
+///
+/// `pub(crate)` since the diagnostic evidence reader (`crate::evidence`) reuses the exact
+/// `2C`/`0A` state machine instead of duplicating a second download path.
+pub(crate) struct Transfer<'a> {
     session: &'a mut AuthenticatedSession,
     since: u32,
     until: u32,
     stats: TransferStats,
     /// False when the ledger is disabled: skip the per-block `Instant` captures.
     timing_enabled: bool,
+}
+
+impl<'a> Transfer<'a> {
+    /// A transfer for the diagnostic evidence reader: no timing ledger, no progress events.
+    pub(crate) fn for_evidence(
+        session: &'a mut AuthenticatedSession,
+        since: u32,
+        until: u32,
+    ) -> Self {
+        Self {
+            session,
+            since,
+            until,
+            stats: TransferStats::default(),
+            timing_enabled: false,
+        }
+    }
+
+    /// One new-sync file, without progress events.
+    pub(crate) async fn download_quiet(
+        &mut self,
+        name: &str,
+        file_type: FileType,
+        dictionary_id: u32,
+    ) -> Result<Vec<u8>, AreaError> {
+        let mut progress = NullFetchProgress;
+        self.download(name, file_type, dictionary_id, &mut progress)
+            .await
+    }
+
+    /// One old-sync file list, without progress events.
+    pub(crate) async fn download_legacy_quiet(
+        &mut self,
+        file_type: FileType,
+        kind: LegacyFileKind,
+    ) -> Result<Vec<(String, Vec<u8>)>, AreaError> {
+        let mut progress = NullFetchProgress;
+        self.download_legacy(file_type, kind, &mut progress).await
+    }
 }
 
 impl Transfer<'_> {

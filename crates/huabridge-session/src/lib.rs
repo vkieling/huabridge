@@ -10,6 +10,7 @@ pub mod channel;
 pub mod clock;
 pub mod connect;
 pub mod credentials;
+pub mod evidence;
 pub mod fetch;
 pub mod music_manage;
 pub mod music_upload;
