@@ -1101,6 +1101,19 @@ fn masked_account(id: &str) -> String {
     )
 }
 
+/// The absolute `.env` path the CLI prints.
+///
+/// The CLI builds it from `current_dir`, which on Windows has no verbatim `\\?\` prefix, while
+/// `canonicalize` adds one. Strip it so the comparison tests the path, not the prefix.
+fn printed_path(path: &std::path::Path) -> String {
+    let text = std::fs::canonicalize(path)
+        .expect("canonical path")
+        .display()
+        .to_string();
+    text.strip_prefix("\\\\?\\")
+        .map_or(text.clone(), str::to_owned)
+}
+
 #[test]
 fn account_status_with_an_existing_dotenv_is_byte_identical() {
     let home = TempHome::new("account-dotenv");
@@ -1123,13 +1136,12 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
         .output()
         .expect("run account status");
     assert!(output.status.success(), "{output:?}");
-    let resolved_env = std::fs::canonicalize(&env_file).expect("canonical .env");
     assert_eq!(
         stdout_text(&output),
         format!(
             "Huawei account ID: {} (from {})\n",
             masked_account(ACCOUNT),
-            resolved_env.display()
+            printed_path(&env_file)
         )
     );
 
@@ -1144,7 +1156,7 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
         keys(&value),
         vec!["configured", "maskedAccountID", "source"]
     );
-    assert_eq!(value["source"], resolved_env.display().to_string());
+    assert_eq!(value["source"], printed_path(&env_file));
 }
 
 #[test]
