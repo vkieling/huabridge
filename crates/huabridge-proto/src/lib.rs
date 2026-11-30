@@ -11,6 +11,7 @@ pub mod codec;
 pub mod crc;
 pub mod crypto;
 pub mod error;
+pub mod evidence;
 pub mod frame;
 pub mod message;
 pub mod parsers;
