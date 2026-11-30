@@ -1093,6 +1093,10 @@ button {
   margin: var(--space-section) 0;
 }
 
+.startup-notice {
+  margin-bottom: var(--space-section);
+}
+
 .freshness {
   display: flex;
   align-items: center;

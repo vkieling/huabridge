@@ -24,7 +24,7 @@ export function StartupNotice({
   const notice = startupNotice(startup, hasWatch);
   if (!notice) return null;
   return (
-    <div className={`notice notice-${notice.tone}`} role="status">
+    <div className={`notice notice-${notice.tone} startup-notice`} role="status">
       <div>
         <strong>{notice.title}.</strong> {notice.message}
         <div className="inline" style={{ marginTop: 10 }}>
