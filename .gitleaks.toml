@@ -1,0 +1,27 @@
+# Gitleaks configuration for the documented fake values used by the offline fixtures and tests.
+# Real credentials never belong in the tree; the allowlists below are limited to the exact fake
+# field names and literal values the project documents.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic cryptographic fixture vectors: hex test data, not credentials."
+paths = ['''^fixtures/(crypto|auth)/[^/]+\.json$''']
+regexTarget = "line"
+regexes = ['''(?i)"(?:keyHex|secretHex|secretKeyHex|firstKeyHex|finalCredentialHex)"\s*:\s*"[0-9a-f]{16,}"''']
+
+[[allowlists]]
+description = "Documented fake Bluetooth addresses (AA:BB:CC:DD:EE:FF and FF:FF:FF:xx:xx:xx)."
+regexTarget = "line"
+regexes = ['''AA:BB:CC:DD:EE:FF|FF:FF:FF:[0-9A-Fa-fx]{2}:[0-9A-Fa-fx]{2}:[0-9A-Fa-fx]{2}''']
+
+[[allowlists]]
+description = "Documented fake Huawei account ids."
+regexTarget = "line"
+regexes = ['''\b(?:12345678901234567890|98765432109876543210)\b''']
+
+[[allowlists]]
+description = "Synthetic 5a5a/a5a5 replay, token and credential vectors."
+regexTarget = "line"
+regexes = ['''(?i)\b(?:5a){16,}\b|\b(?:a5){16,}\b''']
