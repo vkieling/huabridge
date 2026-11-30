@@ -11,6 +11,12 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`architecture.md`](architecture.md) | Crate graph, contract types and the global code rules. |
 | [`history/README.md`](history/README.md) | The port's phases and lanes, and the historical records below. |
 
+## Project site
+
+| Document | What it covers |
+|---|---|
+| [`site/index.html`](../site/index.html) | The public landing page, deployed to <https://vkieling.github.io/huabridge/> by `.github/workflows/pages.yml`. |
+
 ## Connection, protocol and simulator
 
 | Document | What it covers |

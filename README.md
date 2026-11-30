@@ -293,6 +293,7 @@ The project used to be called `HuaweiFitCLI`; the rename is automatic and non-de
 - [`SECURITY.md`](SECURITY.md) — private vulnerability reporting and what never belongs in a report.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — the community rules.
 - [`docs/README.md`](docs/README.md) — the full documentation index.
+- [Landing page](https://vkieling.github.io/huabridge/) — the public tour, screenshots and build steps.
 - [`docs/history/README.md`](docs/history/README.md) — how the Rust port was organised.
 
 ## License
