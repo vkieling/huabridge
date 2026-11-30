@@ -52,6 +52,12 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`desktop-music.md`](desktop-music.md) | The Music screen and transfer queue: source registry, Pocket Casts, YouTube & Music, Spotify, Apple Music, watch limits, and the live verification procedure. |
 | [`desktop.md`](desktop.md) | Cross-screen desktop behaviour: colour, link drag and drop, route map tiles, startup restore, sync selection and incremental sync. |
 
+## Releasing
+
+| Document | What it covers |
+|---|---|
+| [`releasing.md`](releasing.md) | Packaging the CLI and desktop bundles, and signing and notarizing a future release. |
+
 ## History
 
 | Document | What it covers |

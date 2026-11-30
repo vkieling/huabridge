@@ -102,12 +102,18 @@ cargo build -p huabridge-desktop
 `scripts/check.sh` runs every offline gate: formatting, clippy with `-D warnings`, all Rust tests,
 `swift test` in `macos/`, and the UI install/build/lint/test. It never connects to a watch.
 
-Try the whole CLI without a watch:
+Try the whole CLI without a watch. The simulator only needs an obviously fake account id and no
+watch credential of its own:
 
 ```sh
-cargo run -p huabridge-fit -- fetch all --sim default --json
+export HUABRIDGE_USER_ID=12345678901234567890
 cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
+cargo run -p huabridge-fit -- fetch all --sim default --json
 ```
+
+Pairing writes a simulator credential to `~/.config/huabridge`; point `XDG_CONFIG_HOME` at a
+throwaway directory if you want to keep your real configuration untouched. `fetch` writes the run
+under `samples/`, which is git-ignored.
 
 ## Desktop app
 
