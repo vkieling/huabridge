@@ -426,7 +426,7 @@ pub fn read_account_file_at(path: &Path) -> Result<Option<Account>, AccountError
 /// Writes the app's account setting to its default location, replacing any previous value.
 ///
 /// Creates `~/.config/huabridge` with mode 0700 and the file with 0600, then moves it into place
-/// atomically.
+/// (atomically on Unix).
 ///
 /// # Errors
 ///
@@ -475,7 +475,7 @@ pub fn save_account_to(path: &Path, account: &Account) -> Result<(), AccountErro
         });
     }
     set_mode(&temporary, 0o600);
-    if let Err(error) = fs::rename(&temporary, path) {
+    if let Err(error) = replace_file(&temporary, path) {
         let _ = fs::remove_file(&temporary);
         return Err(AccountError::File {
             path: path.display().to_string(),
@@ -484,6 +484,20 @@ pub fn save_account_to(path: &Path, account: &Account) -> Result<(), AccountErro
     }
     set_mode(path, 0o600);
     Ok(())
+}
+
+/// Moves `staged` over `target`, replacing an existing file.
+///
+/// `fs::rename` replaces the destination on Unix but refuses an existing one on Windows, where
+/// saving the account a second time would otherwise fail.
+fn replace_file(staged: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    match fs::remove_file(target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(staged, target)
 }
 
 /// Removes the app's account setting from its default location.
@@ -802,6 +816,23 @@ mod tests {
         assert!(clear_account_file_at(&file).expect("clear"));
         assert!(!clear_account_file_at(&file).expect("clear twice"));
         assert!(read_account_file_at(&file).expect("read missing").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saving_the_app_file_replaces_the_previous_value() {
+        let root = temp_dir("replace");
+        let file = root.join("config/account.json");
+        save_account_to(&file, &Account::new("1234567890123").expect("valid")).expect("first save");
+        save_account_to(&file, &Account::new("9876543210987").expect("valid"))
+            .expect("second save");
+        assert_eq!(
+            read_account_file_at(&file)
+                .expect("read")
+                .expect("value")
+                .id(),
+            "9876543210987"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
