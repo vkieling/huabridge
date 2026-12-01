@@ -48,6 +48,10 @@ scripts/build-cli-app.sh
 target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
 ```
 
+On the wire `fetch` stays read-only: the only packets it originates are the replies the watch asks
+for — `2C/06` (or `0A/06`) file-complete and the P2P `cmd 3` acknowledgement — plus the account
+submission. Files are fetched last; afterwards the owner confirms Huawei Health still reconnects.
+
 Options:
 
 | Option | Meaning |
