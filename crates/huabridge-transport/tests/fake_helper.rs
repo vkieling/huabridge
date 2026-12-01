@@ -82,9 +82,26 @@ fn helper_script(flags: &[&str]) -> (tempfile::TempDir, PathBuf) {
     (directory, path)
 }
 
+/// Spawns the script, retrying Linux `ETXTBSY`: a parallel test that forks while the script is
+/// still open for writing briefly holds that write handle in its child until the child execs.
+async fn spawn_script(path: &Path, options: SpawnOptions) -> Result<SwiftHelper, TransportError> {
+    let mut attempts = 0;
+    loop {
+        match SwiftHelper::spawn_with(path, options.clone()).await {
+            Err(TransportError::Failed(message))
+                if message.contains("Text file busy") && attempts < 20 =>
+            {
+                attempts += 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
 async fn spawn(flags: &[&str]) -> (tempfile::TempDir, SwiftHelper) {
     let (directory, path) = helper_script(flags);
-    let helper = SwiftHelper::spawn_with(&path, options())
+    let helper = spawn_script(&path, options())
         .await
         .expect("fake helper starts");
     (directory, helper)
@@ -274,14 +291,14 @@ async fn a_remote_close_ends_the_transport_reads() {
 #[tokio::test]
 async fn a_missing_hello_times_out() {
     let (_directory, path) = helper_script(&["--no-hello"]);
-    let result = SwiftHelper::spawn_with(&path, short_options()).await;
+    let result = spawn_script(&path, short_options()).await;
     assert!(matches!(result, Err(TransportError::Timeout)));
 }
 
 #[tokio::test]
 async fn a_wrong_protocol_version_is_rejected() {
     let (_directory, path) = helper_script(&["--version", "2"]);
-    let result = SwiftHelper::spawn_with(&path, options()).await;
+    let result = spawn_script(&path, options()).await;
     match result {
         Err(TransportError::Unsupported(message)) => assert!(message.contains('2')),
         Err(other) => panic!("expected an unsupported version error, got {other:?}"),
