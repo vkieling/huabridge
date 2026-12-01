@@ -311,11 +311,6 @@ export default function AccountSettingsPanel() {
                   ? errorMessage(status.error)
                   : `${accountSummary(status.data)}${status.data.masked ? ` · ${status.data.masked}` : ""}`}
             </div>
-            {current && current.pairingsAffected > 0 ? (
-              <div className="settings-field-hint" style={{ marginTop: 4 }}>
-                {ACCOUNT_CONFIRMATION}
-              </div>
-            ) : null}
           </div>
           <Pill tone={current?.configured ? "accent" : "neutral"}>
             {current ? accountSourceLabel(current) : "Reading…"}
