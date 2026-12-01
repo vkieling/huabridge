@@ -9,6 +9,8 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | Document | What it covers |
 |---|---|
 | [`architecture.md`](architecture.md) | Crate graph, contract types and the global code rules. |
+| [`building.md`](building.md) | Host tools, building the CLI wrapper and the desktop bundle, and the offline gate. |
+| [`cli.md`](cli.md) | The `huabridge-fit` commands, the simulator, and the data areas `fetch` reads. |
 | [`history/README.md`](history/README.md) | The port's phases and lanes, and the historical records below. |
 
 ## Project site

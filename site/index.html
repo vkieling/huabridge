@@ -274,10 +274,6 @@
             <dt>Linux</dt>
             <dd>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator (<code>--sim</code>). Live Bluetooth is not implemented yet.</dd>
           </div>
-          <div data-reveal>
-            <dt>Windows</dt>
-            <dd>The Rust workspace and <code>huabridge-fit</code> are expected to build and run against the simulator. There is no Bluetooth transport and this platform is not in CI.</dd>
-          </div>
         </dl>
       </div>
     </section>
@@ -402,7 +398,8 @@ target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></
           </div>
         </div>
         <nav class="build-links" aria-label="Further reading" data-reveal>
-          <a href="https://github.com/vkieling/huabridge/blob/main/README.md">README: install, build and command line</a>
+          <a href="https://github.com/vkieling/huabridge/blob/main/docs/building.md">Building: host tools, CLI and desktop bundles</a>
+          <a href="https://github.com/vkieling/huabridge/blob/main/docs/cli.md">CLI: commands, simulator and data areas</a>
           <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">CONTRIBUTING: the offline gate and live-watch rules</a>
           <a href="https://github.com/vkieling/huabridge/tree/main/docs">Documentation: protocol, data and the simulator</a>
         </nav>
@@ -435,8 +432,8 @@ target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></
             <p>Yes. The CLI's <code>--sim</code> flag replaces the watch with the in-process simulator, with scenarios for a first bind, a busy phone, a dropped file and more. The desktop app's demo mode shows the same screens on synthetic data.</p>
           </details>
           <details>
-            <summary>What about Linux and Windows?</summary>
-            <p>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator on Linux; live Bluetooth is not implemented yet. On Windows they are expected to build and run against the simulator, but there is no Bluetooth transport and Windows is not in CI. The desktop app is macOS-only today.</p>
+            <summary>What about Linux?</summary>
+            <p>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator on Linux; live Bluetooth is not implemented yet. The desktop app is macOS-only today.</p>
           </details>
           <details>
             <summary>What license is it under?</summary>
