@@ -62,7 +62,7 @@ jobs:
       - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
         run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
       - name: "Tests (desktop shell excluded: it is macOS-only for now)"
-        run: cargo test --workspace --exclude huabridge-desktop
+        run: cargo test --workspace --exclude huabridge-desktop --no-fail-fast
       - name: Simulator smoke run
         run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
 
@@ -83,7 +83,7 @@ jobs:
       - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
         run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
       - name: "Tests (desktop shell excluded: it is macOS-only for now)"
-        run: cargo test --workspace --exclude huabridge-desktop
+        run: cargo test --workspace --exclude huabridge-desktop --no-fail-fast
       - name: Simulator smoke run
         run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
 

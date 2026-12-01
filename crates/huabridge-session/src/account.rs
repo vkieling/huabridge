@@ -731,7 +731,7 @@ mod tests {
         let resolved = resolve_from(&[], &child).expect("dotenv value");
         assert_eq!(resolved.account.id(), "555");
         assert_eq!(resolved.source.kind(), AccountSourceKind::DotEnv);
-        assert!(resolved.source_label().ends_with("/.env"));
+        assert!(std::path::Path::new(&resolved.source_label()).ends_with(".env"));
         let _ = fs::remove_dir_all(&root);
     }
 
