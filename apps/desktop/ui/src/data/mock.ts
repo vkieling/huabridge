@@ -160,6 +160,15 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+/** The link's host, or "" when it is not a URL. */
+function linkHost(url: string): string {
+  try {
+    return new URL(url.trim()).hostname;
+  } catch {
+    return "";
+  }
+}
+
 function isoAt(date: IsoDate, hour: number, minute = 0): IsoInstant {
   const safeHour = ((hour % 24) + 24) % 24;
   return `${date}T${pad(safeHour)}:${pad(minute)}:00+01:00`;
@@ -3502,7 +3511,7 @@ export const mockSource: DataSource = {
 
   async spotifyResolve(url, onProgress) {
     failIfAsked("The Spotify link");
-    if (!url.includes("open.spotify.com")) {
+    if (linkHost(url) !== "open.spotify.com") {
       throw new MockDataError("Paste a public Spotify playlist, album or track link.");
     }
     if (mockSpotifyView === "missing") {
@@ -3640,7 +3649,7 @@ export const mockSource: DataSource = {
 
   async appleMusicResolve(url, onProgress) {
     failIfAsked("The Apple Music link");
-    if (!url.includes("music.apple.com")) {
+    if (linkHost(url) !== "music.apple.com") {
       throw new MockDataError("Paste a public Apple Music playlist or album link.");
     }
     if (mockAppleMusicView === "missing") {

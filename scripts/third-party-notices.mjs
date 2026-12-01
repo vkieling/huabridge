@@ -68,7 +68,7 @@ function textFileLines(file) {
 }
 
 function markdownCell(value) {
-    return value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+    return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 }
 
 function fence(text) {
