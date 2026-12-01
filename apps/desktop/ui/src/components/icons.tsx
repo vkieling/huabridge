@@ -256,14 +256,27 @@ export function IconArrowRight(props: IconProps) {
   );
 }
 
-/** The product mark: a tall rounded display inside its case, drawn as two strokes. */
+/** The product mark: the round watch, its strap stubs and pushers, and the yellow ring and dot. */
 export function BrandMark() {
   return (
-    <svg width="30" height="30" viewBox="0 0 30 30" fill="none" aria-hidden focusable="false">
-      <rect x="9.5" y="4" width="11" height="22" rx="4" stroke="currentColor" strokeWidth="1.6" />
-      <rect x="12" y="7.5" width="6" height="9" rx="2" fill="currentColor" opacity="0.16" />
-      <path d="M12 20.5h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="15" cy="10.5" r="1.4" fill="var(--chart-1)" />
+    <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden focusable="false">
+      <rect x="12.5" y="0.7" width="7" height="8.4" rx="2.2" fill="currentColor" />
+      <rect x="12.5" y="22.9" width="7" height="8.4" rx="2.2" fill="currentColor" />
+      <g transform="rotate(-30 25.1 11.2)">
+        <rect x="23.9" y="8.8" width="2.1" height="4.8" rx="1" fill="currentColor" />
+      </g>
+      <g transform="rotate(30 25.1 20.8)">
+        <rect x="23.9" y="18.4" width="2.1" height="4.8" rx="1" fill="currentColor" />
+      </g>
+      <circle cx="16" cy="16" r="9.5" fill="currentColor" />
+      <circle cx="16" cy="16" r="7.7" fill="var(--brand-dial)" />
+      <path
+        d="M16 10.8A5.2 5.2 0 1 1 10.9 14.1"
+        stroke="var(--brand-ring)"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <circle cx="16" cy="16" r="1.3" fill="var(--brand-ring)" />
     </svg>
   );
 }

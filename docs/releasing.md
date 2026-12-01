@@ -84,6 +84,24 @@ the environment; none of it belongs in `tauri.conf.json` or a committed file.
 The CLI bundle (`scripts/build-cli-app.sh`) stays ad-hoc signed; distributing it separately would
 need the same Developer ID and notarization steps applied to `target/HuaBridge.app`.
 
+## Icons and branding
+
+`branding/icon.svg` is the source of truth for the app icon: an off-white tile, an ink-green watch
+and a yellow ring with a centre dot. `branding/mark.svg` is the tile-free version used by the desktop
+sidebar and the site header, where the case takes `currentColor` so it reads in both themes.
+
+The files under `apps/desktop/src-tauri/icons/` are generated, not hand-edited. Render the SVG to a
+1024×1024 PNG with transparent corners, then let the Tauri CLI in `apps/desktop/ui` produce the set:
+
+```sh
+(cd apps/desktop/src-tauri && ../ui/node_modules/.bin/tauri icon path/to/icon-1024.png)
+```
+
+`tauri.conf.json` lists the six files the bundles use (`32x32.png`, `64x64.png`, `128x128.png`,
+`128x128@2x.png`, `icon.icns`, `icon.ico`); the macOS app icon is `icons/icon.icns` and Tauri ships
+it inside `HuaBridge.app`. The CLI bundle carries no icon. The landing page uses `site/favicon.svg`
+plus the 32px and 180px PNGs, which are small renders of the same mark.
+
 ## Versioning
 
 The Tauri version in `apps/desktop/src-tauri/tauri.conf.json`, the workspace `version` in

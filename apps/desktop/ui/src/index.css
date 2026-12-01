@@ -34,6 +34,11 @@
   --accent-ink: #0f4c5b;
   --accent-soft: #e8f1f2;
 
+  /* Brand mark: the app icon's dark dial and yellow ring. Fixed in both themes; the case and
+     straps drawn around them take currentColor. */
+  --brand-dial: #0a1d15;
+  --brand-ring: #f0cf07;
+
   --chart-1: #1b6c80;
   --chart-1-80: #4a8c9b;
   --chart-1-60: #79aab5;
