@@ -9,7 +9,10 @@
 
 [advisories]
 # Keep this section small: `cargo deny check advisories` is the opt-in, network-using check.
-ignore = []
+ignore = [
+  # Unmaintained notice, not a vulnerability; no successor release. Revisit when migrating to `time`.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known vulnerability" },
+]
 
 [licenses]
 # Every expression declared by a locked dependency, as listed in THIRD_PARTY_NOTICES.md.
