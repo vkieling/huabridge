@@ -28,20 +28,21 @@ upstream attribution.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/assets/shots/workouts-dark.webp">
-    <img src="site/assets/shots/workouts-light.webp" width="280"
+    <img src="site/assets/shots/workouts-light.webp" width="425"
       alt="The Workouts screen: a weekly overview with running, walking and cycling totals, and a sessions table with distance, time, pace and heart rate.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/assets/shots/sleep-dark.webp">
-    <img src="site/assets/shots/sleep-light.webp" width="280"
+    <img src="site/assets/shots/sleep-light.webp" width="425"
       alt="The Sleep screen: the night list with scores, and a stage chart showing light, REM and deep periods.">
   </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/assets/shots/music-dark.webp">
-    <img src="site/assets/shots/music-light.webp" width="280"
-      alt="The Music screen: watch storage and accepted formats, playlists, and the tracks stored on the watch.">
-  </picture>
 </p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/assets/shots/music-dark.webp">
+  <img src="site/assets/shots/music-light.webp" width="860"
+    alt="The Music screen: watch storage and accepted formats, playlists, and the tracks stored on the watch.">
+</picture>
 
 <sub>Today, Workouts, Sleep and Music from the desktop app's demo mode. All screenshots use synthetic data.</sub>
 
