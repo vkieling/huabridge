@@ -34,32 +34,19 @@ const DEMO_MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "magicwatch2", label: "MagicWatch 2" },
 ];
 
-const DEMO_MODEL_LABELS: Record<string, string> = {
-  "watch-fit-4": "Watch Fit 4",
-  fit3: "Watch Fit 3",
-  fit4pro: "Watch Fit 4 Pro",
-  fit5: "Watch Fit 5",
-  fit5pro: "Watch Fit 5 Pro",
-  magicwatch2: "MagicWatch 2",
-};
-
 export default function AppSettings() {
   const { choice, setTheme } = useTheme();
   const [prefs, setPrefs] = usePrefs();
 
   return (
     <>
-      <PageHeader
-        title="App settings"
-        subtitle="Preferences stored on this machine. These controls work without a watch."
-      />
+      <PageHeader title="App settings" subtitle="Stored on this machine. Works without a watch." />
 
-      <Panel title="Appearance" note="How this app looks on this machine. Stored locally.">
+      <Panel title="Appearance">
         <div className="settings-panel settings-panel-flat">
           <div className="settings-field">
             <div>
               <div className="settings-field-label">Theme</div>
-              <div className="settings-field-hint">Light, dark, or follow the system setting.</div>
             </div>
             <Segmented label="Theme" value={choice} options={THEME_OPTIONS} onChange={setTheme} />
           </div>
@@ -85,9 +72,8 @@ export default function AppSettings() {
               <div>
                 <div className="settings-field-label">Load map tiles</div>
                 <div className="settings-field-hint" id="map-tiles-note">
-                  On by default. While tiles are on, opening a route map sends the map areas you
-                  view to the tile provider, which reveals where you were. The GPS track itself
-                  stays on this machine. Turn this off and the route is still drawn from the track.
+                  On by default. While on, the map areas you view go to the tile provider, which
+                  reveals where you were; your GPS track stays on this machine.
                 </div>
               </div>
               <Switch
@@ -112,9 +98,7 @@ export default function AppSettings() {
               />
             </div>
             <p className="settings-field-hint" id="tile-url-note">
-              Placeholders <span className="mono">{"{z}/{x}/{y}"}</span> are filled by the map. The
-              provider is saved here even while tiles are off; requests go to this host whenever
-              tiles are on.
+              Requests go to this host whenever tiles are on.
             </p>
           </div>
         </Panel>
@@ -152,10 +136,7 @@ function StartupPanel() {
   }
 
   return (
-    <Panel
-      title="Startup"
-      note="The last watch that actually paired or authenticated is restored before Bluetooth starts."
-    >
+    <Panel title="Startup">
       <div className="settings-panel settings-panel-flat">
         <div className="settings-field">
           <div>
@@ -178,8 +159,7 @@ function StartupPanel() {
           />
         </div>
         <p className="settings-field-hint">
-          A failed check leaves the saved pairing, the last sync and every cached screen alone.
-          The recovery actions are on the screen you land on.
+          A failed check leaves the saved pairing and the cached screens alone.
         </p>
         {failure ? (
           <p className="settings-field-hint neg" role="alert">
@@ -203,7 +183,6 @@ function DataSourcePanel() {
   const [failure, setFailure] = useState<string | null>(null);
   const enabled = demo.data?.enabled === true;
   const model = prefs.demoModel ?? "watch-fit-4";
-  const modelLabel = DEMO_MODEL_LABELS[model] ?? DEMO_MODEL_LABELS["watch-fit-4"];
 
   async function switchModel(next: boolean, nextModel: string) {
     setSwitching(true);
@@ -237,10 +216,7 @@ function DataSourcePanel() {
   }
 
   return (
-    <Panel
-      title="Data source"
-      note="Reads come from the watch or from the in-process simulator. Switching reloads every screen."
-    >
+    <Panel title="Data source" note="Switching reloads every screen.">
       <div className="settings-panel settings-panel-flat">
         <div className="settings-field">
           <div>
@@ -261,11 +237,7 @@ function DataSourcePanel() {
           <div>
             <div className="settings-field-label">Demo watch model</div>
             <div className="settings-field-hint" id="demo-model-note">
-              The simulator model demo mode reads. The Watch Fit 4 is the verified development
-              watch. The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are experimental models that reuse
-              its protocol; their registry rows are unverified, so watch writes stay disabled in
-              demo mode too. The MagicWatch 2 is a plaintext-transaction model. Changing this
-              while demo mode is on recreates the throwaway store.
+              Only the Fit 4 is verified; the other models are experimental and stay read-only.
             </div>
           </div>
           <Segmented
@@ -280,9 +252,7 @@ function DataSourcePanel() {
           <div>
             <div className="settings-field-label">Use demo data (simulator, no Bluetooth)</div>
             <div className="settings-field-hint" id="demo-toggle-note">
-              Reads the synthetic {modelLabel} into a throwaway store in a temporary directory.
-              Nothing is sent to a watch, a phone or a server, and the simulator has no readings of
-              yours. Turning it off returns to the watch and requires Bluetooth.
+              Nothing is sent to a watch, a phone or a server.
             </div>
           </div>
           <Switch

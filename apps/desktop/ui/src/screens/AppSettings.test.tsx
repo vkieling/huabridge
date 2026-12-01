@@ -63,7 +63,6 @@ describe("App settings without a watch", () => {
     const { markup, client } = render(LIVE);
 
     expect(markup).toContain("App settings");
-    expect(markup).toContain("These controls work without a watch.");
     expect(markup).toContain("Appearance");
     expect(markup).toContain("Data source");
     expect(markup).toContain('id="maps"');
@@ -116,7 +115,7 @@ describe("App settings map tiles", () => {
     expect(markup).toContain('id="maps"');
     expect(markup).toContain("Route map tiles");
     expect(markup).toContain("On by default.");
-    expect(markup).toContain("The GPS track itself stays on this machine.");
+    expect(markup).toContain("GPS track stays on this machine.");
     expect(markup).toContain("tile.openstreetmap.org");
     expect(markup).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*aria-label="Load map tiles"/);
     expect(markup).toMatch(/aria-label="Load map tiles"[^>]*aria-describedby="map-tiles-note"/);
@@ -131,8 +130,7 @@ describe("App settings map tiles", () => {
 
     expect(tileInput).toContain('value="https://tile.openstreetmap.org/{z}/{x}/{y}.png"');
     expect(tileInput).not.toContain("disabled");
-    expect(markup).toContain("The provider is saved here even while tiles are off");
-    expect(markup).toContain("requests go to this host whenever tiles are on");
+    expect(markup).toContain("Requests go to this host whenever tiles are on.");
   });
 });
 
@@ -141,7 +139,7 @@ describe("App settings Huawei account", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain("Huawei account");
-    expect(markup).toContain("The numeric ID of the Huawei account the watch is bound to.");
+    expect(markup).toContain("Stored only on this Mac.");
     expect(markup).toContain("Set in this app · •••••••••0123");
     expect(markup).toContain("App setting");
     expect(markup).toContain("Change…");
@@ -182,7 +180,6 @@ describe("App settings startup", () => {
 
     expect(markup).toContain("Startup");
     expect(markup).toContain("Check the saved watch when HuaBridge opens");
-    expect(markup).toContain("One read-only authenticated check");
     expect(markup).toMatch(
       /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
     );
@@ -195,7 +192,6 @@ describe("App settings startup", () => {
     expect(markup).toMatch(
       /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
     );
-    expect(markup).toContain("turn it off here");
   });
 
   it("disables the switch in demo mode and without a known watch", () => {
