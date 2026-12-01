@@ -132,6 +132,12 @@ CARGO_TARGET_DIR=$(mktemp -d)/target scripts/check.sh
 
 ## Pull requests
 
+`main` is protected: every change lands on a `type/short-topic` branch and merges through a pull
+request, which needs the CI checks "Linux Rust gates", "macOS gates", "Windows Rust gates",
+"macOS desktop bundle (unsigned)" and "gitleaks (full history)", plus every review conversation
+resolved. Fork PRs need a maintainer's approval before workflows run. Only the owner (`vkieling`)
+merges, so a review request is the end of your side of a change.
+
 - Keep changes focused and explain the safety impact.
 - Say which gate command you ran and on which platform.
 - Confirm that no watch, provider or network request was needed for the tests.
