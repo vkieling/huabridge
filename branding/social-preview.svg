@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="social-title social-desc">
+  <title id="social-title">HuaBridge — Huawei watch data, kept local</title>
+  <desc id="social-desc">The HuaBridge app icon on an ink-green field, with the HuaBridge wordmark and the tagline “Huawei watch data, kept local.”</desc>
+
+  <!-- Source artwork for the GitHub social preview. Render at 1280×640; the PNG beside this file is
+       the copy uploaded in the repository settings. Palette and type match site/styles.css. -->
+  <defs>
+    <style>
+      @font-face {
+        font-family: "IBM Plex Sans";
+        font-style: normal;
+        font-weight: 400;
+        src: url("../site/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "IBM Plex Sans";
+        font-style: normal;
+        font-weight: 600;
+        src: url("../site/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "IBM Plex Mono";
+        font-style: normal;
+        font-weight: 400;
+        src: url("../site/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+      }
+      .wordmark {
+        font-family: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+        font-size: 96px;
+        font-weight: 600;
+        letter-spacing: -2px;
+        fill: #eef2ea;
+      }
+      .tagline {
+        font-family: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+        font-size: 40px;
+        font-weight: 400;
+        fill: #a8b3ab;
+      }
+      .kicker {
+        font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 19px;
+        font-weight: 400;
+        letter-spacing: 3.4px;
+        fill: #8fa093;
+      }
+    </style>
+
+    <radialGradient id="field" cx="0.2" cy="0.15" r="0.9">
+      <stop offset="0" stop-color="#13281d"/>
+      <stop offset="0.55" stop-color="#0d1e16"/>
+      <stop offset="1" stop-color="#08130e"/>
+    </radialGradient>
+    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f6e016"/>
+      <stop offset="1" stop-color="#f6e016" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#07110c" stop-opacity="0"/>
+      <stop offset="1" stop-color="#07110c" stop-opacity="0.55"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#field)"/>
+
+  <!-- Faint watch-ring motif: the brand mark's bezel, cropped by the right edge. -->
+  <g fill="none" stroke="#eef2ea" stroke-opacity="0.055">
+    <circle cx="1188" cy="320" r="356" stroke-width="2"/>
+    <circle cx="1188" cy="320" r="282" stroke-width="1.5"/>
+    <circle cx="1188" cy="320" r="208" stroke-width="1"/>
+  </g>
+  <circle cx="1082" cy="238" r="9" fill="#f6e016" fill-opacity="0.18"/>
+
+  <image href="icon.svg" x="94" y="150" width="340" height="340"/>
+
+  <g>
+    <text class="kicker" x="500" y="228">OPEN-SOURCE DESKTOP APP AND CLI</text>
+    <text class="wordmark" x="494" y="330">HuaBridge</text>
+    <text class="tagline" x="498" y="390">Huawei watch data, kept local.</text>
+    <rect x="498" y="430" width="96" height="6" rx="3" fill="url(#rule)"/>
+    <text class="kicker" x="498" y="506">WATCH FIT 4 VERIFIED · NO CLOUD · NO TELEMETRY</text>
+  </g>
+</svg>
