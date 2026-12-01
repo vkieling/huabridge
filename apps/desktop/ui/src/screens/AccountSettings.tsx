@@ -85,7 +85,7 @@ export function ChangeAccountBody({
   return (
     <div className="stack-sm">
       <p className="note-text" style={{ margin: 0 }}>
-        The numeric user ID of the Huawei account the watch is bound to via Huawei Health.{" "}
+        The account ID the watch is bound to through Huawei Health.{" "}
         <Link to="/help/huawei-account">What is this?</Link>
       </p>
 
@@ -107,8 +107,7 @@ export function ChangeAccountBody({
           aria-describedby="account-id-hint"
         />
         <p className="settings-field-hint" id="account-id-hint">
-          1–64 digits. Stored locally in a private file and shown masked afterwards. It is never
-          sent anywhere except to the watch.
+          1–64 digits. Stored locally and never sent anywhere except to the watch.
         </p>
       </div>
 
@@ -299,7 +298,7 @@ export default function AccountSettingsPanel() {
   return (
     <Panel
       title="Huawei account"
-      note="The numeric ID of the Huawei account the watch is bound to. Stored only on this Mac."
+      note="The Huawei account the watch is bound to. Stored only on this Mac."
     >
       <div className="settings-panel settings-panel-flat">
         <div className="settings-field">

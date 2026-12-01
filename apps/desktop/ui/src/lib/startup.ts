@@ -133,11 +133,11 @@ export function startupNotice(
 /** The App settings sentence under the startup switch. */
 export function startupSettingHint(status: StartupStatus | null | undefined, demo: boolean): string {
   if (demo) {
-    return "Unavailable while demo data is selected. The simulator never reads or writes the live startup setting.";
+    return "Unavailable while demo data is selected.";
   }
   if (!status) return "Reading the remembered watch…";
   if (!status.knownWatch) {
     return "Available after a watch has completed a pairing on this Mac.";
   }
-  return "One read-only authenticated check when HuaBridge opens. It is on by default for the first remembered watch; turn it off here. It never pairs, reads an area, keeps the Bluetooth link open or retries. The saved identity and cached screens are restored first.";
+  return "Read-only: it never pairs, retries or keeps the Bluetooth link open.";
 }
