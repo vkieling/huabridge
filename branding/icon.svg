@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- HuaBridge icon 06a — "Light Tile + dot": 06 with the 01-style centre dot. -->
+  <defs>
+    <path id="tile" d="M924.0,512.0 L924.0,519.2 L924.0,526.4 L924.0,533.6 L924.0,540.8 L924.0,548.0 L924.0,555.3 L924.0,562.6 L924.0,569.9 L924.0,577.3 L924.0,584.6 L924.0,592.1 L924.0,599.6 L923.9,607.1 L923.9,614.7 L923.9,622.4 L923.8,630.1 L923.8,637.9 L923.7,645.8 L923.6,653.7 L923.5,661.8 L923.3,669.9 L923.1,678.1 L922.9,686.4 L922.6,694.8 L922.2,703.3 L921.8,711.9 L921.2,720.5 L920.6,729.2 L919.8,738.1 L918.9,746.9 L917.8,755.8 L916.6,764.8 L915.1,773.8 L913.4,782.7 L911.4,791.6 L909.1,800.5 L906.5,809.2 L903.5,817.9 L900.1,826.3 L896.3,834.5 L892.1,842.4 L887.4,850.0 L882.3,857.3 L876.7,864.2 L870.7,870.7 L864.2,876.7 L857.3,882.3 L850.0,887.4 L842.4,892.1 L834.5,896.3 L826.3,900.1 L817.9,903.5 L809.2,906.5 L800.5,909.1 L791.6,911.4 L782.7,913.4 L773.8,915.1 L764.8,916.6 L755.8,917.8 L746.9,918.9 L738.1,919.8 L729.2,920.6 L720.5,921.2 L711.9,921.8 L703.3,922.2 L694.8,922.6 L686.4,922.9 L678.1,923.1 L669.9,923.3 L661.8,923.5 L653.7,923.6 L645.8,923.7 L637.9,923.8 L630.1,923.8 L622.4,923.9 L614.7,923.9 L607.1,923.9 L599.6,924.0 L592.1,924.0 L584.6,924.0 L577.3,924.0 L569.9,924.0 L562.6,924.0 L555.3,924.0 L548.0,924.0 L540.8,924.0 L533.6,924.0 L526.4,924.0 L519.2,924.0 L512.0,924.0 L504.8,924.0 L497.6,924.0 L490.4,924.0 L483.2,924.0 L476.0,924.0 L468.7,924.0 L461.4,924.0 L454.1,924.0 L446.7,924.0 L439.4,924.0 L431.9,924.0 L424.4,924.0 L416.9,923.9 L409.3,923.9 L401.6,923.9 L393.9,923.8 L386.1,923.8 L378.2,923.7 L370.3,923.6 L362.2,923.5 L354.1,923.3 L345.9,923.1 L337.6,922.9 L329.2,922.6 L320.7,922.2 L312.1,921.8 L303.5,921.2 L294.8,920.6 L285.9,919.8 L277.1,918.9 L268.2,917.8 L259.2,916.6 L250.2,915.1 L241.3,913.4 L232.4,911.4 L223.5,909.1 L214.8,906.5 L206.1,903.5 L197.7,900.1 L189.5,896.3 L181.6,892.1 L174.0,887.4 L166.7,882.3 L159.8,876.7 L153.3,870.7 L147.3,864.2 L141.7,857.3 L136.6,850.0 L131.9,842.4 L127.7,834.5 L123.9,826.3 L120.5,817.9 L117.5,809.2 L114.9,800.5 L112.6,791.6 L110.6,782.7 L108.9,773.8 L107.4,764.8 L106.2,755.8 L105.1,746.9 L104.2,738.1 L103.4,729.2 L102.8,720.5 L102.2,711.9 L101.8,703.3 L101.4,694.8 L101.1,686.4 L100.9,678.1 L100.7,669.9 L100.5,661.8 L100.4,653.7 L100.3,645.8 L100.2,637.9 L100.2,630.1 L100.1,622.4 L100.1,614.7 L100.1,607.1 L100.0,599.6 L100.0,592.1 L100.0,584.6 L100.0,577.3 L100.0,569.9 L100.0,562.6 L100.0,555.3 L100.0,548.0 L100.0,540.8 L100.0,533.6 L100.0,526.4 L100.0,519.2 L100.0,512.0 L100.0,504.8 L100.0,497.6 L100.0,490.4 L100.0,483.2 L100.0,476.0 L100.0,468.7 L100.0,461.4 L100.0,454.1 L100.0,446.7 L100.0,439.4 L100.0,431.9 L100.0,424.4 L100.1,416.9 L100.1,409.3 L100.1,401.6 L100.2,393.9 L100.2,386.1 L100.3,378.2 L100.4,370.3 L100.5,362.2 L100.7,354.1 L100.9,345.9 L101.1,337.6 L101.4,329.2 L101.8,320.7 L102.2,312.1 L102.8,303.5 L103.4,294.8 L104.2,285.9 L105.1,277.1 L106.2,268.2 L107.4,259.2 L108.9,250.2 L110.6,241.3 L112.6,232.4 L114.9,223.5 L117.5,214.8 L120.5,206.1 L123.9,197.7 L127.7,189.5 L131.9,181.6 L136.6,174.0 L141.7,166.7 L147.3,159.8 L153.3,153.3 L159.8,147.3 L166.7,141.7 L174.0,136.6 L181.6,131.9 L189.5,127.7 L197.7,123.9 L206.1,120.5 L214.8,117.5 L223.5,114.9 L232.4,112.6 L241.3,110.6 L250.2,108.9 L259.2,107.4 L268.2,106.2 L277.1,105.1 L285.9,104.2 L294.8,103.4 L303.5,102.8 L312.1,102.2 L320.7,101.8 L329.2,101.4 L337.6,101.1 L345.9,100.9 L354.1,100.7 L362.2,100.5 L370.3,100.4 L378.2,100.3 L386.1,100.2 L393.9,100.2 L401.6,100.1 L409.3,100.1 L416.9,100.1 L424.4,100.0 L431.9,100.0 L439.4,100.0 L446.7,100.0 L454.1,100.0 L461.4,100.0 L468.7,100.0 L476.0,100.0 L483.2,100.0 L490.4,100.0 L497.6,100.0 L504.8,100.0 L512.0,100.0 L519.2,100.0 L526.4,100.0 L533.6,100.0 L540.8,100.0 L548.0,100.0 L555.3,100.0 L562.6,100.0 L569.9,100.0 L577.3,100.0 L584.6,100.0 L592.1,100.0 L599.6,100.0 L607.1,100.1 L614.7,100.1 L622.4,100.1 L630.1,100.2 L637.9,100.2 L645.8,100.3 L653.7,100.4 L661.8,100.5 L669.9,100.7 L678.1,100.9 L686.4,101.1 L694.8,101.4 L703.3,101.8 L711.9,102.2 L720.5,102.8 L729.2,103.4 L738.1,104.2 L746.9,105.1 L755.8,106.2 L764.8,107.4 L773.8,108.9 L782.7,110.6 L791.6,112.6 L800.5,114.9 L809.2,117.5 L817.9,120.5 L826.3,123.9 L834.5,127.7 L842.4,131.9 L850.0,136.6 L857.3,141.7 L864.2,147.3 L870.7,153.3 L876.7,159.8 L882.3,166.7 L887.4,174.0 L892.1,181.6 L896.3,189.5 L900.1,197.7 L903.5,206.1 L906.5,214.8 L909.1,223.5 L911.4,232.4 L913.4,241.3 L915.1,250.2 L916.6,259.2 L917.8,268.2 L918.9,277.1 L919.8,285.9 L920.6,294.8 L921.2,303.5 L921.8,312.1 L922.2,320.7 L922.6,329.2 L922.9,337.6 L923.1,345.9 L923.3,354.1 L923.5,362.2 L923.6,370.3 L923.7,378.2 L923.8,386.1 L923.8,393.9 L923.9,401.6 L923.9,409.3 L923.9,416.9 L924.0,424.4 L924.0,431.9 L924.0,439.4 L924.0,446.7 L924.0,454.1 L924.0,461.4 L924.0,468.7 L924.0,476.0 L924.0,483.2 L924.0,490.4 L924.0,497.6 L924.0,504.8 Z"/>
+    <clipPath id="tileClip"><use href="#tile"/></clipPath>
+
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.75" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#f6f6f4"/>
+      <stop offset="1" stop-color="#e1e7df"/>
+    </linearGradient>
+    <radialGradient id="warm" cx="0.5" cy="0.12" r="0.74">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="strap" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#122c20"/>
+      <stop offset="0.2" stop-color="#1d4433"/>
+      <stop offset="0.5" stop-color="#2a5540"/>
+      <stop offset="0.84" stop-color="#1b3f30"/>
+      <stop offset="1" stop-color="#122c20"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#4c8b66"/>
+      <stop offset="0.3" stop-color="#326a4e"/>
+      <stop offset="0.65" stop-color="#1d4633"/>
+      <stop offset="0.88" stop-color="#143223"/>
+      <stop offset="1" stop-color="#0d2519"/>
+    </linearGradient>
+    <linearGradient id="lugFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#35704f"/>
+      <stop offset="1" stop-color="#17392a"/>
+    </linearGradient>
+    <linearGradient id="dial" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#0a1d15"/>
+      <stop offset="0.55" stop-color="#061510"/>
+      <stop offset="1" stop-color="#040d09"/>
+    </linearGradient>
+    <linearGradient id="ringYellow" x1="0" y1="0" x2="1" y2="0.9">
+      <stop offset="0" stop-color="#fff6a6"/>
+      <stop offset="0.45" stop-color="#f5e017"/>
+      <stop offset="1" stop-color="#d9b302"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.55" y2="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="streak" x1="0.05" y1="0.05" x2="0.95" y2="0.85">
+      <stop offset="0.12" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.30" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="0.46" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="0.62" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="b5" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="b12" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12"/></filter>
+    <filter id="b22" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="b40" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="40"/></filter>
+
+    <clipPath id="dialClip"><circle cx="512" cy="500" r="194"/></clipPath>
+    <mask id="ringMask">
+      <circle cx="512" cy="500" r="214" fill="#ffffff"/>
+      <circle cx="512" cy="500" r="195" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#warm)"/>
+
+    <!-- soft grounded shadow -->
+    <ellipse cx="524" cy="812" rx="200" ry="46" fill="#2c4a38" opacity="0.25" filter="url(#b40)"/>
+    <ellipse cx="512" cy="790" rx="140" ry="20" fill="#24402f" opacity="0.18" filter="url(#b22)"/>
+
+    <!-- strap -->
+    <path d="M428 118 Q428 96 450 96 L574 96 Q596 96 596 118 L610 372 L414 372 Z" fill="url(#strap)"/>
+    <path d="M414 628 L610 628 L596 882 Q596 904 574 904 L450 904 Q428 904 428 882 Z" fill="url(#strap)"/>
+    <path d="M442 108 L452 108 L446 360 L438 360 Z" fill="#ffffff" opacity="0.06"/>
+
+    <!-- lugs -->
+    <path d="M372 390 C 378 326 390 288 404 266 Q 412 250 430 250 L 594 250 Q 612 250 620 266 C 634 288 646 326 652 390 Z" fill="url(#lugFill)"/>
+    <path d="M372 610 C 378 674 390 712 404 734 Q 412 750 430 750 L 594 750 Q 612 750 620 734 C 634 712 646 674 652 610 Z" fill="url(#lugFill)"/>
+    <path d="M404 266 Q 412 250 430 250 L 594 250 Q 612 250 620 266" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2"/>
+    <rect x="428" y="236" width="168" height="26" rx="13" fill="#0a1e14" opacity="0.28" filter="url(#b12)"/>
+    <rect x="428" y="738" width="168" height="26" rx="13" fill="#0a1e14" opacity="0.24" filter="url(#b12)"/>
+
+    <!-- case shadow -->
+    <circle cx="512" cy="516" r="214" fill="#123024" opacity="0.22" filter="url(#b22)"/>
+
+    <!-- pushers -->
+    <g transform="rotate(-28 697 400)">
+      <rect x="692" y="366" width="34" height="68" rx="14" fill="url(#lugFill)"/>
+      <rect x="692" y="366" width="34" height="68" rx="14" fill="none" stroke="#e6ece4" stroke-opacity="0.35" stroke-width="1.5"/>
+      <rect x="696" y="370" width="26" height="4" rx="2" fill="#ffffff" opacity="0.3"/>
+    </g>
+    <g transform="rotate(28 697 600)">
+      <rect x="694" y="578" width="28" height="44" rx="12" fill="url(#lugFill)"/>
+      <rect x="694" y="578" width="28" height="44" rx="12" fill="none" stroke="#e6ece4" stroke-opacity="0.35" stroke-width="1.5"/>
+      <rect x="697" y="581" width="22" height="3.5" rx="1.75" fill="#ffffff" opacity="0.28"/>
+    </g>
+
+    <!-- case ring -->
+    <g mask="url(#ringMask)">
+      <rect x="298" y="286" width="428" height="428" fill="url(#metal)"/>
+      <ellipse cx="400" cy="348" rx="180" ry="116" fill="#ffffff" opacity="0.4" filter="url(#b40)"/>
+      <path d="M298 618 a214 214 0 0 0 428 0 v100 h-428z" fill="#000000" opacity="0.35" filter="url(#b22)"/>
+    </g>
+    <path d="M308.1 464.1 A207 207 0 0 1 615.5 320.7" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="6" stroke-linecap="round" filter="url(#b5)"/>
+    <circle cx="512" cy="500" r="213" fill="none" stroke="#e9f2ea" stroke-opacity="0.45" stroke-width="2.5"/>
+    <circle cx="512" cy="500" r="214" fill="none" stroke="#0a1d15" stroke-opacity="0.45" stroke-width="2"/>
+    <circle cx="512" cy="500" r="203" fill="none" stroke="#0a1d15" stroke-opacity="0.5" stroke-width="2"/>
+
+    <!-- dial -->
+    <circle cx="512" cy="500" r="194" fill="url(#dial)"/>
+    <circle cx="512" cy="500" r="194" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="8" filter="url(#b5)"/>
+    <g clip-path="url(#dialClip)">
+      <circle cx="512" cy="500" r="132" fill="none" stroke="#183a2b" stroke-width="36"/>
+      <path d="M512 368 A132 132 0 1 1 380.4 511.6" fill="none" stroke="url(#ringYellow)" stroke-width="36" stroke-linecap="round"/>
+      <circle cx="512" cy="500" r="132" fill="none" stroke="#183a2b" stroke-width="44"/>
+      <path d="M512 368 A132 132 0 1 1 384.5 465.8" fill="none" stroke="url(#ringYellow)" stroke-width="44" stroke-linecap="round"/>
+      <circle cx="512" cy="500" r="14" fill="#f5e017"/>
+      <ellipse cx="408" cy="370" rx="164" ry="114" fill="url(#glass)" transform="rotate(-18 408 370)"/>
+      <rect x="300" y="290" width="424" height="424" fill="url(#streak)"/>
+      <circle cx="512" cy="500" r="192" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+    </g>
+
+    <use href="#tile" fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="3"/>
+    <use href="#tile" fill="none" stroke="#8fa093" stroke-opacity="0.16" stroke-width="1.5"/>
+  </g>
+</svg>
