@@ -875,6 +875,9 @@ pub async fn fetch_areas_with_checkpoint<O: SessionOpener>(
     let mut unreachable_run = 0_usize;
     for (position, area) in ordered.iter().copied().enumerate() {
         let mut pause = Duration::ZERO;
+        // A cancel raised while the previous area finished must win before the next area starts,
+        // even when no area I/O yields (the in-process simulator).
+        tokio::task::yield_now().await;
         if position > 0 && !options.pause_between_areas.is_zero() {
             let pause_started = Instant::now();
             sleep(options.pause_between_areas).await;

@@ -276,7 +276,10 @@ pub async fn start_sync(
     );
     let mut timing = SyncTiming::new(sync_timing_enabled());
     let fetch_started = Instant::now();
+    // Biased: a pending cancel is seen before the fetch resumes (it yields between areas).
     let fetched = tokio::select! {
+        biased;
+        _ = &mut cancel => None,
         report = fetch_areas_with_checkpoint(
             &mut opener,
             &areas,
@@ -285,7 +288,6 @@ pub async fn start_sync(
             &mut timing,
             &mut checkpoint,
         ) => Some(report),
-        _ = &mut cancel => None,
     };
     let fetch_elapsed = fetch_started.elapsed();
     if demo {
