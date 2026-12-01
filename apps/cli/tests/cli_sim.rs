@@ -1252,17 +1252,18 @@ fn masked_account(id: &str) -> String {
     )
 }
 
-/// The absolute `.env` path the CLI prints.
+/// Asserts the CLI printed `expected` as an absolute path.
 ///
-/// The CLI builds it from `current_dir`, which on Windows has no verbatim `\\?\` prefix, while
-/// `canonicalize` adds one. Strip it so the comparison tests the path, not the prefix.
-fn printed_path(path: &std::path::Path) -> String {
-    let text = std::fs::canonicalize(path)
-        .expect("canonical path")
-        .display()
-        .to_string();
-    text.strip_prefix("\\\\?\\")
-        .map_or(text.clone(), str::to_owned)
+/// Compared after canonicalizing both sides: the CLI builds the path from `current_dir`, which may
+/// resolve symlinks (macOS `/var`) or keep Windows 8.3 short names (`RUNNER~1`) differently from
+/// the test's own temp path.
+fn assert_printed_path(printed: &str, expected: &std::path::Path) {
+    let printed = std::path::Path::new(printed);
+    assert!(printed.is_absolute(), "not absolute: {}", printed.display());
+    assert_eq!(
+        std::fs::canonicalize(printed).expect("printed path exists"),
+        std::fs::canonicalize(expected).expect("expected path exists")
+    );
 }
 
 #[test]
@@ -1272,7 +1273,7 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
     std::fs::write(&env_file, format!("HUABRIDGE_USER_ID={ACCOUNT}\n")).expect("write .env");
     // A config file is present but must not win in the CLI: `HUABRIDGE_USER_ID` and `.env` keep
     // their historical precedence, and the app setting is only the last fallback.
-    let config = home.path().join(".config/huabridge");
+    let config = home.path().join(".config").join("huabridge");
     std::fs::create_dir_all(&config).expect("config dir");
     std::fs::write(
         config.join("account.json"),
@@ -1287,14 +1288,13 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
         .output()
         .expect("run account status");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        stdout_text(&output),
-        format!(
-            "Huawei account ID: {} (from {})\n",
-            masked_account(ACCOUNT),
-            printed_path(&env_file)
-        )
-    );
+    let text = stdout_text(&output);
+    let prefix = format!("Huawei account ID: {} (from ", masked_account(ACCOUNT));
+    let printed = text
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.strip_suffix(")\n"))
+        .unwrap_or_else(|| panic!("unexpected output: {text:?}"));
+    assert_printed_path(printed, &env_file);
 
     let json = command(&home)
         .env_remove("HUABRIDGE_USER_ID")
@@ -1307,13 +1307,13 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
         keys(&value),
         vec!["configured", "maskedAccountID", "source"]
     );
-    assert_eq!(value["source"], printed_path(&env_file));
+    assert_printed_path(value["source"].as_str().expect("source"), &env_file);
 }
 
 #[test]
 fn account_status_falls_back_to_the_app_setting_and_names_it() {
     let home = TempHome::new("account-file");
-    let config = home.path().join(".config/huabridge");
+    let config = home.path().join(".config").join("huabridge");
     std::fs::create_dir_all(&config).expect("config dir");
     std::fs::write(
         config.join("account.json"),
@@ -1418,7 +1418,7 @@ fn the_pre_rename_config_directory_is_copied_on_first_access() {
         "{\"userId\":\"1234567890123\"}",
     )
     .expect("write legacy account");
-    let current = home.path().join(".config/huabridge");
+    let current = home.path().join(".config").join("huabridge");
 
     let output = command(&home)
         .env_remove("HUABRIDGE_USER_ID")
