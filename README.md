@@ -51,7 +51,6 @@ upstream attribution.
 |---|---|
 | **macOS 13 or later** | Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel. |
 | **Linux** | The portable Rust crates and `huabridge-fit` build, pass their tests and run against the simulator (`--sim`) in CI. Live Bluetooth Classic/RFCOMM is implemented over BlueZ in `crates/huabridge-transport/src/bluer.rs`, but it is **unverified on real hardware**; see [`docs/linux.md`](docs/linux.md). |
-| **Windows** | The portable Rust crates and `huabridge-fit` build, pass their tests and run against the simulator (`--sim`) in CI. There is no Bluetooth transport. Windows does not enforce the POSIX 0600/0700 modes; credential and store files stay under the user profile. |
 
 The desktop app is macOS-only today. The simulator is a full virtual watch, so the CLI and the
 desktop demo mode work without Bluetooth on every supported build host. CI builds the unsigned
@@ -94,75 +93,20 @@ HuaBridge talks to a real, personal device that is also paired with a phone and 
 The full contributor rules, including the live-watch and privacy rules, are in
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-## Install and build from source
+## Install
 
-Requirements:
+HuaBridge needs **macOS 13 or later** (Apple Silicon or Intel) for the desktop app and live watch
+access. The CLI and the Rust crates also build on Linux, where live Bluetooth is still unverified;
+see [`docs/linux.md`](docs/linux.md).
 
-- **Rust** through [rustup](https://rustup.rs), using the stable toolchain pinned by
-  `rust-toolchain.toml`. If rustup is not on your PATH (e.g. Homebrew's rustup at
-  `/opt/homebrew/opt/rustup/bin`), add that directory to `PATH`.
-- **Node.js 22** (see `.nvmrc`) and npm, for the desktop UI.
-- **Xcode / Swift** on macOS, for the Bluetooth helper and the desktop bundle.
-- **Linux live builds** additionally need `pkg-config` and the D-Bus development headers
-  (`libdbus-1-dev` on Debian/Ubuntu, `dbus-devel` on Fedora) for BlueZ; a running `bluetoothd` is
-  needed at runtime. The simulator path does not.
-- **ShellCheck** and **actionlint** only if you run the full gate.
-
-Build the macOS CLI wrapper (Rust CLI plus the Swift helper, ad-hoc signed, with the Bluetooth usage
-description macOS requires):
-
-```sh
-scripts/build-cli-app.sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
-```
-
-Build the desktop app:
-
-```sh
-scripts/relaunch-desktop.sh --build-only
-```
-
-The desktop app is also available through Cargo and the UI's own scripts:
-
-```sh
-cargo build -p huabridge-desktop
-(cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm test)
-```
-
-`scripts/check.sh` runs every offline gate: formatting, clippy with `-D warnings`, all Rust tests,
-`swift test` in `macos/`, and the UI install/build/lint/test. It never connects to a watch.
-
-Try the whole CLI without a watch. The simulator only needs an obviously fake account id and no
-watch credential of its own:
-
-```sh
-export HUABRIDGE_USER_ID=12345678901234567890
-export HUABRIDGE_CREDENTIALS_FILE="$(mktemp -d)/credentials.json"
-cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch all --sim default --json
-```
-
-`pair` writes the simulator credential to `HUABRIDGE_CREDENTIALS_FILE` when it is set, and to
-`~/.config/huabridge/credentials.json` otherwise; the temporary path above keeps a real
-configuration untouched. `fetch` writes the run under `samples/`, which is git-ignored.
+There is no signed release yet. CI uploads the unsigned desktop bundle as the
+`huabridge-desktop-macos-unsigned` workflow artifact, which is for inspection only. Everything else
+builds from source; the host tools and both bundle commands are in
+[`docs/building.md`](docs/building.md).
 
 ## Desktop app
 
 The Tauri 2 shell and React UI read a local SQLite store through the same session code as the CLI.
-Screens:
-
-| Screen | What it shows |
-|---|---|
-| Today | Daily totals, the seven-day chart and the day's sleep/workouts; `#/?date=YYYY-MM-DD` opens a past day. |
-| Trends | Week, month and year views per metric. |
-| Sleep | Sleep periods and nights, including the TruSleep document when present. |
-| Workouts | Workout summaries, detail, samples, splits and the optional route map. |
-| Device | Connection state, battery, firmware and the live-watch controls. |
-| Watchfaces | Installed faces, with activate and delete. |
-| Watch settings / App settings | Watch preferences and the app's own settings, including demo mode, maps, the Huawei account and startup behaviour. |
-| Diagnostics | The redacted verification report and the helper state. |
-| Connect | The pairing/account gate and the preflight confirmation. |
-
 The music screen has tabs for the watch's stored tracks, local files, Pocket Casts, YouTube & Music,
 Spotify, Apple Music and the transfer queue. Music sources are opt-in and use tools you install:
 
@@ -219,81 +163,9 @@ metadata the desktop sends.
 
 ## Command line
 
-`apps/cli` builds the `huabridge-fit` binary. Live commands must run from the app wrapper because
-the bundle carries the Bluetooth usage description macOS requires:
-
-```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
-```
-
-The same binary runs from Cargo for simulator work:
-
-```sh
-cargo run -p huabridge-fit -- account status
-cargo run -p huabridge-fit -- devices
-cargo run -p huabridge-fit -- scan --timeout 15
-cargo run -p huabridge-fit -- services --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
-cargo run -p huabridge-fit -- diagnose --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
-cargo run -p huabridge-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
-cargo run -p huabridge-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
-```
-
-`pair` and the writes are explicit changes. `music upload <file> --confirm-upload` sends one audio
-file; `music delete --track-id <id> --yes` removes one; `watchfaces activate|delete <name>` changes
-the active face (`delete` also needs `--confirm`). On an experimental model each write needs
-`--experimental-ok`. The read commands never write to the watch.
-
-`--sim <scenario>` replaces the watch with the in-process simulator, so the whole CLI works without
-Bluetooth. Scenarios are `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`,
-`phone-busy`, `drop-mid-file`, `slow-link` and `unknown-model`; `--sim-model` plays `watch-fit-4`
-(the default), `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`. See
-[`docs/sim.md`](docs/sim.md).
-
-Set `HUABRIDGE_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names only).
-`fetch` authenticates with the stored credential, never binds, submits the account on every
-connection as Gadgetbridge does, and gives each area its own connection and a short pause. It exits
-non-zero when every requested area failed, and prints `N of M areas failed` when only some did.
-
-## Reading data
-
-| Area | Contents |
-|---|---|
-| `capabilities` | services, commands and expanded capabilities; shows which readers apply |
-| `device` | product/firmware info, battery, sync flags, wear/connect status |
-| `activity` | daily totals, per-minute steps/calories/distance/heart rate/SpO₂/resting heart rate |
-| `sleep` | basic light/deep periods (TruSleep is under `files`) |
-| `workouts` | summaries, sample series, pace, SpO₂, laps and **VO₂max** (from `maxMET`) |
-| `alarms` | event and smart alarms |
-| `watchfaces` | parameters, installed faces and display names |
-| `apps` | app platform info and installed packages |
-| `music` | the watch's stored tracks and playlists |
-| `contacts` | contact capacity |
-| `files` | TruSleep dictionary, stress (RRI), ECG, workout GPS/PDR (raw files stored) |
-| `p2p` | skin temperature, HRV, emotion, sleep apnea (capability-gated) |
-| `all` | every area above |
-
-Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files). `samples/` is
-git-ignored because it contains personal health data and device identifiers. Use
-`--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples` and
-`--ecg-samples` to bound a fetch. The terminal summary shows counts only; `--json` prints full
-values. The byte layouts and capability gates are in [`docs/data/`](docs/data/README.md).
-
-## Migrating from the pre-HuaBridge name
-
-The project used to be called `HuaweiFitCLI`; the rename is automatic and non-destructive.
-
-- `~/.config/huawei-fit` is **copied** to `~/.config/huabridge` the first time a front end reads
-  its configuration (`credentials.json`, `account.json`, `startup.json`, `providers/*`).
-- The desktop data tree (`~/Library/Application Support/huawei-fit` on macOS,
-  `~/.local/share/huawei-fit` on Linux: `store.sqlite3`, raw files, cache, downloads and the music
-  library) is copied to `huabridge` the first time the store opens.
-- The old directories stay in place; nothing is moved or deleted, so an older build still works.
-  A new directory is never overwritten. Delete the old tree yourself once you no longer need it.
-- The `HUABRIDGE_*` environment variables replace the old `HUAWEI_*` / `HUAWEI_FIT_*` names. The
-  new name wins when both are set; the old name still works and logs one deprecation line.
+`huabridge-fit` is the CLI: it diagnoses a link, pairs, fetches every data area, and carries the
+explicit writes from a terminal, with or without a watch. Commands, the simulator and the area
+reference are in [`docs/cli.md`](docs/cli.md).
 
 ## Project layout
 
