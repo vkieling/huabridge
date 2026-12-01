@@ -102,6 +102,10 @@ The files under `apps/desktop/src-tauri/icons/` are generated, not hand-edited. 
 it inside `HuaBridge.app`. The CLI bundle carries no icon. The landing page uses `site/favicon.svg`
 plus the 32px and 180px PNGs, which are small renders of the same mark.
 
+`branding/social-preview.svg` is the 1280×640 GitHub social preview card; render it to
+`branding/social-preview.png` and upload that file manually under the repository's
+**Settings → Social preview**, because GitHub has no API for it.
+
 ## Versioning
 
 The Tauri version in `apps/desktop/src-tauri/tauri.conf.json`, the workspace `version` in
