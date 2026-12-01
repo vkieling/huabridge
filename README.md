@@ -95,10 +95,6 @@ The full contributor rules, including the live-watch and privacy rules, are in
 
 ## Install
 
-HuaBridge needs **macOS 13 or later** (Apple Silicon or Intel) for the desktop app and live watch
-access. The CLI and the Rust crates also build on Linux, where live Bluetooth is still unverified;
-see [`docs/linux.md`](docs/linux.md).
-
 There is no signed release yet. CI uploads the unsigned desktop bundle as the
 `huabridge-desktop-macos-unsigned` workflow artifact, which is for inspection only. Everything else
 builds from source; the host tools and both bundle commands are in
