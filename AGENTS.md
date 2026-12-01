@@ -47,8 +47,9 @@ name the failure it catches, do not add it.
   or a contract type.
 - New readers live in `huabridge-proto` (parsing) and `huabridge-session` (orchestration), shared by
   CLI, desktop and simulator.
-- New paths and switches go through `huabridge-config`'s `env`/`migration` helpers, the only place
-  that names the pre-rename `HUABRIDGE_*` variables and storage directories.
+- `huabridge-config` alone names the pre-rename environment variables and storage directories; new
+  paths and switches use its `env`/`migration` helpers, never a hardcoded `HUABRIDGE_*` name or
+  `.config/huabridge`.
 - `huabridge-sim` never depends on `huabridge_proto::{auth, codec}`; it independently implements the
   watch side.
 - Only dependencies already in the crate's `Cargo.toml`; `npm install` only in the desktop UI.
@@ -59,7 +60,7 @@ name the failure it catches, do not add it.
 The watch is the user's real device, bound to their Huawei account and phone.
 
 - Live commands only for a class the user authorized in this conversation: read-only
-  `diagnose`/`services`/`probe`/`fetch` versus trust-changing `pair` and the music/watchface writes.
+  `diagnose`/`services`/`probe`/`fetch`, trust-changing `pair`, or watch writes (music, watch faces).
 - One attempt per change: read the trace, fix offline, retry. No automatic retries.
 - Send only what `docs/fit4-connection-flow.md` lists; time, settings, sync, reset and
   account-switch commands stay unsent (`huabridge_proto::policy` enforces this).
@@ -85,4 +86,5 @@ dumps.
 
 `docs/README.md` indexes every document. Read `docs/architecture.md` before adding a module or
 contract type, `docs/data/README.md` before changing a reader or `fetch`, and
-`docs/helper-protocol.md` before touching the helper's NDJSON.
+`docs/helper-protocol.md` before touching the helper's NDJSON, `docs/debugging.md` when a live run
+fails, and `docs/devices/verification.md` before promoting a registry row to verified.
