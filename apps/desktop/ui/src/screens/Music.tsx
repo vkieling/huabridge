@@ -41,6 +41,7 @@ import {
   subscribeMusicUpload,
 } from "../lib/music-refresh";
 import { musicQueue, musicUploadScope, useMusicQueue } from "../lib/music-queue";
+import { useWriteBlockedReason } from "../lib/platform";
 import { withWatchWrite } from "../lib/refresh";
 import type { TransferJob } from "../lib/transfer-queue";
 import { shouldAutoReadMusic, useMusicAutoRead } from "./music/auto-read";
@@ -177,6 +178,9 @@ function MusicScreen() {
   // the existing busy flags are the authority on whether the watch is free; `startupBusy` is
   // optional because an isolated screen test provider predates it.
   const demoOn = demo.data?.enabled === true;
+  // Live writes are verified on macOS only; the backend reports the one reason a disabled control
+  // shows, and demo mode never blocks (nothing reaches a watch).
+  const writeBlocked = useWriteBlockedReason(demoOn);
   const liveDevice = connection.data?.deviceId?.trim() ?? "";
   const selectedWatch =
     demoOn || (liveDevice !== "" && connection.data?.pairing === "paired");
@@ -319,6 +323,7 @@ function MusicScreen() {
     syncBusy: watchBusy,
     experimental: isExperimentalModel(connectedModel),
     modelName: connectedModel?.displayName ?? "This watch",
+    blockedReason: writeBlocked,
     note: "",
     uploadMusic,
     uploadProviderEpisode,
@@ -459,6 +464,7 @@ function MusicScreen() {
           demoOn={demo.data?.enabled === true}
           experimental={isExperimentalModel(connectedModel)}
           modelName={connectedModel?.displayName ?? "This watch"}
+          blockedReason={writeBlocked}
           onDeleted={rememberDelete}
         />
       </MusicTabPanel>
@@ -513,6 +519,7 @@ function MusicScreen() {
             demoOn={demo.data?.enabled === true}
             experimental={isExperimentalModel(connectedModel)}
             modelName={connectedModel?.displayName ?? "This watch"}
+            blockedReason={writeBlocked}
             uploadLibraryTrack={uploadLibraryTrack}
             enqueue={enqueueUploads}
           />

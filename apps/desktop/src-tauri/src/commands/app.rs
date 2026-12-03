@@ -39,6 +39,8 @@ pub const ABOUT_LICENSE: &str = "AGPL-3.0-or-later";
 pub const ABOUT_SOURCE_URL: &str = "https://github.com/vkieling/huabridge";
 /// The notice file shipped in the bundle's resource directory.
 pub const NOTICES_FILE: &str = "THIRD_PARTY_NOTICES.md";
+/// Build target the bundle runs on (`macos`, `linux` or `windows`).
+pub const ABOUT_PLATFORM: &str = std::env::consts::OS;
 
 /// Identity, licence and source details for the About screen.
 ///
@@ -57,6 +59,15 @@ pub struct AboutInfo {
     pub license: &'static str,
     /// Source repository.
     pub source_url: &'static str,
+    /// Build target the bundle runs on; the UI branches on `linux` for the unverified-Bluetooth
+    /// note.
+    pub platform: &'static str,
+    /// Whether live music and watch-face writes are enabled for this build.
+    ///
+    /// Demo mode may still write to the simulator: nothing there reaches a watch.
+    pub live_watch_writes: bool,
+    /// The one sentence a live write control shows while [`Self::live_watch_writes`] is false.
+    pub live_write_blocked_reason: Option<&'static str>,
 }
 
 /// The app's identity and licence details.
@@ -69,6 +80,10 @@ pub(crate) fn about(app: AppHandle) -> AboutInfo {
         version: app.package_info().version.to_string(),
         license: ABOUT_LICENSE,
         source_url: ABOUT_SOURCE_URL,
+        platform: ABOUT_PLATFORM,
+        live_watch_writes: crate::opener::LIVE_WATCH_WRITES_VERIFIED,
+        live_write_blocked_reason: (!crate::opener::LIVE_WATCH_WRITES_VERIFIED)
+            .then_some(crate::opener::LIVE_WATCH_WRITES_UNVERIFIED_NOTE),
     }
 }
 

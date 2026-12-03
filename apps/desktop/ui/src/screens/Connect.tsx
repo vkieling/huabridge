@@ -21,6 +21,7 @@ import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
+import { ExternalLink } from "../components/ExternalLink";
 import { dataSource, errorMessage } from "../data";
 import type {
   AccountStatus,
@@ -35,6 +36,7 @@ import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { usePrefs } from "../lib/prefs";
 import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
+import { LINUX_DOC_URL, LINUX_UNVERIFIED_NOTE, useAbout } from "../lib/platform";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
 import { IconClose } from "../components/icons";
 import {
@@ -445,6 +447,7 @@ export default function Connect() {
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const account = useQuery({ queryKey: keys.account, queryFn: () => dataSource.accountStatus() });
+  const about = useAbout();
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<PairAttempt | null>(null);
@@ -602,6 +605,14 @@ export default function Connect() {
 
       <Panel className="connect-pair" title="Pair">
         <div className="stack-sm">
+          {about.data?.platform === "linux" ? (
+            <div className="notice" role="status">
+              <div>
+                <strong>{LINUX_UNVERIFIED_NOTE}.</strong>{" "}
+                <ExternalLink href={LINUX_DOC_URL}>Read the Linux notes</ExternalLink>
+              </div>
+            </div>
+          ) : null}
           {devices.isPending ? (
             <LoadingBlock rows={2} label="Loading devices" />
           ) : devices.isError ? (

@@ -25,6 +25,7 @@ export default function MusicDeleteDialog({
   stalePairing,
   experimental = false,
   modelName = "This watch",
+  blockedReason = null,
   onConfirm,
 }: {
   open: boolean;
@@ -39,6 +40,8 @@ export default function MusicDeleteDialog({
   experimental?: boolean;
   /** The model name the experimental warning names. */
   modelName?: string;
+  /** Why live writes are off on this build; demo mode never sets it. */
+  blockedReason?: string | null;
   onConfirm: () => void;
 }) {
   const itemCount = tracks.length + playlists.length;
@@ -104,6 +107,11 @@ export default function MusicDeleteDialog({
                 <div>{error}</div>
               </div>
             ) : null}
+            {blockedReason !== null ? (
+              <div className="notice notice-warning" role="status">
+                <div>{blockedReason}</div>
+              </div>
+            ) : null}
             {stalePairing ? (
               <div className="notice notice-warning" role="alert">
                 <div>
@@ -122,7 +130,7 @@ export default function MusicDeleteDialog({
                 type="button"
                 className="btn btn-danger"
                 onClick={onConfirm}
-                disabled={busy || itemCount === 0 || stalePairing}
+                disabled={busy || itemCount === 0 || stalePairing || blockedReason !== null}
               >
                 {busy ? "Deleting…" : `Delete ${label}`}
               </button>

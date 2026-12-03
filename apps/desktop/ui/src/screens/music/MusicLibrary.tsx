@@ -110,6 +110,7 @@ export default function MusicLibrary({
   demoOn,
   experimental,
   modelName,
+  blockedReason = null,
   onDeleted,
 }: {
   library: MusicLibrary;
@@ -126,6 +127,8 @@ export default function MusicLibrary({
   experimental: boolean;
   /** The connected model's display name for the experimental warning. */
   modelName: string;
+  /** Why live writes are off on this build; the delete control and dialog are disabled on it. */
+  blockedReason?: string | null;
   /** Removes the acknowledged rows from the screen's cached snapshot and marks it changed. */
   onDeleted: (result: MusicDeleteResult) => void;
 }) {
@@ -366,11 +369,18 @@ export default function MusicLibrary({
               setNotice(null);
               setDialogOpen(true);
             }}
-            disabled={selectionCount === 0 || busy || !selectionAvailable}
+            disabled={
+              selectionCount === 0 || busy || !selectionAvailable || blockedReason !== null
+            }
           >
             Delete selected…
           </button>
         </div>
+        {blockedReason !== null ? (
+          <div className="notice notice-warning" role="status" style={{ marginTop: 8 }}>
+            <div>{blockedReason}</div>
+          </div>
+        ) : null}
         {notice !== null ? (
           <div className="notice notice-accent" role="status" style={{ marginTop: 8 }}>
             <div>{notice}</div>
@@ -552,6 +562,7 @@ export default function MusicLibrary({
         stalePairing={stalePairing}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={blockedReason}
         onConfirm={() => void confirmDelete()}
       />
     </>

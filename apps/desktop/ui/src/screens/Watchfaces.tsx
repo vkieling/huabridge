@@ -24,6 +24,7 @@ import type { WatchfaceInfo, WatchfaceOperation } from "../data/types";
 import { keys } from "../lib/keys";
 import { isExperimentalModel } from "../lib/model-support";
 import { setMusicManageBusy } from "../lib/music-manage";
+import { useWriteBlockedReason } from "../lib/platform";
 import { areaStyle } from "../components/areas";
 import { IconRefresh } from "../components/icons";
 import {
@@ -78,6 +79,8 @@ export default function Watchfaces() {
   const model = connection.data?.model;
   const experimental = isExperimentalModel(model);
   const modelName = model?.displayName ?? "This watch";
+  // Activating and deleting are live writes; the platform gate disables both with one reason.
+  const writeBlocked = useWriteBlockedReason(demo.data?.enabled === true);
   const [manageTarget, setManageTarget] = useState<WatchfaceInfo | null>(null);
   const [manageOperation, setManageOperation] = useState<WatchfaceOperation>("delete");
   const [screenshotDismissed, setScreenshotDismissed] = useState(false);
@@ -265,6 +268,11 @@ export default function Watchfaces() {
                   </span>
                 ))}
               </div>
+              {writeBlocked !== null ? (
+                <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
+                  <div>{writeBlocked}</div>
+                </div>
+              ) : null}
               {screenError !== null ? (
                 <div className="notice notice-warning" role="alert" style={{ marginBottom: 12 }}>
                   <div className="spread">
@@ -297,7 +305,7 @@ export default function Watchfaces() {
                       <FaceRow
                         key={face.fileName || face.name}
                         face={face}
-                        busy={busy || working}
+                        busy={busy || working || writeBlocked !== null}
                         pending={pending}
                         onActivate={activate}
                         onDelete={startDelete}
@@ -327,6 +335,7 @@ export default function Watchfaces() {
         error={dialogError}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={writeBlocked}
         onConfirm={() => void confirmManage()}
       />
     </>

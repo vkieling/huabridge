@@ -37,6 +37,12 @@ export interface AboutInfo {
   /** SPDX expression, `AGPL-3.0-or-later`. */
   license: string;
   sourceUrl: string;
+  /** Build target the bundle runs on: `macos`, `linux` or `windows`. */
+  platform: string;
+  /** Whether live music and watch-face writes are enabled for this build. */
+  liveWatchWrites: boolean;
+  /** The one sentence a disabled live write control shows while writes are off. */
+  liveWriteBlockedReason: string | null;
 }
 
 /** Metrics the trends screen can plot. */

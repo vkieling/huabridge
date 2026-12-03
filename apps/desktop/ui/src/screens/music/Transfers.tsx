@@ -85,6 +85,7 @@ export default function Transfers({
   demoOn,
   experimental,
   modelName,
+  blockedReason,
   uploadLibraryTrack,
   enqueue,
 }: {
@@ -98,6 +99,8 @@ export default function Transfers({
   experimental: boolean;
   /** The connected model's display name for the experimental warning. */
   modelName: string;
+  /** Why live writes are off on this build; the send dialog disables its confirm. */
+  blockedReason?: string | null;
   uploadLibraryTrack: UploadLibraryTrackFn;
   enqueue: (jobs: TransferJob[]) => void;
 }) {
@@ -311,6 +314,7 @@ export default function Transfers({
         syncBusy={watchBusy}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={blockedReason}
         onConfirm={sendToWatch}
       />
 

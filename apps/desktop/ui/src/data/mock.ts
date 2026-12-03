@@ -114,7 +114,30 @@ export const MOCK_ABOUT: AboutInfo = {
   version: "0.1.0",
   license: "AGPL-3.0-or-later",
   sourceUrl: "https://github.com/vkieling/huabridge",
+  platform: "macos",
+  liveWatchWrites: true,
+  liveWriteBlockedReason: null,
 };
+
+/** The backend's live-write refusal, copied so the mock can serve the Linux build. */
+const MOCK_LIVE_WRITE_BLOCKED =
+  "Writing to the watch is off on Linux until Bluetooth is verified on real hardware.";
+
+/**
+ * The OS the browser mock pretends to run on.
+ *
+ * `?platform=linux` (or the same flag inside the hash) serves the Linux-only screens, so the
+ * connect note and the disabled write controls can be inspected and screenshotted without a Linux
+ * host. The default is macOS, the platform the shipped desktop app has always been built for.
+ */
+export function mockPlatform(): string {
+  if (typeof window === "undefined") return "macos";
+  const search = new URLSearchParams(window.location.search);
+  const direct = search.get("platform");
+  const hash = window.location.hash;
+  const inside = new URLSearchParams(hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "");
+  return direct ?? inside.get("platform") ?? "macos";
+}
 
 export const MOCK_THIRD_PARTY_NOTICES = `# Third-party notices
 
@@ -3827,7 +3850,14 @@ export const mockSource: DataSource = {
   async about() {
     await latency();
     failIfAsked("The app version");
-    return { ...MOCK_ABOUT };
+    const platform = mockPlatform();
+    const liveWatchWrites = platform === "macos";
+    return {
+      ...MOCK_ABOUT,
+      platform,
+      liveWatchWrites,
+      liveWriteBlockedReason: liveWatchWrites ? null : MOCK_LIVE_WRITE_BLOCKED,
+    };
   },
 
   async thirdPartyNotices() {
