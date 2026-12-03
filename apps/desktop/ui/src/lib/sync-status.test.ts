@@ -271,7 +271,7 @@ describe("syncStatusView", () => {
       label: "Not synced",
       tone: "idle",
       source: "none",
-      detail: "No sync history on this Mac yet.",
+      detail: "No sync history on this computer yet.",
     });
   });
 

@@ -93,7 +93,7 @@ export const MUSIC_SOURCES: MusicSource[] = [
     id: "files",
     label: "Files",
     status: "available",
-    note: "An audio file already on this Mac.",
+    note: "An audio file already on this computer.",
   },
   {
     id: "pocket-casts",

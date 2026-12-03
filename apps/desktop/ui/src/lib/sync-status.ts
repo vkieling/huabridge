@@ -305,7 +305,7 @@ export function syncStatusView(input: SyncStatusInput): SyncStatusView {
   if (last) return statusFromLast(last, now);
   return {
     label: "Not synced",
-    detail: "No sync history on this Mac yet.",
+    detail: "No sync history on this computer yet.",
     context: null,
     tone: "idle",
     busy: false,

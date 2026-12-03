@@ -3820,7 +3820,7 @@ export const mockSource: DataSource = {
     const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
     const device = DEVICES.find((entry) => entry.id === deviceId);
     if (device) device.pairing = "paired";
-    onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this Mac.` });
+    onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this computer.` });
     return { ok: true, deviceName: name, message: null };
   },
 

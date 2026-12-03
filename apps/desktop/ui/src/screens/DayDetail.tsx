@@ -453,7 +453,7 @@ export default function DayDetail() {
               onRetry={() => void detail.refetch()}
             />
             <div className="note-text" style={{ marginTop: 12 }}>
-              This screen reads the store saved on this Mac. Open{" "}
+              This screen reads the store saved on this computer. Open{" "}
               <Link className="link" to="/diagnostics">
                 Diagnostics
               </Link>{" "}

@@ -1,7 +1,7 @@
 /**
  * The words the shell uses for the link.
  *
- * Three facts are kept apart on purpose: whether this Mac holds a verified pairing, whether a
+ * Three facts are kept apart on purpose: whether this computer holds a verified pairing, whether a
  * Bluetooth session is open right now, and when the watch last answered a sync. A finished sync
  * closes the RFCOMM link by design, so "disconnected" alone must not read as "unpaired".
  */
@@ -100,7 +100,7 @@ export function connectionLinkDetail(link: ConnectionSnapshot | null | undefined
   if (!link?.deviceId) return "No watch selected";
   if (hasActiveSession(link)) return link.detail;
   if (link.pairing === "attention") {
-    return "The watch rejected this Mac's saved pairing. Pair again to continue.";
+    return "The watch rejected this computer's saved pairing. Pair again to continue.";
   }
   if (link.phase === "failed") return "Session failed";
   if (link.pairing === "paired") return "Paired · idle";

@@ -139,7 +139,7 @@ describe("App settings Huawei account", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain("Huawei account");
-    expect(markup).toContain("Stored only on this Mac.");
+    expect(markup).toContain("Stored only on this computer.");
     expect(markup).toContain("Set in this app · •••••••••0123");
     expect(markup).toContain("App setting");
     expect(markup).toContain("Change…");

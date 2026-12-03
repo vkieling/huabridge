@@ -79,7 +79,7 @@ function warningLabel(track: AppleMusicTrack): string | null {
 
 function confidencePill(track: AppleMusicTrack) {
   if (track.match === null) return <Pill tone="warning">No match</Pill>;
-  if (track.inLibrary) return <Pill tone="positive">On this Mac</Pill>;
+  if (track.inLibrary) return <Pill tone="positive">On this computer</Pill>;
   if (track.match.confidence === "low") return <Pill tone="warning">Low confidence</Pill>;
   return <Pill tone="accent">High confidence</Pill>;
 }
@@ -248,7 +248,7 @@ export default function TrackSection({
           </div>
           <div className="small muted">
             {summary.count === 0
-              ? "Select matched tracks to download them to this Mac."
+              ? "Select matched tracks to download them to this computer."
               : `About ${formatDuration(summary.transferSeconds)} to the watch later.`}
           </div>
           {summary.blocked.map(({ track, reasons }) => (
@@ -267,8 +267,8 @@ export default function TrackSection({
           disabled={!canDownload}
         >
           {summary.count === 1
-            ? "Download 1 to this Mac"
-            : `Download ${formatInt(summary.count)} to this Mac`}
+            ? "Download 1 to this computer"
+            : `Download ${formatInt(summary.count)} to this computer`}
         </button>
       </div>
     </section>

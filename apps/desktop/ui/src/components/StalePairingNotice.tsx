@@ -2,7 +2,7 @@
  * The stale-pairing notice: a plain sentence and the one action that fixes it.
  *
  * Shown when a sync or an upload ends with `StoredCredentialRejected`: the watch explicitly
- * refused the token this Mac stored. Pairing is the only repair, so the button opens the Connect
+ * refused the token this computer stored. Pairing is the only repair, so the button opens the Connect
  * screen with `?repair=1`, which opens its confirmation dialog on arrival; `pair` already backs up
  * the old record and rebinds. Reused by the sync dialog and the music screen so both say the same
  * thing; the notice does not guess why the token was lost.

@@ -126,7 +126,7 @@ function RunningProgress({ item }: { item: TransferItem }) {
   const sent = progress?.sent ?? 0;
   const fraction = progress?.fraction ?? 0;
   const downloading = progress?.stage === "downloading";
-  // Publisher downloads run on this Mac's network and don't use the watch transfer estimate.
+  // Publisher downloads run on this computer's network and don't use the watch transfer estimate.
   const rate = progress && !downloading ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
   const stage = progress ? STAGE_LABEL[progress.stage] : "Starting";
   const left = downloading ? 0 : estimateTransferSeconds(Math.max(total - sent, 0));

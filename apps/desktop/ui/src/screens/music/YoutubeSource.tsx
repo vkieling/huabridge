@@ -2,7 +2,7 @@
  * The YouTube source panel.
  *
  * One public playlist link, read with the user's own `yt-dlp`, downloaded as MP3 128 kbps into a
- * library on this Mac. This tab only reads and downloads; the library itself moved to the Transfers
+ * library on this computer. This tab only reads and downloads; the library itself moved to the Transfers
  * tab, where "Send to watch" reuses the ordinary confirmation dialog and queue.
  *
  * The panel is gated in this order: the one-time notice, the two tools (a missing one is a state,
@@ -59,7 +59,7 @@ export default function YoutubeSource({
   });
   // The playlist is read on demand and kept in the cache so a watch write does not discard it.
   // Its empty value is `null`: a store switch invalidates it back to "no playlist" rather than
-  // leaving one Mac's playlist on screen for another source.
+  // leaving one computer's playlist on screen for another source.
   const playlistQuery = useQuery<YoutubePlaylist | null>({
     queryKey: keys.youtubePlaylist,
     queryFn: () => Promise.resolve(null),
@@ -276,7 +276,7 @@ export default function YoutubeSource({
               <p>
                 This app runs your own <span className="mono">yt-dlp</span> (and{" "}
                 <span className="mono">ffmpeg</span>): it sends the playlist and video requests to
-                YouTube and to the servers YouTube names, which can see this Mac's IP address and
+                YouTube and to the servers YouTube names, which can see this computer's IP address and
                 what is requested. Downloading audio may be against YouTube's Terms of Service. You
                 are responsible for downloading only content you have the right to keep and use.
                 Nothing is requested until you accept this notice.
@@ -287,7 +287,7 @@ export default function YoutubeSource({
               </p>
               <p>
                 Only the accepted flag is stored, in a mode-0600 file. No account, cookie or
-                playlist URL is stored. Files stay in a library on this Mac until you send them to
+                playlist URL is stored. Files stay in a library on this computer until you send them to
                 the watch from Transfers. You can keep using Files without this.
               </p>
             </div>
@@ -305,7 +305,7 @@ export default function YoutubeSource({
               {noticeBusy ? "Saving…" : "I understand"}
             </button>
             <span className="small muted">
-              Your library on this Mac stays available in Transfers.
+              Your library on this computer stays available in Transfers.
             </span>
           </div>
         </div>
@@ -336,7 +336,7 @@ export default function YoutubeSource({
           <div className="notice notice-accent" role="status">
             <div>
               <strong>Browser mock.</strong> The tools, playlist and library are synthetic and no
-              request leaves this Mac.
+              request leaves this computer.
             </div>
           </div>
         ) : null}
@@ -345,7 +345,7 @@ export default function YoutubeSource({
           <div className="notice notice-warning" role="alert">
             <div>
               This watch does not advertise music storage, so a downloaded track cannot be sent to
-              it. Downloading and the library on this Mac still work.
+              it. Downloading and the library on this computer still work.
             </div>
           </div>
         ) : null}

@@ -107,7 +107,7 @@ export default function MusicDeleteDialog({
             {stalePairing ? (
               <div className="notice notice-warning" role="alert">
                 <div>
-                  The watch no longer accepts the saved pairing from this Mac. Pair again before
+                  The watch no longer accepts the saved pairing from this computer. Pair again before
                   trying another delete.
                 </div>
               </div>

@@ -10,7 +10,7 @@
  * A scoped caller (`openSync(["files"])`, Connect's first sync) passes its own list and never reads
  * this saved selection; only a sync started without areas uses it.
  *
- * The selection is local to this Mac and survives a reload. The key carries the version, so a
+ * The selection is local to this computer and survives a reload. The key carries the version, so a
  * future shape can be read without guessing, and every read validates: an unreadable value, an
  * unknown id, a duplicated id or an empty list falls back to the standard six.
  */

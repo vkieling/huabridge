@@ -18,7 +18,7 @@ export const STORED_CREDENTIAL_REJECTED_PHRASE =
  * prove.
  */
 export const STALE_PAIRING_MESSAGE =
-  "The watch no longer accepts the saved pairing from this Mac. It may have been reset or paired with another device since. Pair again to continue.";
+  "The watch no longer accepts the saved pairing from this computer. It may have been reset or paired with another device since. Pair again to continue.";
 
 /** True when `message` is the session's stale-pairing rejection. */
 export function isStalePairingMessage(message: string | null | undefined): boolean {

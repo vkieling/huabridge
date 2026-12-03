@@ -413,7 +413,7 @@ export default function Device() {
               <EmptyState title="Capabilities have not been read yet" action={syncAction}>
                 {deviceIncluded
                   ? "A sync reads the watch’s capability map on the same connection it uses for the device information, so no extra request is sent and nothing on the watch changes."
-                  : "The Device area is not in your sync selection, so the capability map has never been read on this Mac. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
+                  : "The Device area is not in your sync selection, so the capability map has never been read on this computer. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
               </EmptyState>
             ) : (
               <ErrorBlock
@@ -518,7 +518,7 @@ export default function Device() {
               <EmptyState title="Services have not been read yet" action={syncAction}>
                 {deviceIncluded
                   ? "Not read yet. A sync reads the watch’s services on the same connection it uses for the device information, so no extra request is sent."
-                  : "The Device area is not in your sync selection, so the service list has never been read on this Mac. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
+                  : "The Device area is not in your sync selection, so the service list has never been read on this computer. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
               </EmptyState>
             ) : (
               <ErrorBlock

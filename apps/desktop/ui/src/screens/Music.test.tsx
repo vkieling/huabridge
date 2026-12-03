@@ -256,7 +256,7 @@ describe("Music screen", () => {
 
     expect(markup).toMatch(/id="music-tab-files"[^>]*aria-selected="true"/);
     expect(markup).not.toMatch(/id="music-panel-files"[^>]*hidden/);
-    expect(markup).toContain("An audio file already on this Mac.");
+    expect(markup).toContain("An audio file already on this computer.");
     expect(markup).toContain("Choose a file");
     expect(markup).not.toContain("Music sources");
     expect(markup).not.toContain('class="rail-item source-item"');

@@ -51,7 +51,7 @@ describe("Spotify mock source", () => {
     ).rejects.toThrow("Paste a public Spotify playlist, album or track link.");
   });
 
-  it("downloads Spotify metadata into the one library on this Mac", async () => {
+  it("downloads Spotify metadata into the one library on this computer", async () => {
     const progress: string[] = [];
     const result = await mockSource.spotifyDownload(
       {

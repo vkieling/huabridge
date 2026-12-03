@@ -194,7 +194,7 @@ export function SyncControl({
                 <Dialog.Title className="dialog-title">What Sync now reads</Dialog.Title>
                 <Dialog.Description id="sync-area-menu-sub" className="dialog-sub">
                   Pick the watch areas each sync reads. Changes are saved as your default on this
-                  Mac; a screen&rsquo;s own sync button can still read one area on its own.
+                  computer; a screen&rsquo;s own sync button can still read one area on its own.
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>

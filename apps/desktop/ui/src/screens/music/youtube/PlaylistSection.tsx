@@ -1,6 +1,6 @@
 /**
  * The playlist side of the YouTube panel: the link form and the resolved playlist with its check
- * rows, selection summary and the "Download … to this Mac" action.
+ * rows, selection summary and the "Download … to this computer" action.
  *
  * Both halves are presentational so the notice/tool gates stay in `YoutubeSource`; the form owns no
  * request and the preview owns no selection state. Downloads are local work: the copy says the
@@ -294,7 +294,7 @@ export function PlaylistPreview({
           </span>
         </label>
         <span className="small muted">
-          Checked items download to this Mac; send them to the watch from Transfers.
+          Checked items download to this computer; send them to the watch from Transfers.
         </span>
       </div>
 
@@ -335,7 +335,7 @@ export function PlaylistPreview({
           ))}
         </div>
         <button type="button" className="btn btn-primary" onClick={onDownload} disabled={!canDownload}>
-          {downloadRunning ? "Downloading…" : `Download ${formatInt(summary.count)} to this Mac`}
+          {downloadRunning ? "Downloading…" : `Download ${formatInt(summary.count)} to this computer`}
         </button>
       </div>
       {downloadBlockedReason !== null ? (

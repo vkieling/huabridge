@@ -120,7 +120,7 @@ describe("Connect demo offer", () => {
 
     expect(markup).toContain("Choose a watch to pair");
     expect(markup).toContain("No paired watch found");
-    expect(markup).toContain("Put the watch in pairing mode and check Bluetooth on this Mac.");
+    expect(markup).toContain("Put the watch in pairing mode and check Bluetooth on this computer.");
     expect(markup).not.toContain("phone releases it");
     expect(markup).toContain("Explore with demo data");
   });
@@ -336,7 +336,7 @@ describe("Connect preflight", () => {
     expect(markup).toContain("Not paired");
     expect(markup).toContain("Saved pairing");
     expect(markup).toContain(
-      "means this Mac has a credential for the watch. It does not mean the watch is connected.",
+      "means this computer has a credential for the watch. It does not mean the watch is connected.",
     );
   });
 });
@@ -347,7 +347,7 @@ describe("Connect saved pairing", () => {
 
     expect(markup).not.toContain("Already paired");
     expect(markup).toContain(
-      "This Mac has a saved pairing for HUAWEI WATCH FIT 4 (second). It is not connected now.",
+      "This computer has a saved pairing for HUAWEI WATCH FIT 4 (second). It is not connected now.",
     );
     expect(markup).toMatch(/btn btn-primary[^>]*>Sync now<\/button>/);
     expect(markup).toMatch(/class="btn"[^>]*>Pair again…<\/button>/);

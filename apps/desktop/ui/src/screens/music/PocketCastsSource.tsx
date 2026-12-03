@@ -266,12 +266,12 @@ function ConsentNotice({
             with the e-mail and password you enter, and{" "}
             <span className="mono">podcast-api.pocketcasts.com</span> for public show and episode
             lists. Downloading an episode requests the audio from that publisher's own server,
-            which can see this Mac's IP address and the request. Pocket Casts has no official
+            which can see this computer's IP address and the request. Pocket Casts has no official
             public API, so these community-documented endpoints can change without notice.
           </div>
         </div>
         <ul className="stack-sm note-text">
-          <li>Only the session token is stored, in a mode-0600 file under this Mac's config.</li>
+          <li>Only the session token is stored, in a mode-0600 file under this computer's config.</li>
           <li>The password is used once for sign-in and is never stored or logged.</li>
           <li>
             Accounts created with Google or Apple sign-in have no Pocket Casts password, so this
@@ -361,7 +361,7 @@ function SignInPanel({
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? "Signing in…" : "Sign in to Pocket Casts"}
           </button>
-          <span className="small muted">The account stays on this Mac until you sign out.</span>
+          <span className="small muted">The account stays on this computer until you sign out.</span>
         </div>
       </form>
     </Panel>
@@ -650,7 +650,7 @@ function ProviderBrowser({
           <div className="notice notice-accent" role="status">
             <div>
               <strong>Demo mode.</strong>{" "}
-              {demoNote ?? "These are synthetic episodes; no request leaves this Mac."} Uploads go
+              {demoNote ?? "These are synthetic episodes; no request leaves this computer."} Uploads go
               to the simulator with a generated one-second silence.
             </div>
           </div>

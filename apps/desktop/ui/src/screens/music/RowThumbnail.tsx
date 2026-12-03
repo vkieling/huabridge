@@ -6,7 +6,7 @@
  * whether the image loads, is missing or fails, so a row never shifts.
  *
  * Every provider URL is validated in Rust before it reaches this component. A missing value, or an
- * image that fails to load on this Mac, falls back to the source's existing tab icon.
+ * image that fails to load on this computer, falls back to the source's existing tab icon.
  */
 
 import { useState } from "react";

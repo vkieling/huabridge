@@ -85,7 +85,7 @@ export function refreshEveryQuery(queryClient: QueryClient): Promise<void> {
  *
  * Every write path goes through here so a screen cannot forget: a music upload stores a track, and
  * pairing stores a credential and reads the capability list. `changed` is for a call that reports a
- * refusal, such as a pair the watch declined, where nothing on this Mac needs refetching.
+ * refusal, such as a pair the watch declined, where nothing on this computer needs refetching.
  */
 export async function withWatchWrite<T>(
   queryClient: QueryClient,

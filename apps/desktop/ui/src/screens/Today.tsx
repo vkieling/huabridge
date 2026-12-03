@@ -108,13 +108,13 @@ export default function Today() {
   const subtitle = (() => {
     if (day.isError) {
       return isToday
-        ? "Today's saved activity could not be read on this Mac."
-        : `The saved history for ${formatDayLong(selected)} could not be read on this Mac.`;
+        ? "Today's saved activity could not be read on this computer."
+        : `The saved history for ${formatDayLong(selected)} could not be read on this computer.`;
     }
     if (loading) {
       return isToday
-        ? "Reading today's activity, sleep and workouts saved on this Mac."
-        : `Reading ${formatDayLong(selected)} from the history saved on this Mac.`;
+        ? "Reading today's activity, sleep and workouts saved on this computer."
+        : `Reading ${formatDayLong(selected)} from the history saved on this computer.`;
     }
     const summary = day.data;
     const sleep = summary.sleep;
@@ -131,7 +131,7 @@ export default function Today() {
     }
     return (
       <>
-        A past day saved on this Mac
+        A past day saved on this computer
         {sleep
           ? ` · ${formatMinutes(sleep.asleepMinutes)} asleep${sleep.date === selected ? "" : ` (${formatDay(sleep.date)})`}`
           : " · no sleep record"}
@@ -183,7 +183,7 @@ export default function Today() {
               onRetry={() => void day.refetch()}
             />
             <div className="note-text" style={{ marginTop: 12 }}>
-              The screen reads the store saved on this Mac. Open{" "}
+              The screen reads the store saved on this computer. Open{" "}
               <Link className="link" to="/diagnostics">
                 Diagnostics
               </Link>{" "}
@@ -368,7 +368,7 @@ export default function Today() {
             >
               {isToday
                 ? "No activity is saved for today yet. Connect the watch and sync, and the day appears here."
-                : "No activity is saved on this Mac for this date. A sync reads the last few days; older days come from the history already saved here."}
+                : "No activity is saved on this computer for this date. A sync reads the last few days; older days come from the history already saved here."}
             </EmptyState>
           ) : (
             <>
@@ -751,7 +751,7 @@ function WorkoutsPanel({
           }
         >
           {stored === 0
-            ? "The watch has no workouts on this Mac yet. Sync the workouts area to read them."
+            ? "The watch has no workouts on this computer yet. Sync the workouts area to read them."
             : isToday
               ? "No session has been recorded today. Earlier sessions stay in Workouts."
               : "The watch has no session recorded on this date."}
@@ -855,7 +855,7 @@ function TodaySkeleton({ isToday }: { isToday: boolean }) {
   return (
     <>
       <p className="note-text" style={{ marginBottom: 12 }} aria-live="polite">
-        Reading {isToday ? "today's" : "this day's"} saved activity, sleep and workouts on this Mac…
+        Reading {isToday ? "today's" : "this day's"} saved activity, sleep and workouts on this computer…
       </p>
       <div className="kpi-strip" aria-busy="true" aria-label="Loading today's totals">
         {Array.from({ length: 6 }, (_, index) => (

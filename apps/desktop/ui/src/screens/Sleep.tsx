@@ -154,7 +154,7 @@ export default function Sleep() {
               >
                 {filesIncluded
                   ? "The watch’s detailed nights, including score and stages, come from its files area (the TruSleep dictionary). Sync files to read them."
-                  : "Your saved sync selection leaves out the files area, so the detailed nights from the TruSleep dictionary have never been read on this Mac. Sync files reads them once, or add Files in the top bar’s Sync now."}
+                  : "Your saved sync selection leaves out the files area, so the detailed nights from the TruSleep dictionary have never been read on this computer. Sync files reads them once, or add Files in the top bar’s Sync now."}
               </EmptyState>
             ) : filesUnsupported ? (
               <EmptyState title="Detailed sleep is not supported">

@@ -159,7 +159,7 @@ export function spotifyTrackFit(track: SpotifyTrack, library: MusicLibrary): Tra
 }
 
 /**
- * Whether a row can be downloaded: it needs a match, must not already be on this Mac, and must fit
+ * Whether a row can be downloaded: it needs a match, must not already be on this computer, and must fit
  * the watch. A duration mismatch stays selectable — the warning is the user's decision — but it is
  * not selected by default.
  */
