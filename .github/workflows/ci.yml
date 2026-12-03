@@ -14,9 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# The Tauri shell and the Swift helper are macOS-only. Every other crate, the CLI and the
-# simulator are portable and run on all three hosts; the Linux and Windows jobs build and test
-# exactly those, and smoke-run the CLI against the simulator.
+# The Tauri shell compiles on Linux (BlueZ) and macOS (the Swift helper); Windows is not a desktop
+# target, so the Windows job builds the CLI, the simulator and the libraries only. Every portable
+# crate is built and tested on all three hosts, and the Linux and Windows jobs smoke-run the CLI
+# against the simulator. The bundled desktop installers are still macOS-only.
 jobs:
   macos:
     name: macOS gates
@@ -46,6 +47,10 @@ jobs:
   linux:
     name: Linux Rust gates
     runs-on: ubuntu-latest
+    env:
+      # Linking the Tauri test binaries is memory-heavy: cargo's default per-CPU parallelism OOMs
+      # the linker on the 7 GB runner once the desktop shell is part of the workspace tests.
+      CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Rust
@@ -53,16 +58,23 @@ jobs:
         with:
           toolchain: "1.100.0"
           components: clippy,rustfmt
-      - name: Install BlueZ build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+      - name: Install BlueZ and WebKitGTK build dependencies
+        # bluer needs libdbus-1; the Tauri shell needs GTK, WebKitGTK, appindicator and librsvg.
+        # The shell's build script creates the placeholder `ui/dist` when the frontend has not been
+        # built, so these gates need no Node step.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libdbus-1-dev pkg-config \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Formatting
         run: cargo fmt --all --check
-      - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
-        run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
-      - name: "Tests (desktop shell excluded: it is macOS-only for now)"
-        run: cargo test --workspace --exclude huabridge-desktop --no-fail-fast
+      - name: Clippy (workspace, desktop shell included)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (workspace, desktop shell included)
+        run: cargo test --workspace --no-fail-fast
       - name: Simulator smoke run
         run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
 
@@ -80,9 +92,9 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Formatting
         run: cargo fmt --all --check
-      - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
+      - name: "Clippy (desktop shell excluded: Windows has no desktop target)"
         run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
-      - name: "Tests (desktop shell excluded: it is macOS-only for now)"
+      - name: "Tests (desktop shell excluded: Windows has no desktop target)"
         run: cargo test --workspace --exclude huabridge-desktop --no-fail-fast
       - name: Simulator smoke run
         run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
