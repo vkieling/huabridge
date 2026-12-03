@@ -22,7 +22,7 @@ use crate::dto::{
     TraceDirection,
 };
 use crate::error::{CommandError, CommandResult};
-use crate::opener::{SessionSetup, open_helper_transport};
+use crate::opener::{SessionSetup, open_live_transport};
 use crate::state::AppState;
 use crate::time;
 
@@ -111,9 +111,8 @@ pub async fn pair(
     let mut open = move || {
         let address = open_address.clone();
         async move {
-            open_helper_transport(&address, crate::opener::LIVE_TIMEOUT)
+            open_live_transport(&address, crate::opener::LIVE_TIMEOUT)
                 .await
-                .map(huabridge_transport::boxed)
                 .map_err(|error| match error {
                     ConnectError::Transport(error) => error,
                     other => TransportError::Failed(other.to_string()),

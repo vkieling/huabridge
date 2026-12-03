@@ -1,11 +1,14 @@
-//! The `SessionOpener` the desktop sync runs on: the simulator in demo mode, the Swift helper in
-//! live mode.
+//! The `SessionOpener` the desktop sync runs on: the simulator in demo mode, the platform Bluetooth
+//! front end in live mode.
 //!
 //! `huabridge_session::fetch` opens one authenticated, read-only session per area; this module gives
 //! it one fresh link per call, exactly like the CLI. In demo mode the link is a
-//! [`huabridge_sim::SimTransport`] restricted to `Intent::Fetch(area)`; live mode spawns
-//! `huabridge-bt-helper` and opens the Huawei RFCOMM channel (`docs/helper-protocol.md`). Live mode is
-//! never exercised by the offline tests.
+//! [`huabridge_sim::SimTransport`] restricted to `Intent::Fetch(area)`; live mode goes through
+//! `huabridge_transport::platform`, which is the macOS Swift helper on macOS and the BlueZ transport
+//! on Linux (`docs/linux.md`). Live mode is never exercised by the offline tests.
+//!
+//! This module also owns the platform fact every write gate reads: whether live music and watch-face
+//! writes have been verified on the platform this bundle runs on.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,20 +27,33 @@ use huabridge_session::fetch::SessionOpener;
 use huabridge_session::music_upload::UploadSessions;
 use huabridge_sim::SimModel;
 use huabridge_sim::transport::SimTransport;
-use huabridge_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
-use huabridge_transport::{Transport, TransportError};
+use huabridge_transport::platform::{LiveHelper, OpenOptions};
+use huabridge_transport::{DynTransport, Transport};
 
 use crate::demo::{DemoWorkspace, demo_profile};
 
 /// Deadline the desktop gives one area connection.
 pub const LIVE_TIMEOUT: Duration = Duration::from_secs(12);
 
+/// Whether live music and watch-face writes have been verified on this platform.
+///
+/// macOS writes are verified on the Watch Fit 4. The Linux BlueZ transport has never run against a
+/// watch (`docs/linux.md`), so live writes stay off there until the hardware runbook is complete;
+/// reads, sync, fetch and pairing remain available. Demo mode is unaffected on every platform
+/// because the simulator never reaches a watch. Flipping this is a deliberate code change after the
+/// Linux verification run, not an environment switch.
+pub const LIVE_WATCH_WRITES_VERIFIED: bool = cfg!(target_os = "macos");
+
+/// What every live write control and refusal shows while [`LIVE_WATCH_WRITES_VERIFIED`] is false.
+pub const LIVE_WATCH_WRITES_UNVERIFIED_NOTE: &str =
+    "Writing to the watch is off on Linux until Bluetooth is verified on real hardware.";
+
 /// Which link the app uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// The in-process simulator with a throwaway store.
     Demo,
-    /// The macOS Bluetooth helper against a real watch.
+    /// The platform Bluetooth front end against a real watch.
     Live,
 }
 
@@ -134,7 +150,7 @@ impl WatchOpener {
 
     /// Drains the demo connections' served command headers, one entry per area.
     ///
-    /// Live mode returns nothing: the helper's wire never exposes this to the app. Demo mode uses it
+    /// Live mode returns nothing: the live front end never exposes this to the app. Demo mode uses it
     /// in tests to prove an incremental sync really asked the simulator for fewer records than the
     /// previous run.
     pub fn take_demo_requests(&mut self) -> Vec<(Area, Vec<(u8, u8)>)> {
@@ -167,14 +183,15 @@ impl WatchOpener {
             .await
     }
 
-    /// Opens the area connection over the Bluetooth helper.
+    /// Opens the area connection over the platform Bluetooth front end.
     async fn open_live(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
-        let transport = open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+        let transport = open_live_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
         self.connect(transport, SessionIntent::Fetch(area), area)
             .await
     }
 
-    /// Opens one upload session: the simulator restricted to `Intent::UploadMusic`, or the helper.
+    /// Opens one upload session: the simulator restricted to `Intent::UploadMusic`, or the live
+    /// front end.
     ///
     /// # Errors
     ///
@@ -196,7 +213,7 @@ impl WatchOpener {
             }
             Mode::Live => {
                 let transport =
-                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                    open_live_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
                 self.connect(transport, SessionIntent::UploadMusic, Area::Music)
                     .await
             }
@@ -204,7 +221,7 @@ impl WatchOpener {
     }
 
     /// Opens one music delete session: the simulator restricted to `Intent::MusicManage`, or the
-    /// helper.
+    /// front end.
     ///
     /// # Errors
     ///
@@ -226,7 +243,7 @@ impl WatchOpener {
             }
             Mode::Live => {
                 let transport =
-                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                    open_live_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
                 self.connect(transport, SessionIntent::MusicManage, Area::Music)
                     .await
             }
@@ -234,7 +251,7 @@ impl WatchOpener {
     }
 
     /// Opens one watchface manage session: the simulator restricted to
-    /// `Intent::WatchfaceManage`, or the helper.
+    /// `Intent::WatchfaceManage`, or the live front end.
     ///
     /// # Errors
     ///
@@ -256,7 +273,7 @@ impl WatchOpener {
             }
             Mode::Live => {
                 let transport =
-                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                    open_live_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
                 self.connect(transport, SessionIntent::WatchfaceManage, Area::Watchfaces)
                     .await
             }
@@ -264,7 +281,7 @@ impl WatchOpener {
     }
 
     /// Opens one event-alarm update session: the simulator restricted to
-    /// `Intent::AlarmManage`, or the helper.
+    /// `Intent::AlarmManage`, or the live front end.
     ///
     /// # Errors
     ///
@@ -286,7 +303,7 @@ impl WatchOpener {
             }
             Mode::Live => {
                 let transport =
-                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                    open_live_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
                 self.connect(transport, SessionIntent::AlarmManage, Area::Alarms)
                     .await
             }
@@ -367,49 +384,25 @@ impl SessionOpener for WatchOpener {
     }
 }
 
-/// A helper child kept alive for as long as its transport.
-struct HelperTransport {
-    transport: SwiftHelperTransport,
-    _helper: SwiftHelper,
-}
-
-impl Transport for HelperTransport {
-    fn write<'a>(
-        &'a mut self,
-        bytes: &'a [u8],
-    ) -> impl Future<Output = Result<(), TransportError>> + Send + 'a {
-        self.transport.write(bytes)
-    }
-
-    fn read<'a>(&'a mut self) -> impl Future<Output = Option<Vec<u8>>> + Send + 'a {
-        self.transport.read()
-    }
-
-    fn close<'a>(&'a mut self) -> impl Future<Output = ()> + Send + 'a {
-        self.transport.close()
-    }
-}
-
-/// Spawns the Swift helper and opens the Huawei channel to one watch.
+/// Opens the Huawei channel to one watch through the platform Bluetooth front end.
 ///
-/// Used by both sync and pairing so the two flows never diverge in how they open the link.
+/// Used by both sync and pairing so the two flows never diverge in how they open the link. The
+/// returned transport owns whatever the front end needs for the channel's lifetime: the helper
+/// child on macOS, the BlueZ RFCOMM socket and its profile registration on Linux.
 ///
 /// # Errors
 ///
-/// [`ConnectError::Transport`] when the helper cannot be found, started or opened.
-pub async fn open_helper_transport(
+/// [`ConnectError::Transport`] when the front end is unavailable, cannot be started, or cannot open
+/// the channel.
+pub async fn open_live_transport(
     address: &str,
     timeout: Duration,
-) -> Result<impl Transport + 'static, ConnectError> {
-    let helper = SwiftHelper::spawn_resolved()
+) -> Result<DynTransport, ConnectError> {
+    let helper = LiveHelper::spawn_resolved()
         .await
         .map_err(ConnectError::Transport)?;
-    let transport = helper
+    helper
         .open(OpenOptions::new(address, timeout))
         .await
-        .map_err(ConnectError::Transport)?;
-    Ok(HelperTransport {
-        transport,
-        _helper: helper,
-    })
+        .map_err(ConnectError::Transport)
 }
