@@ -23,6 +23,7 @@ export default function WatchfaceManageDialog({
   error,
   experimental = false,
   modelName = "This watch",
+  blockedReason = null,
   onConfirm,
 }: {
   open: boolean;
@@ -36,6 +37,8 @@ export default function WatchfaceManageDialog({
   experimental?: boolean;
   /** The connected model's display name for the experimental warning. */
   modelName?: string;
+  /** Why live writes are off on this build; demo mode never sets it. */
+  blockedReason?: string | null;
   onConfirm: () => void;
 }) {
   const label = face?.name || face?.fileName || "this face";
@@ -84,6 +87,11 @@ export default function WatchfaceManageDialog({
                 </div>
               </div>
             ) : null}
+            {blockedReason !== null ? (
+              <div className="notice notice-warning" role="status">
+                <div>{blockedReason}</div>
+              </div>
+            ) : null}
             {error !== null ? (
               <div className="notice notice-warning" role="alert">
                 <div>{error}</div>
@@ -99,7 +107,7 @@ export default function WatchfaceManageDialog({
                 type="button"
                 className={deleting ? "btn btn-danger" : "btn btn-primary"}
                 onClick={onConfirm}
-                disabled={busy || face === null}
+                disabled={busy || face === null || blockedReason !== null}
               >
                 {busy ? "Working…" : deleting ? "Delete face" : "Use this face"}
               </button>

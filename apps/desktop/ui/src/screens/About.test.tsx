@@ -24,6 +24,9 @@ const ABOUT: AboutInfo = {
   version: "0.1.0",
   license: "AGPL-3.0-or-later",
   sourceUrl: "https://github.com/vkieling/huabridge",
+  platform: "macos",
+  liveWatchWrites: true,
+  liveWriteBlockedReason: null,
 };
 
 const NOTICES = `# Third-party notices

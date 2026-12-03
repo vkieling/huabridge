@@ -65,6 +65,7 @@ function renderDialog({
   syncBusy = false,
   experimental = false,
   modelName = "HUAWEI WATCH FIT 4",
+  blockedReason = null,
   onOpenChange = vi.fn<(open: boolean) => void>(),
   onConfirm = vi.fn<() => void>(),
 }: {
@@ -73,6 +74,7 @@ function renderDialog({
   syncBusy?: boolean;
   experimental?: boolean;
   modelName?: string;
+  blockedReason?: string | null;
   onOpenChange?: (open: boolean) => void;
   onConfirm?: () => void;
 } = {}) {
@@ -90,6 +92,7 @@ function renderDialog({
         syncBusy={syncBusy}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={blockedReason}
         onConfirm={onConfirm}
       />,
     );
@@ -195,6 +198,14 @@ describe("UploadDialog", () => {
 
   it("keeps Upload disabled when there is nothing to send", () => {
     const { onConfirm } = renderDialog({ uploads: [] });
+
+    expect(button("Upload").disabled).toBe(true);
+    click("Upload");
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("refuses to send where the backend says live writes are unverified", () => {
+    const { onConfirm } = renderDialog({ blockedReason: "Writes are off on this build." });
 
     expect(button("Upload").disabled).toBe(true);
     click("Upload");

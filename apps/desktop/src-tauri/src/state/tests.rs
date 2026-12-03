@@ -799,7 +799,34 @@ fn an_unverified_model_refuses_watch_writes_even_when_confirmed() {
 
     store_model(&state, "FF:FF:FF:00:00:41", "SYA-B19");
     state.select_device("FF:FF:FF:00:00:41", "HUAWEI WATCH FIT 4-A1B2");
+    #[cfg(target_os = "macos")]
     assert!(state.require_write_support(false).is_ok());
+    #[cfg(not(target_os = "macos"))]
+    assert!(matches!(
+        state.require_write_support(false),
+        Err(CommandError::WatchWriteUnverified)
+    ));
+}
+
+#[test]
+fn a_live_write_needs_a_verified_platform_and_demo_never_does() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let state = AppState::for_test(directory.path());
+    state.select_device("FF:FF:FF:00:00:44", "HUAWEI WATCH FIT 4-A1B2");
+
+    // The Fit 4 profile is verified on every host, but only macOS has a verified live write path.
+    // On Linux the BlueZ link has never written to a watch, so a verified model is still refused.
+    #[cfg(target_os = "macos")]
+    assert!(state.require_write_support(false).is_ok());
+    #[cfg(not(target_os = "macos"))]
+    assert!(matches!(
+        state.require_write_support(false),
+        Err(CommandError::WatchWriteUnverified)
+    ));
+
+    // Demo mode targets the simulator, so its verified model keeps writing on every platform.
+    let demo = AppState::demo().expect("demo state");
+    assert!(demo.require_write_support(false).is_ok());
 }
 
 #[test]

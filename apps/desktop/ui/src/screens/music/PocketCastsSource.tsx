@@ -380,6 +380,7 @@ function ProviderBrowser({
   enqueue,
   experimental,
   modelName,
+  blockedReason,
   demo,
   demoNote,
   signingOut,
@@ -996,6 +997,7 @@ function ProviderBrowser({
         syncBusy={syncBusy}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={blockedReason}
         onConfirm={addToWatch}
       />
 

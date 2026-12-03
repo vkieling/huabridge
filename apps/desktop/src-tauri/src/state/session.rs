@@ -97,16 +97,20 @@ impl AppState {
         })
     }
 
-    /// Refuses a watch write the selected model's support tier does not allow.
+    /// Refuses a watch write the selected model's support tier or this platform does not allow.
     ///
     /// Music upload/delete and watchface activation/deletion change the watch. A verified model
-    /// writes. An experimental model writes only when the caller passes
-    /// `experimental_confirmed`, the value the screen sets after its one-time-per-operation
-    /// warning dialog; an unverified or unknown model never writes. Reads stay available. The
-    /// front end shows the returned message verbatim.
+    /// writes only where live writes have been verified on this platform
+    /// ([`crate::opener::LIVE_WATCH_WRITES_VERIFIED`]); on Linux every live write is refused with
+    /// [`CommandError::WatchWriteUnverified`] until the BlueZ runbook is complete. An experimental
+    /// model writes only when the caller passes `experimental_confirmed`, the value the screen sets
+    /// after its one-time-per-operation warning dialog; an unverified or unknown model never writes.
+    /// Reads, sync, fetch and pairing stay available, and demo mode keeps writing to the simulator.
+    /// The front end shows the returned message verbatim.
     ///
     /// # Errors
     ///
+    /// [`CommandError::WatchWriteUnverified`] when the platform has no verified live write path,
     /// [`CommandError::ExperimentalModelConfirmationRequired`] when an experimental model was not
     /// confirmed, or [`CommandError::UnverifiedModel`] when the profile has no write support.
     pub(crate) fn require_write_support(&self, experimental_confirmed: bool) -> CommandResult<()> {
@@ -127,7 +131,10 @@ impl AppState {
             self.profile_for(&address, &name)
         };
         match profile.support {
-            Support::Verified => Ok(()),
+            // The simulator never reaches a watch, so its writes are not tied to a verified live
+            // link; a verified model still writes there on every platform.
+            Support::Verified if demo || crate::opener::LIVE_WATCH_WRITES_VERIFIED => Ok(()),
+            Support::Verified => Err(CommandError::WatchWriteUnverified),
             Support::Experimental if experimental_confirmed => Ok(()),
             Support::Experimental => Err(CommandError::ExperimentalModelConfirmationRequired(
                 profile.display_name,

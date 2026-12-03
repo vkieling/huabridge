@@ -114,6 +114,13 @@ pub enum CommandError {
     /// The alarm change failed, was stale or could not be confirmed.
     #[error("{0}")]
     Alarm(String),
+    /// This platform has no verified live write path, so watch writes stay off.
+    ///
+    /// The Linux BlueZ link builds, but no real watch has been written through it
+    /// (`docs/linux.md`). Reads, sync, fetch and pairing remain available; demo mode keeps writing
+    /// to the simulator.
+    #[error("{}", crate::opener::LIVE_WATCH_WRITES_UNVERIFIED_NOTE)]
+    WatchWriteUnverified,
     /// The selected model has no verified profile, so watch writes stay off.
     ///
     /// Reads, pairing and connecting remain available; see `docs/architecture.md`, "Selection at

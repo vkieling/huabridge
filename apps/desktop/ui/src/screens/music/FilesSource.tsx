@@ -53,6 +53,7 @@ export default function FilesSource({
   syncBusy,
   experimental,
   modelName,
+  blockedReason,
   note,
   uploadMusic,
   enqueue,
@@ -250,6 +251,7 @@ export default function FilesSource({
         syncBusy={syncBusy}
         experimental={experimental}
         modelName={modelName}
+        blockedReason={blockedReason}
         onConfirm={confirmUpload}
       />
     </Panel>

@@ -62,6 +62,11 @@ export interface MusicSourceProps {
   experimental?: boolean;
   /** The connected model's display name for the experimental warning. */
   modelName?: string;
+  /**
+   * Why live writes are off on this build, from the app info; `null` when an upload may start.
+   * Demo mode never sets it.
+   */
+  blockedReason?: string | null;
   /** The panel's one-line subtitle. */
   note: string;
   /** The confirmed upload path; it closes its connection before returning. */

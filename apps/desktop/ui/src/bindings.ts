@@ -714,6 +714,19 @@ export type AboutInfo = {
 	license: string,
 	/**  Source repository. */
 	sourceUrl: string,
+	/**
+	 *  Build target the bundle runs on; the UI branches on `linux` for the unverified-Bluetooth
+	 *  note.
+	 */
+	platform: string,
+	/**
+	 *  Whether live music and watch-face writes are enabled for this build.
+	 *
+	 *  Demo mode may still write to the simulator: nothing there reaches a watch.
+	 */
+	liveWatchWrites: boolean,
+	/**  The one sentence a live write control shows while [`Self::live_watch_writes`] is false. */
+	liveWriteBlockedReason: string | null,
 };
 
 /**
@@ -1089,6 +1102,14 @@ export type CommandError =
 "AlarmConfirmationRequired" |
 /**  The alarm change failed, was stale or could not be confirmed. */
 ({ Alarm: string }) & { About?: never; Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Export?: never; ExternalLink?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+/**
+ *  This platform has no verified live write path, so watch writes stay off.
+ *
+ *  The Linux BlueZ link builds, but no real watch has been written through it
+ *  (`docs/linux.md`). Reads, sync, fetch and pairing remain available; demo mode keeps writing
+ *  to the simulator.
+ */
+"WatchWriteUnverified" |
 /**
  *  The selected model has no verified profile, so watch writes stay off.
  *

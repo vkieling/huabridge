@@ -32,6 +32,7 @@ export default function UploadDialog({
   syncBusy,
   experimental = false,
   modelName = "This watch",
+  blockedReason = null,
   onConfirm,
 }: {
   open: boolean;
@@ -43,6 +44,11 @@ export default function UploadDialog({
   experimental?: boolean;
   /** The model name the experimental warning names. */
   modelName?: string;
+  /**
+   * Why live writes are off on this build, from the app info. Demo mode never sets it, and the
+   * backend refuses the same write with this sentence if a caller misses the gate.
+   */
+  blockedReason?: string | null;
   onConfirm: () => void;
 }) {
   const total = uploads.reduce((sum, upload) => sum + upload.bytes, 0);
@@ -93,6 +99,11 @@ export default function UploadDialog({
                 <div>Demo mode sends this to the simulator, not a real watch.</div>
               </div>
             ) : null}
+            {blockedReason !== null ? (
+              <div className="notice notice-warning" role="status">
+                <div>{blockedReason}</div>
+              </div>
+            ) : null}
             {syncBusy ? (
               <div className="notice notice-warning" role="status">
                 <div>Another watch operation is running. Wait for it to finish before uploading.</div>
@@ -108,7 +119,7 @@ export default function UploadDialog({
                 type="button"
                 className="btn btn-primary"
                 onClick={onConfirm}
-                disabled={syncBusy || uploads.length === 0}
+                disabled={syncBusy || uploads.length === 0 || blockedReason !== null}
               >
                 Upload
               </button>
