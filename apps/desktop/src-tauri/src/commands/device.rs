@@ -35,7 +35,7 @@ pub(crate) async fn list_devices(
             last_seen,
         }]);
     }
-    let helper = huabridge_transport::swift_helper::process::SwiftHelper::spawn_resolved().await?;
+    let helper = huabridge_transport::platform::LiveHelper::spawn_resolved().await?;
     let discovery = helper.discovery();
     let devices = discovery.paired_devices().await?;
     let mut summaries = Vec::with_capacity(devices.len());

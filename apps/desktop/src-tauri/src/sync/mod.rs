@@ -663,14 +663,14 @@ pub fn demo_store_is_empty(state: &AppState) -> bool {
         .unwrap_or(true)
 }
 
-/// The Bluetooth name the helper's paired-device list reports for `address`.
+/// The Bluetooth name the platform's paired-device list reports for `address`.
 ///
-/// The system list is where macOS keeps the name the user sees (`HUAWEI WATCH FIT 4-…`), which the
-/// device document does not carry. A helper failure is not a sync failure: the caller falls back to
-/// the stored name, then the recognized model label, then a neutral `Huawei watch` — never the
+/// The system list is where the OS keeps the name the user sees (`HUAWEI WATCH FIT 4-…`), which the
+/// device document does not carry. A front-end failure is not a sync failure: the caller falls back
+/// to the stored name, then the recognized model label, then a neutral `Huawei watch` — never the
 /// address.
 async fn paired_device_name(address: &str) -> Option<String> {
-    let helper = huabridge_transport::swift_helper::process::SwiftHelper::spawn_resolved()
+    let helper = huabridge_transport::platform::LiveHelper::spawn_resolved()
         .await
         .ok()?;
     let devices = helper.discovery().paired_devices().await.ok()?;
