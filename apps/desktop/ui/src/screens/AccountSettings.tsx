@@ -298,7 +298,7 @@ export default function AccountSettingsPanel() {
   return (
     <Panel
       title="Huawei account"
-      note="The Huawei account the watch is bound to. Stored only on this Mac."
+      note="The Huawei account the watch is bound to. Stored only on this computer."
     >
       <div className="settings-panel settings-panel-flat">
         <div className="settings-field">

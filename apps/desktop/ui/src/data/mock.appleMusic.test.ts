@@ -53,7 +53,7 @@ describe("Apple Music mock source", () => {
     ).rejects.toThrow("Paste a public Apple Music playlist or album link.");
   });
 
-  it("downloads Apple Music metadata into the one library on this Mac", async () => {
+  it("downloads Apple Music metadata into the one library on this computer", async () => {
     const progress: string[] = [];
     const result = await mockSource.appleMusicDownload(
       {

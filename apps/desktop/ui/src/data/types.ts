@@ -59,7 +59,7 @@ export interface DeviceSummary {
   firmware: string;
   /** Already masked for display, e.g. `FF:FF:FF:xx:xx:xx`. */
   addressMasked: string;
-  /** This Mac's saved pairing, including an explicit rejection by the watch. */
+  /** This computer's saved pairing, including an explicit rejection by the watch. */
   pairing: PairingStatus;
   /** The saved credential belongs to a different account than the configured one. */
   accountMismatch?: boolean;
@@ -75,7 +75,7 @@ export type ConnectionPhase =
   | "failed";
 
 /**
- * How far this Mac's own pairing with the watch has got.
+ * How far this computer's own pairing with the watch has got.
  *
  * macOS can list a watch as Bluetooth-paired while this app has no verified Huawei credential; that
  * is `unpaired` here. Only a completed bind is `paired`.
@@ -184,7 +184,7 @@ export interface StartupStatus {
   phase: StartupPhase;
   /** One sentence; never an address, credential or health value. */
   detail: string;
-  /** When the remembered watch last accepted this Mac's credential. */
+  /** When the remembered watch last accepted this computer's credential. */
   checkedAt: IsoInstant | null;
 }
 
@@ -877,7 +877,7 @@ export type YoutubeSource = "youtube" | "youtubeMusic" | "spotify";
 /** One local executable the YouTube source depends on. */
 export interface YoutubeToolInfo {
   found: boolean;
-  /** Absolute path on this Mac; shown so a wrong Homebrew prefix is obvious. Never a secret. */
+  /** Absolute path on this computer; shown so a wrong Homebrew prefix is obvious. Never a secret. */
   path: string | null;
   /** Version string the tool printed, when it could be read. */
   version: string | null;

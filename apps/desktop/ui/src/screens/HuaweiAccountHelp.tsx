@@ -27,7 +27,7 @@ export default function HuaweiAccountHelp() {
           <div className="stack-sm">
             <p className="note-text" style={{ margin: 0 }}>
               It is the numeric user ID of the Huawei account that the watch is bound to through
-              Huawei Health. Pairing with it lets this Mac connect without a factory reset.
+              Huawei Health. Pairing with it lets this computer connect without a factory reset.
             </p>
             <p className="note-text" style={{ margin: 0 }}>
               It is not a password and not the phone's Bluetooth name. It is usually a 17-digit
@@ -42,7 +42,7 @@ export default function HuaweiAccountHelp() {
           <div className="stack-sm">
             <p className="note-text" style={{ margin: 0 }}>
               A watch that was set up with Huawei Health expects to see the same account when another
-              app pairs with it. Supplying the ID lets this Mac pair with the watch without a factory
+              app pairs with it. Supplying the ID lets this computer pair with the watch without a factory
               reset and without unpairing it from the phone.
             </p>
             <p className="note-text" style={{ margin: 0 }}>

@@ -172,10 +172,10 @@ export default function MusicLibrary({
             </EmptyState>
           ) : localReadError ? (
             <EmptyState title="The saved music list could not be reloaded">
-              {lastReadMessage ?? "This Mac could not load the saved music list."}{" "}
+              {lastReadMessage ?? "This computer could not load the saved music list."}{" "}
               {lastReadOk
                 ? "The watch's last music read succeeded; only reloading the local snapshot failed."
-                : "This Mac could not reload the list after the last sync."}{" "}
+                : "This computer could not reload the list after the last sync."}{" "}
               Nothing was stored, so the list is unknown rather than empty.
             </EmptyState>
           ) : lastReadFailed ? (
@@ -440,7 +440,7 @@ export default function MusicLibrary({
             ) : lastReadFailed ? (
               <EmptyState title="No tracks in the saved snapshot">
                 {localReadError
-                  ? "The watch's last music read succeeded, but this Mac could not reload the saved list. It cannot call the watch empty."
+                  ? "The watch's last music read succeeded, but this computer could not reload the saved list. It cannot call the watch empty."
                   : "The last music read failed, so this saved list cannot call the watch empty. Use Sync now in the top bar to read the watch again."}
               </EmptyState>
             ) : lastReadOk ? (

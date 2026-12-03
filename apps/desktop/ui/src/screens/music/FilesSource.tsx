@@ -1,5 +1,5 @@
 /**
- * The Files source: an audio file from this Mac, stored on the watch.
+ * The Files source: an audio file from this computer, stored on the watch.
  *
  * This is the original upload panel, now the Files tab. It still picks one file,
  * derives a title from its name, lets the user correct title and artist, checks the watch's limits,

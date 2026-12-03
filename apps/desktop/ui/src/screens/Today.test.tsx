@@ -237,10 +237,10 @@ describe("Today layout", () => {
     expect(markup).not.toContain("Reading this day&#x27;s saved activity");
   });
 
-  it("says a historical load comes from this Mac, not from the watch", async () => {
+  it("says a historical load comes from this computer, not from the watch", async () => {
     const markup = await renderToday({ date: "2026-11-16", pending: true });
 
-    expect(markup).toContain("Reading Monday 16 November from the history saved on this Mac.");
+    expect(markup).toContain("Reading Monday 16 November from the history saved on this computer.");
     expect(markup).toContain("this day&#x27;s saved activity");
     expect(markup).not.toContain("from the watch");
   });

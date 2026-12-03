@@ -4,7 +4,7 @@
  * "On watch" is the read-only library view. Files, Pocket Casts, YouTube and Spotify are the
  * sources, each with its own tab and its one-line note as the panel subtitle. Spotify resolves its
  * link with spotDL and downloads the matched YouTube audio. Transfers holds the shared upload queue
- * and the one library on this Mac, which is where every "send to watch" starts.
+ * and the one library on this computer, which is where every "send to watch" starts.
  *
  * The open tab is URL state (`?tab=files`, `?tab=transfers`) so it survives a reload. The removed
  * Add music tab's `?tab=add&source=X` links still work: they open tab X and the screen rewrites the

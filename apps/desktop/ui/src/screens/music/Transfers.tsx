@@ -1,11 +1,11 @@
 /**
- * The Transfers tab: the one shared queue first, then the library on this Mac.
+ * The Transfers tab: the one shared queue first, then the library on this computer.
  *
  * The queue is the app-wide singleton, so its rows and progress survive a tab switch and a
  * navigation away from Music. The panel below it is the one local library shared by the YouTube and
- * Spotify sources: selecting, deleting from this Mac and sending to the watch all live here now,
+ * Spotify sources: selecting, deleting from this computer and sending to the watch all live here now,
  * reusing the same `LibrarySection`, delete dialog and confirmation dialog. Deletion changes only
- * this Mac; sending goes through the ordinary `UploadDialog` and queue.
+ * this computer; sending goes through the ordinary `UploadDialog` and queue.
  *
  * The mock-only `?queue=active` state seeds two jobs for screenshots: the first reports progress and
  * never finishes, the second waits. `?youtube=send` opens the send dialog for the first library
@@ -270,7 +270,7 @@ export default function Transfers({
           <div className="notice notice-warning" role="alert">
             <div>
               This watch does not advertise music storage, so a library track cannot be sent to it.
-              The library on this Mac still works.
+              The library on this computer still works.
             </div>
           </div>
         ) : null}

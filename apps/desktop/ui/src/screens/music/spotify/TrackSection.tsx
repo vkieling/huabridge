@@ -200,7 +200,7 @@ export default function TrackSection({
                   </span>
                   <span className="youtube-item-badges">
                     {track.inLibrary ? (
-                      <Pill tone="positive">On this Mac</Pill>
+                      <Pill tone="positive">On this computer</Pill>
                     ) : track.match === null ? (
                       <Pill tone="warning">No match</Pill>
                     ) : warning !== null ? (
@@ -242,7 +242,7 @@ export default function TrackSection({
           </div>
           <div className="small muted">
             {summary.count === 0
-              ? "Select matched songs to download them to this Mac."
+              ? "Select matched songs to download them to this computer."
               : `About ${formatDuration(summary.transferSeconds)} to the watch later.`}
           </div>
           {summary.blocked.map(({ track, reasons }) => (
@@ -261,8 +261,8 @@ export default function TrackSection({
           disabled={!canDownload}
         >
           {summary.count === 1
-            ? "Download 1 to this Mac"
-            : `Download ${formatInt(summary.count)} to this Mac`}
+            ? "Download 1 to this computer"
+            : `Download ${formatInt(summary.count)} to this computer`}
         </button>
       </div>
     </section>

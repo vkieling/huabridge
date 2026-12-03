@@ -3,7 +3,7 @@
  *
  * One public `music.apple.com` playlist or album link is read from its public page. Each track is
  * matched on YouTube with the user's own `yt-dlp` (`ytsearch5:`), and the existing YouTube runner
- * downloads the chosen row as MP3 128 kbps into the same library on this Mac. The library, its
+ * downloads the chosen row as MP3 128 kbps into the same library on this computer. The library, its
  * delete action and "Send to watch" live on Transfers.
  *
  * The panel is gated in this order: the one-time notice, the two tools (a missing one is a state,
@@ -284,7 +284,7 @@ export default function AppleMusicSource({
                 This app reads the public Apple Music playlist or album page, then runs your own{" "}
                 <span className="mono">yt-dlp</span> to search YouTube for every track and download
                 the best match. The audio comes from YouTube, not Apple Music, and both requests can
-                see this Mac's IP address. Matches can be wrong: check the YouTube title, channel and
+                see this computer's IP address. Matches can be wrong: check the YouTube title, channel and
                 duration before you download. Downloading audio may break YouTube's Terms of Service.
                 You are responsible for downloading only content you have the right to keep and use.
                 Nothing is requested until you accept this notice.
@@ -303,7 +303,7 @@ export default function AppleMusicSource({
               </p>
               <p>
                 Only the accepted flag is stored, in a mode-0600 file. No Apple Music account, token
-                or link is stored. Files stay in the library on this Mac until you send them to the
+                or link is stored. Files stay in the library on this computer until you send them to the
                 watch from Transfers. You can keep using Files without this.
               </p>
             </div>
@@ -321,7 +321,7 @@ export default function AppleMusicSource({
               {noticeBusy ? "Saving…" : "I understand"}
             </button>
             <span className="small muted">
-              Your library on this Mac stays available in Transfers.
+              Your library on this computer stays available in Transfers.
             </span>
           </div>
         </div>
@@ -349,7 +349,7 @@ export default function AppleMusicSource({
           <div className="notice notice-accent" role="status">
             <div>
               <strong>Browser mock.</strong> The tools, Apple Music list and library are synthetic
-              and no request leaves this Mac.
+              and no request leaves this computer.
             </div>
           </div>
         ) : null}
@@ -362,7 +362,7 @@ export default function AppleMusicSource({
           <div className="notice notice-warning" role="alert">
             <div>
               This watch does not advertise music storage, so a downloaded track cannot be sent to
-              it. Downloading and the library on this Mac still work.
+              it. Downloading and the library on this computer still work.
             </div>
           </div>
         ) : null}
@@ -471,7 +471,7 @@ export default function AppleMusicSource({
             {mappedResult !== null ? (
               <div className="notice notice-accent" role="status">
                 <div>
-                  <strong>On this Mac now.</strong> The track is in the Transfers library, where
+                  <strong>On this computer now.</strong> The track is in the Transfers library, where
                   “Send to watch” uses the ordinary confirmation and queue.{" "}
                   <PanelLink to="?tab=transfers">Open Transfers</PanelLink>
                 </div>

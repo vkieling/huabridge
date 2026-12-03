@@ -137,7 +137,7 @@ export function startupSettingHint(status: StartupStatus | null | undefined, dem
   }
   if (!status) return "Reading the remembered watch…";
   if (!status.knownWatch) {
-    return "Available after a watch has completed a pairing on this Mac.";
+    return "Available after a watch has completed a pairing on this computer.";
   }
   return "Read-only: it never pairs, retries or keeps the Bluetooth link open.";
 }

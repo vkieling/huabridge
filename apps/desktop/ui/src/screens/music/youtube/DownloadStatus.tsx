@@ -67,7 +67,7 @@ export default function DownloadStatus({
     <section className="youtube-block stack-sm" aria-labelledby="youtube-download-heading">
       <div className="spread">
         <h3 className="section-title" id="youtube-download-heading">
-          Download to this Mac
+          Download to this computer
         </h3>
         {running ? (
           <button
@@ -149,12 +149,12 @@ export default function DownloadStatus({
         >
           <div>
             <strong>
-              Downloaded {formatInt(okCount)} of {formatInt(items.length)} to this Mac.
+              Downloaded {formatInt(okCount)} of {formatInt(items.length)} to this computer.
             </strong>{" "}
             {result.cancelled
               ? "The batch was cancelled; the remaining items were not requested."
               : failures.length === 0
-                ? "Every file is in the Transfers library on this Mac and can be sent to the watch from there."
+                ? "Every file is in the Transfers library on this computer and can be sent to the watch from there."
                 : "A failed item is not retried; the rest of the batch continues."}
             {failures.length > 0 ? (
               <ul className="youtube-failure-list">

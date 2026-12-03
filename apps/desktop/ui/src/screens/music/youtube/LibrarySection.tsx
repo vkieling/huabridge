@@ -1,9 +1,9 @@
 /**
- * "On this Mac": the app-local YouTube library.
+ * "On this computer": the app-local YouTube library.
  *
  * It is deliberately independent of the tools and the notice: uploading a file that is already
  * downloaded needs neither `yt-dlp` nor a network request. Selection drives two actions with
- * different reach — a delete changes only this Mac, while Send to watch goes through the ordinary
+ * different reach — a delete changes only this computer, while Send to watch goes through the ordinary
  * confirmation dialog and transfer queue. Rows show the same watch-fit reasons as a playlist row.
  */
 
@@ -99,7 +99,7 @@ export default function LibrarySection({
       <div className="spread youtube-library-head">
         <div>
           <h3 className="section-title" id="youtube-library-heading">
-            On this Mac
+            On this computer
           </h3>
           <p className="note-text">
             Downloads stay in this library until you send them to the watch. Deleting a track here
@@ -126,7 +126,7 @@ export default function LibrarySection({
 
       {summary !== undefined ? (
         tracks.length === 0 ? (
-          <EmptyState title="No downloads on this Mac yet">
+          <EmptyState title="No downloads on this computer yet">
             Read a public playlist, mix or video on the YouTube &amp; Music tab or a link on the
             Spotify tab and download the
             items you want; they appear here, and can be sent to the watch, even when the tools are
@@ -234,7 +234,7 @@ export default function LibrarySection({
               </div>
               <div className="inline" style={{ gap: 8, flexWrap: "wrap" }}>
                 <button type="button" className="btn btn-danger" onClick={onDelete} disabled={!canDelete}>
-                  Delete from this Mac
+                  Delete from this computer
                 </button>
                 <button type="button" className="btn btn-primary" onClick={onSend} disabled={!canSend}>
                   {selected.length > 1 ? `Send ${formatInt(selected.length)} to watch` : "Send to watch"}

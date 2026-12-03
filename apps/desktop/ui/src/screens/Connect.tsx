@@ -274,7 +274,7 @@ export function RepairPairingBody({
   return (
     <div className="stack-sm">
       <p className="note-text" style={{ margin: 0 }}>
-        Pairing again replaces the saved credential for {watchName} on this Mac. The old one is
+        Pairing again replaces the saved credential for {watchName} on this computer. The old one is
         backed up first.
       </p>
       <p className="note-text" style={{ margin: 0 }}>
@@ -344,7 +344,7 @@ export function RepairPairingDialog({
                 Pair {watchName} again?
               </h2>
               <p className="dialog-sub" id="repair-pairing-sub">
-                This Mac already has a credential for {watchName}.
+                This computer already has a credential for {watchName}.
               </p>
             </div>
             <Dialog.Close asChild>
@@ -371,7 +371,7 @@ export function RepairPairingDialog({
 /**
  * The picker pill for one watch's saved pairing.
  *
- * "Saved pairing" is deliberately not "Connected": the pill describes this Mac's credential, not a
+ * "Saved pairing" is deliberately not "Connected": the pill describes this computer's credential, not a
  * live Bluetooth link. A rejection is a warning, not a neutral "not paired": the credential is
  * still on disk, and pairing again is the repair.
  */
@@ -481,7 +481,7 @@ export default function Connect() {
       ? { ...device, pairing: "paired" as const }
       : device,
   );
-  // First run on a Mac without a watch: the simulator gives the screens something to show. The
+  // First run on a computer without a watch: the simulator gives the screens something to show. The
   // action only appears when the app is live and no listed watch is one the registry knows.
   const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
 
@@ -608,7 +608,7 @@ export default function Connect() {
             <ErrorBlock message={errorMessage(devices.error)} onRetry={() => void devices.refetch()} />
           ) : !devices.data || devices.data.length === 0 ? (
             <EmptyState title="No paired watch found" action={offerDemo ? demoAction : undefined}>
-              Put the watch in pairing mode and check Bluetooth on this Mac.
+              Put the watch in pairing mode and check Bluetooth on this computer.
             </EmptyState>
           ) : (
             <>
@@ -619,7 +619,7 @@ export default function Connect() {
                 onSelect={chooseDevice}
               />
               <p className="note-text" style={{ margin: 0 }}>
-                <strong>Saved pairing</strong> means this Mac has a credential for the watch. It
+                <strong>Saved pairing</strong> means this computer has a credential for the watch. It
                 does not mean the watch is connected.
               </p>
               {offerDemo ? (
@@ -668,7 +668,7 @@ export default function Connect() {
           {savedPairing ? (
             <>
               <p className="note-text" style={{ margin: 0 }}>
-                This Mac has a saved pairing for {watchName}. It is not connected now.
+                This computer has a saved pairing for {watchName}. It is not connected now.
               </p>
               <div className="inline">
                 <button

@@ -320,8 +320,8 @@ export default function Workouts() {
               }
             >
               {workoutsIncluded
-                ? "The watch records its sessions in a separate area from steps and sleep, and that area has no successful read on this Mac yet. Sync workouts to list them here."
-                : "Your saved sync selection leaves out the workouts area, so it has never been read on this Mac. Sync workouts reads it once, or add Workouts in the top bar’s Sync now."}
+                ? "The watch records its sessions in a separate area from steps and sleep, and that area has no successful read on this computer yet. Sync workouts to list them here."
+                : "Your saved sync selection leaves out the workouts area, so it has never been read on this computer. Sync workouts reads it once, or add Workouts in the top bar’s Sync now."}
             </EmptyState>
           ) : (
             <EmptyState

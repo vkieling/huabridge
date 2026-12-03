@@ -1,5 +1,5 @@
 /**
- * The Transfers tab: the shared queue first, then the YouTube library on this Mac.
+ * The Transfers tab: the shared queue first, then the YouTube library on this computer.
  *
  * The panel is rendered to static markup with pre-filled query caches. The batch is tested through
  * the pure `buildYoutubeLibraryJobs` and the real sequential queue, which is what the confirmation
@@ -146,7 +146,7 @@ describe("Transfers tab", () => {
     const markup = renderTransfers();
 
     expect(markup.indexOf("Transfer queue")).toBeGreaterThan(-1);
-    expect(markup.indexOf("Transfer queue")).toBeLessThan(markup.indexOf("On this Mac"));
+    expect(markup.indexOf("Transfer queue")).toBeLessThan(markup.indexOf("On this computer"));
     expect(markup).toContain("sample.mp3");
     expect(markup).not.toContain("No transfers yet");
   });
@@ -155,12 +155,12 @@ describe("Transfers tab", () => {
     const markup = renderTransfers({ summary: { tracks: [], totalBytes: 0 } });
 
     expect(markup).toContain("No transfers yet");
-    expect(markup).toContain("On this Mac");
-    expect(markup).toContain("No downloads on this Mac yet");
+    expect(markup).toContain("On this computer");
+    expect(markup).toContain("No downloads on this computer yet");
     expect(markup).toContain(
       "Read a public playlist, mix or video on the YouTube &amp; Music tab or a link on the",
     );
-    expect(markup.indexOf("No transfers yet")).toBeLessThan(markup.indexOf("On this Mac"));
+    expect(markup.indexOf("No transfers yet")).toBeLessThan(markup.indexOf("On this computer"));
   });
 
   it("renders the library rows with their watch-fit action and the on-watch hint", () => {
@@ -187,7 +187,7 @@ describe("Transfers tab", () => {
     expect(markup).toContain('2 tracks · <span title="6,416,000 bytes">6.1 MB</span>');
     expect(markup).toContain("On watch");
     expect(buttonTag(markup, "Send to watch")).not.toContain("disabled");
-    expect(buttonTag(markup, "Delete from this Mac")).not.toContain("disabled");
+    expect(buttonTag(markup, "Delete from this computer")).not.toContain("disabled");
     expect(markup).toContain("1 uploaded track is not in the watch");
   });
 
@@ -195,7 +195,7 @@ describe("Transfers tab", () => {
     const markup = renderTransfers();
 
     expect(markup).toContain("Send to watch uses the normal confirmation.");
-    expect(markup).toContain("Delete from this Mac");
+    expect(markup).toContain("Delete from this computer");
     expect(markup).toContain("Select tracks to send or delete them.");
   });
 
@@ -203,18 +203,18 @@ describe("Transfers tab", () => {
     const markup = renderTransfers({ unsupported: true });
 
     expect(markup).toContain("does not advertise music storage");
-    expect(markup).toContain("The library on this Mac still works");
+    expect(markup).toContain("The library on this computer still works");
   });
 
-  it("asks for confirmation before deleting from this Mac and says the watch is untouched", () => {
+  it("asks for confirmation before deleting from this computer and says the watch is untouched", () => {
     const copy = deleteConfirmCopy(2);
-    expect(copy.subtitle).toBe("Delete 2 tracks from this Mac?");
+    expect(copy.subtitle).toBe("Delete 2 tracks from this computer?");
     expect(copy.body).toContain("Nothing on the watch changes");
     expect(copy.confirmLabel).toBe("Delete 2 tracks");
-    expect(deleteConfirmCopy(1).subtitle).toBe("Delete 1 track from this Mac?");
+    expect(deleteConfirmCopy(1).subtitle).toBe("Delete 1 track from this computer?");
 
     const markup = renderTransfers();
-    expect(markup).toContain("Delete from this Mac");
+    expect(markup).toContain("Delete from this computer");
   });
 });
 
@@ -264,7 +264,7 @@ describe("YouTube library send to watch", () => {
     );
 
     expect(buttonTag(markup, "Send to watch")).toContain("disabled");
-    expect(buttonTag(markup, "Delete from this Mac")).toContain("disabled");
+    expect(buttonTag(markup, "Delete from this computer")).toContain("disabled");
     expect(markup).toContain("A sync or another watch operation is running.");
   });
 

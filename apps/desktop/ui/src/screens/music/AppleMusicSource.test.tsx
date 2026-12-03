@@ -163,7 +163,7 @@ describe("Apple Music notice gate", () => {
     expect(markup).toContain("not affiliated with Apple");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain('id="apple-music-url"');
-    expect(markup).not.toContain("Download 0 to this Mac");
+    expect(markup).not.toContain("Download 0 to this computer");
   });
 });
 
@@ -304,7 +304,7 @@ describe("Apple Music track list", () => {
     expect(markup).toContain("About");
     expect(markup).toContain("~3.3 MB");
     expect(markup).toContain('title="3,424,000 bytes (estimated)"');
-    expect(markup).toContain("Download 1 to this Mac");
+    expect(markup).toContain("Download 1 to this computer");
 
     const lowRow = markup.slice(
       markup.indexOf('data-testid="apple-music-track-2222222222"'),

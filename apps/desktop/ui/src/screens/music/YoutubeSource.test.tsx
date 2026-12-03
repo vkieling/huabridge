@@ -204,12 +204,12 @@ describe("YouTube notice gate", () => {
     expect(markup).toContain("YouTube needs network access");
     expect(markup).toContain("against YouTube&#x27;s Terms of Service");
     expect(markup).toContain("only content you have the right to keep and use");
-    expect(markup).toContain("Files stay in a library on this Mac");
+    expect(markup).toContain("Files stay in a library on this computer");
     expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain("Read link");
     expect(markup).not.toContain('id="youtube-playlist-url"');
-    expect(markup).not.toContain("Download 0 to this Mac");
+    expect(markup).not.toContain("Download 0 to this computer");
   });
 });
 
@@ -247,9 +247,9 @@ describe("YouTube library moved to Transfers", () => {
   it("no longer renders the library or its actions on the YouTube tab", () => {
     const markup = renderPanel();
 
-    expect(markup).not.toContain("On this Mac");
+    expect(markup).not.toContain("On this computer");
     expect(markup).not.toContain("Example Session One");
-    expect(markup).not.toContain("Delete from this Mac");
+    expect(markup).not.toContain("Delete from this computer");
     expect(markup).not.toContain("Send to watch");
     expect(markup).not.toContain("Select all 2 library tracks");
   });
@@ -258,7 +258,7 @@ describe("YouTube library moved to Transfers", () => {
     const markup = renderPanel({ status: YT_DLP_MISSING });
 
     expect(markup).toContain("brew install yt-dlp");
-    expect(markup).not.toContain("On this Mac");
+    expect(markup).not.toContain("On this computer");
   });
 });
 
@@ -503,9 +503,9 @@ describe("YouTube playlist preview", () => {
     expect(markup).toContain(
       'item selected · <span title="3,424,000 bytes (estimated)">~3.3 MB</span>',
     );
-    expect(markup).toContain("Download 1 to this Mac");
+    expect(markup).toContain("Download 1 to this computer");
     expect(markup).toContain("send them to the watch from Transfers");
-    expect(markup).not.toContain("disabled=\"\">Download 1 to this Mac");
+    expect(markup).not.toContain("disabled=\"\">Download 1 to this computer");
   });
 
   it("uses the shared select row so the checkbox centres on the title and subtitle", () => {
@@ -674,7 +674,7 @@ describe("YouTube download progress", () => {
       />,
     );
 
-    expect(markup).toContain("Downloaded 1 of 2 to this Mac");
+    expect(markup).toContain("Downloaded 1 of 2 to this computer");
     expect(markup).toContain("The audio could not be converted.");
     expect(markup).toContain("not retried");
     expect(markup).not.toContain("Cancel download");
@@ -696,7 +696,7 @@ describe("YouTube download progress", () => {
       />,
     );
 
-    expect(markup).toContain("Downloaded 1 of 2 to this Mac");
+    expect(markup).toContain("Downloaded 1 of 2 to this computer");
     expect(markup).toContain("batch was cancelled");
   });
 });

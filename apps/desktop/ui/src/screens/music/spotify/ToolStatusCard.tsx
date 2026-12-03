@@ -126,7 +126,7 @@ export default function SpotifyToolStatusCard({
         <h3 className="section-title" id="spotify-tools-heading">
           Tools
         </h3>
-        <span className="small muted">Found on this Mac; nothing is installed for you.</span>
+        <span className="small muted">Found on this computer; nothing is installed for you.</span>
       </div>
       <ul className="stack-sm youtube-tool-list">
         {rows.map(([name, command, info]) => (

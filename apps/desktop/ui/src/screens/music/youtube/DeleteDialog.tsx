@@ -2,7 +2,7 @@
  * The confirmation for deleting library files.
  *
  * It is the only place the delete button becomes destructive, and the copy is explicit that the
- * watch is untouched: a delete here removes the Mac's copy, never the watch's stored track. One
+ * watch is untouched: a delete here removes the computer's copy, never the watch's stored track. One
  * confirmation covers exactly the checked rows; closing it deletes nothing.
  */
 
@@ -16,9 +16,9 @@ import type { LibraryTrack } from "../../../data/types";
 export function deleteConfirmCopy(count: number) {
   const label = count === 1 ? "1 track" : `${formatInt(count)} tracks`;
   return {
-    title: "This deletes from this Mac.",
-    subtitle: `Delete ${label} from this Mac?`,
-    body: "The files are removed from this Mac's library. Nothing on the watch changes, and a track already sent to the watch stays there. A failed deletion leaves the library unchanged.",
+    title: "This deletes from this computer.",
+    subtitle: `Delete ${label} from this computer?`,
+    body: "The files are removed from this computer's library. Nothing on the watch changes, and a track already sent to the watch stays there. A failed deletion leaves the library unchanged.",
     confirmLabel: `Delete ${label}`,
   };
 }

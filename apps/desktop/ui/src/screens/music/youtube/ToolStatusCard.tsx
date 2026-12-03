@@ -181,7 +181,7 @@ export default function ToolStatusCard({
         <h3 className="section-title" id="youtube-tools-heading">
           Tools
         </h3>
-        <span className="small muted">Found on this Mac; nothing is installed for you.</span>
+        <span className="small muted">Found on this computer; nothing is installed for you.</span>
       </div>
       <ul className="stack-sm youtube-tool-list">
         <ToolRow

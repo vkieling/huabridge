@@ -155,7 +155,7 @@ export function appleMusicTrackFit(track: AppleMusicTrack, library: MusicLibrary
 }
 
 /**
- * Whether a row can be downloaded: it needs a match, must not already be on this Mac, and must fit
+ * Whether a row can be downloaded: it needs a match, must not already be on this computer, and must fit
  * the watch. A low-confidence match stays selectable after a deliberate click.
  */
 export function isAppleMusicTrackSelectable(

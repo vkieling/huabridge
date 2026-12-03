@@ -163,7 +163,7 @@ describe("Spotify notice gate", () => {
     expect(markup).toContain("not affiliated with Spotify");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain('id="spotify-url"');
-    expect(markup).not.toContain("Download 0 to this Mac");
+    expect(markup).not.toContain("Download 0 to this computer");
   });
 });
 
@@ -299,7 +299,7 @@ describe("Spotify track list", () => {
     expect(markup).toContain("About");
     expect(markup).toContain("~3.3 MB");
     expect(markup).toContain('title="3,424,000 bytes (estimated)"');
-    expect(markup).toContain("Download 1 to this Mac");
+    expect(markup).toContain("Download 1 to this computer");
 
     const mismatchRow = markup.slice(
       markup.indexOf('data-testid="spotify-track-demoSpotifyTrack000002"'),
@@ -409,7 +409,7 @@ describe("Spotify in the shared library", () => {
     expect(markup).toContain("Example Spotify Playlist");
     expect(markup).toContain("3.5 MB");
     expect(markup).toContain("Send to watch");
-    expect(markup).toContain("Delete from this Mac");
+    expect(markup).toContain("Delete from this computer");
     expect(markup).toContain('class="select-row"');
     expect(markup).toContain('class="select-row-main"');
     expect(markup).toContain('class="select-row-extra"');
