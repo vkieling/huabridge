@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "category": "Utility",
+    "shortDescription": "Desktop access to a Huawei watch",
+    "longDescription": "Browses the activity, sleep, workout, music and watch-face data a Huawei watch reports, over Bluetooth, from a Linux desktop.",
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}
