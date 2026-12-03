@@ -17,7 +17,7 @@ concurrency:
 # The Tauri shell compiles on Linux (BlueZ) and macOS (the Swift helper); Windows is not a desktop
 # target, so the Windows job builds the CLI, the simulator and the libraries only. Every portable
 # crate is built and tested on all three hosts, and the Linux and Windows jobs smoke-run the CLI
-# against the simulator. The bundled desktop installers are still macOS-only.
+# against the simulator. Release installers (DMG, AppImage) come from release.yml.
 jobs:
   macos:
     name: macOS gates
