@@ -34,9 +34,6 @@ use super::isolation::{self, PrivateEnvironment};
 /// Test-only override for the `spotdl` executable. When set, it is the only candidate.
 pub const SPOTDL_OVERRIDE_ENV: &str = "HUABRIDGE_SPOTDL_OVERRIDE";
 
-/// Pre-rename override, still accepted with one deprecation line.
-pub const SPOTDL_OVERRIDE_ENV_LEGACY: &str = "HUAWEI_FIT_SPOTDL_OVERRIDE";
-
 /// How long a version probe may take before the tool is reported as found with a problem.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// A version line is one short line; anything larger is not a version.
@@ -113,8 +110,7 @@ impl SpotifyToolOverrides {
     /// Reads the override variables. An empty value counts as unset.
     #[must_use]
     pub fn from_env() -> Self {
-        let spotdl = huabridge_config::env::var(SPOTDL_OVERRIDE_ENV, SPOTDL_OVERRIDE_ENV_LEGACY)
-            .map(PathBuf::from);
+        let spotdl = huabridge_config::env::var(SPOTDL_OVERRIDE_ENV).map(PathBuf::from);
         Self {
             spotdl,
             search_directories: None,

@@ -22,9 +22,6 @@ use thiserror::Error;
 ///
 pub const CREDENTIALS_FILE_ENV: &str = "HUABRIDGE_CREDENTIALS_FILE";
 
-/// Pre-rename credential-file override, still accepted with one deprecation line.
-pub const CREDENTIALS_FILE_ENV_LEGACY: &str = "HUAWEI_CREDENTIALS_FILE";
-
 /// Counter that keeps concurrent atomic writes to one store from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -433,8 +430,7 @@ pub fn entry_key(slot: CredentialSlot, device_address: Option<&str>) -> String {
 /// [`CredentialFileError::NoHomeDirectory`] when no home directory is available.
 pub fn default_path() -> Result<PathBuf, CredentialFileError> {
     let home = directories::BaseDirs::new().map(|base| base.home_dir().to_path_buf());
-    let override_path =
-        huabridge_config::env::var(CREDENTIALS_FILE_ENV, CREDENTIALS_FILE_ENV_LEGACY);
+    let override_path = huabridge_config::env::var(CREDENTIALS_FILE_ENV);
     resolve_path(override_path.as_deref(), home.as_deref())
 }
 
@@ -462,7 +458,7 @@ fn resolve_path(
             }
         }
         None => home
-            .map(|home| huabridge_config::adopt_config_directory(home).join("credentials.json"))
+            .map(|home| huabridge_config::config_directory(home).join("credentials.json"))
             .ok_or(CredentialFileError::NoHomeDirectory),
     }
 }
@@ -696,22 +692,6 @@ mod tests {
             resolve_path(Some(OsStr::new("/tmp/credentials.json")), None)
                 .expect("absolute override without a home"),
             PathBuf::from("/tmp/credentials.json")
-        );
-    }
-
-    #[test]
-    fn the_default_path_adopts_the_pre_rename_config_directory() {
-        let root = tempfile::tempdir().expect("temp dir");
-        let legacy = root.path().join(".config/huawei-fit");
-        fs::create_dir_all(&legacy).expect("legacy config");
-        fs::write(legacy.join("credentials.json"), "{}").expect("legacy credential");
-
-        let path = resolve_path(None, Some(root.path())).expect("default path");
-        assert_eq!(path, root.path().join(".config/huabridge/credentials.json"));
-        assert!(path.is_file(), "the credential file is copied");
-        assert!(
-            legacy.join("credentials.json").is_file(),
-            "the old tree stays"
         );
     }
 

@@ -27,9 +27,6 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// the write deadline or any command; it only makes both sides record durations and counts.
 pub const UPLOAD_TIMING_ENV: &str = "HUABRIDGE_UPLOAD_TIMING";
 
-/// Pre-rename upload timing switch, still accepted with one deprecation line.
-pub const UPLOAD_TIMING_ENV_LEGACY: &str = "HUAWEI_FIT_UPLOAD_TIMING";
-
 /// Dedicated tracing target for the timing summaries.
 ///
 /// The CLI installs only this target for a timing-only run, so the ordinary per-frame wire trace
@@ -46,9 +43,7 @@ pub fn timing_requested(raw: Option<&str>) -> bool {
 /// Reads [`UPLOAD_TIMING_ENV`] once.
 #[must_use]
 pub fn upload_timing_enabled() -> bool {
-    timing_requested(
-        huabridge_config::env::string(UPLOAD_TIMING_ENV, UPLOAD_TIMING_ENV_LEGACY).as_deref(),
-    )
+    timing_requested(huabridge_config::env::string(UPLOAD_TIMING_ENV).as_deref())
 }
 
 /// Canonical Huawei RFCOMM service UUID used when `open` does not name another one.

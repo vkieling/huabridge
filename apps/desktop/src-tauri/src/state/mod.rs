@@ -37,17 +37,11 @@ use huabridge_sim::SimModel;
 /// Environment variable that turns the simulator on. The app is live by default; only the exact
 /// value `1` selects demo mode.
 pub const DEMO_ENV: &str = "HUABRIDGE_DESKTOP_DEMO";
-
-/// Pre-rename demo switch, still accepted with one deprecation line.
-pub const DEMO_ENV_LEGACY: &str = "HUAWEI_DESKTOP_DEMO";
 /// Optional environment variable that selects the simulator model at startup.
 ///
 /// The app setting (`set_demo_mode`'s `model`) is the normal way; this is for screenshots and
 /// tests that start straight in demo mode.
 pub const DEMO_MODEL_ENV: &str = "HUABRIDGE_DESKTOP_DEMO_MODEL";
-
-/// Pre-rename demo model switch, still accepted with one deprecation line.
-pub const DEMO_MODEL_ENV_LEGACY: &str = "HUAWEI_DESKTOP_DEMO_MODEL";
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
 /// Pause between live area connections; the simulator does not need one.
@@ -221,10 +215,9 @@ impl AppState {
     /// be opened, the state still starts live and the first command reports the error through its
     /// own path. Falling back to the simulator would show demo data as if it were the watch's.
     pub fn new() -> CommandResult<Self> {
-        let demo =
-            demo_from_env(huabridge_config::env::string(DEMO_ENV, DEMO_ENV_LEGACY).as_deref());
+        let demo = demo_from_env(huabridge_config::env::string(DEMO_ENV).as_deref());
         if demo {
-            let model = huabridge_config::env::string(DEMO_MODEL_ENV, DEMO_MODEL_ENV_LEGACY)
+            let model = huabridge_config::env::string(DEMO_MODEL_ENV)
                 .and_then(|value| SimModel::from_name(&value))
                 .unwrap_or_default();
             let workspace = DemoWorkspace::open(model)?;

@@ -34,9 +34,6 @@ pub const HELPER_BINARY: &str = "huabridge-bt-helper";
 /// Environment variable that overrides helper discovery.
 pub const HELPER_ENV: &str = "HUABRIDGE_BT_HELPER";
 
-/// Pre-rename helper override, still accepted with one deprecation line.
-pub const HELPER_ENV_LEGACY: &str = "HUAWEI_BT_HELPER";
-
 /// Default time the helper gets to print its `hello` event.
 pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -118,7 +115,7 @@ impl OpenOptions {
 /// The helper itself is built by `macos/scripts/build-helper.sh` and bundled by the CLI and
 /// desktop packaging scripts.
 pub fn resolve_helper_path() -> Result<PathBuf, TransportError> {
-    let override_path = huabridge_config::env::var(HELPER_ENV, HELPER_ENV_LEGACY);
+    let override_path = huabridge_config::env::var(HELPER_ENV);
     let current_exe = std::env::current_exe().map_err(|error| {
         TransportError::Failed(format!("cannot locate this executable: {error}"))
     })?;

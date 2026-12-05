@@ -11,9 +11,6 @@ use crate::tlv::Tlv;
 /// Environment variable that enables the trace.
 pub const TRACE_ENV: &str = "HUABRIDGE_TRACE";
 
-/// Pre-rename trace switch, still accepted with one deprecation line.
-pub const TRACE_ENV_LEGACY: &str = "HUAWEI_FIT_TRACE";
-
 /// One redacted trace line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceEvent {
@@ -31,11 +28,10 @@ pub struct TraceEvent {
     pub json_keys: Vec<String>,
 }
 
-/// True when `HUABRIDGE_TRACE=1` (or the pre-rename `HUAWEI_FIT_TRACE=1`) is set.
+/// True when `HUABRIDGE_TRACE=1` is set.
 ///
 pub fn enabled() -> bool {
-    huabridge_config::env::var(TRACE_ENV, TRACE_ENV_LEGACY)
-        .is_some_and(|value| value.as_encoded_bytes() == b"1")
+    huabridge_config::env::var(TRACE_ENV).is_some_and(|value| value.as_encoded_bytes() == b"1")
 }
 
 /// Builds a redacted event for one message.

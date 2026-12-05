@@ -182,15 +182,14 @@ fn trim_trailing_whitespace(path: &str) -> std::io::Result<()> {
 /// With `HUABRIDGE_TRACE=1`, writes the same redacted wire trace as the CLI's `init_trace` to
 /// stderr: tags, lengths and JSON key names only. With `HUABRIDGE_SYNC_TIMING=1`, installs the
 /// dedicated sync timing target without enabling the wire or provider trace; the switches can be
-/// combined. The `huabridge_config` directive is always installed, so the one-line notice for a
-/// pre-rename environment variable or a first-run data migration reaches stderr.
+/// combined.
 fn init_trace() {
-    let mut directives = vec!["huabridge_config=info".to_owned()];
-    if let Some(filter) = trace_filter(huabridge_proto::trace::enabled(), sync_timing_enabled()) {
-        directives.push(filter);
-    }
+    let Some(filter) = trace_filter(huabridge_proto::trace::enabled(), sync_timing_enabled())
+    else {
+        return;
+    };
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(directives.join(","));
+    let filter = EnvFilter::new(filter);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

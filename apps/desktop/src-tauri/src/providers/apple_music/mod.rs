@@ -497,18 +497,13 @@ impl AppleMusic {
 /// source stays self-contained.
 #[must_use]
 pub fn notice_store() -> ProviderStore {
-    let directory = huabridge_config::env::var(
-        PROVIDERS_DIRECTORY_ENV,
-        super::store::PROVIDERS_DIRECTORY_ENV_LEGACY,
-    )
-    .map(PathBuf::from)
-    .or_else(|| {
-        std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .map(|home| {
-                huabridge_config::adopt_config_directory(Path::new(&home)).join("providers")
-            })
-    });
+    let directory = huabridge_config::env::var(PROVIDERS_DIRECTORY_ENV)
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| huabridge_config::config_directory(Path::new(&home)).join("providers"))
+        });
     match directory {
         Some(directory) => ProviderStore::new(directory.join(APPLE_MUSIC_FILE)),
         None => ProviderStore::unavailable(),

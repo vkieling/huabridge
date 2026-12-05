@@ -11,9 +11,3 @@ publish = false
 
 [lints]
 workspace = true
-
-[dependencies]
-tracing.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true

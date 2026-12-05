@@ -53,9 +53,9 @@ pub const UNKNOWN_ID: &str = "unknown";
 /// Which SDP service record a Bluetooth Classic model advertises.
 ///
 /// The support class, not the coordinator, decides this:
-/// `HuaweiBRSupport.addSupportedService(HuaweiConstants.UUID_SERVICE_HUAWEI_SDP)` and
-/// `HonorBRSupport.addSupportedService(HuaweiConstants.UUID_SERVICE_HONOR_SDP)`. Bluetooth Low
-/// Energy models have no RFCOMM endpoint, so they advertise neither.
+/// `HuaweiBRSupport` and `HonorBRSupport` call `addSupportedService` with their respective Huawei
+/// and Honor SDP service constants. Bluetooth Low Energy models have no RFCOMM endpoint, so they
+/// advertise neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdpService {
     /// Bluetooth Low Energy: no SDP record, no RFCOMM channel.

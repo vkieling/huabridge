@@ -20,9 +20,6 @@ use thiserror::Error;
 /// Environment variable that overrides the platform data directory.
 pub const DATA_DIR_ENV: &str = "HUABRIDGE_DATA_DIR";
 
-/// Pre-rename data directory override, still accepted with one deprecation line.
-pub const DATA_DIR_ENV_LEGACY: &str = "HUAWEI_DATA_DIR";
-
 /// Database file name inside the data directory.
 pub const DB_FILE_NAME: &str = "store.sqlite3";
 
@@ -456,16 +453,14 @@ impl Database {
     /// Opens the database in the platform data directory, or `HUABRIDGE_DATA_DIR`.
     ///
     /// macOS: `~/Library/Application Support/huabridge/store.sqlite3`; Linux:
-    /// `~/.local/share/huabridge/store.sqlite3`. The first call copies a pre-rename
-    /// `…/huawei-fit` tree to the HuaBridge directory when the latter is absent (see
-    /// `huabridge_config::migration`).
+    /// `~/.local/share/huabridge/store.sqlite3`.
     ///
     /// # Errors
     ///
     /// [`StoreError::NoDataDirectory`] when no data directory is available, plus everything
     /// [`Database::open`] reports.
     pub fn open_default() -> Result<Self, StoreError> {
-        if let Some(value) = huabridge_config::env::var(DATA_DIR_ENV, DATA_DIR_ENV_LEGACY) {
+        if let Some(value) = huabridge_config::env::var(DATA_DIR_ENV) {
             return Self::open(expand_tilde(PathBuf::from(value)).join(DB_FILE_NAME));
         }
         let base = directories::BaseDirs::new()
@@ -475,8 +470,7 @@ impl Database {
         Self::open_in_platform_data_dir(&base)
     }
 
-    /// Opens the database under an explicit platform data directory, adopting a pre-rename
-    /// `huawei-fit` tree on the first call.
+    /// Opens the database under an explicit platform data directory.
     ///
     /// This is the testable half of [`Database::open_default`]: it never touches the user's home
     /// unless the caller passes it.
@@ -485,7 +479,7 @@ impl Database {
     ///
     /// As [`Database::open`].
     pub fn open_in_platform_data_dir(base: &Path) -> Result<Self, StoreError> {
-        Self::open(huabridge_config::adopt_data_directory(base).join(DB_FILE_NAME))
+        Self::open(huabridge_config::data_directory(base).join(DB_FILE_NAME))
     }
 
     /// Opens an in-memory database, for tests and `--sim` runs that should not persist.
@@ -545,10 +539,7 @@ impl Database {
 /// [`StoreError::NoDataDirectory`] when `directories` cannot resolve one.
 pub fn default_data_dir() -> Result<PathBuf, StoreError> {
     directories::BaseDirs::new()
-        .map(|base| {
-            base.data_dir()
-                .join(huabridge_config::migration::DATA_DIRECTORY)
-        })
+        .map(|base| base.data_dir().join(huabridge_config::DATA_DIRECTORY))
         .ok_or(StoreError::NoDataDirectory)
 }
 
@@ -586,31 +577,6 @@ fn set_mode(_path: &Path, _mode: u32) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_platform_open_copies_the_legacy_data_directory_once() {
-        let base = tempfile::tempdir().expect("temp dir");
-        let legacy = base.path().join("huawei-fit");
-        fs::create_dir_all(legacy.join("cache")).expect("legacy cache");
-        fs::write(legacy.join("cache/area.json"), "[]").expect("legacy marker");
-
-        let database =
-            Database::open_in_platform_data_dir(base.path()).expect("open platform store");
-        assert_eq!(database.data_dir(), base.path().join("huabridge"));
-        assert!(base.path().join("huabridge/cache/area.json").is_file());
-        // Copied, never moved.
-        assert!(legacy.join("cache/area.json").is_file());
-
-        // A second open keeps the new directory and does not copy again.
-        drop(database);
-        fs::write(legacy.join("cache/area.json"), "[1]").expect("change legacy marker");
-        let reopened =
-            Database::open_in_platform_data_dir(base.path()).expect("reopen platform store");
-        assert_eq!(
-            fs::read_to_string(reopened.data_dir().join("cache/area.json")).expect("copied marker"),
-            "[]"
-        );
-    }
 
     #[test]
     fn migrations_apply_from_empty_and_are_idempotent() {
