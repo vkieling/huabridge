@@ -81,7 +81,7 @@
       "source" : "HuaweiWorkoutReader.count; docs\/data\/workouts.md"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CodecFixtures.swift",
   "schema" : 1,
   "suite" : "codec.error-7f"
 }

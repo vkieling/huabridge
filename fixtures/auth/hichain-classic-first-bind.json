@@ -168,7 +168,7 @@
       "source" : "HiChainClassicTests.testSyntheticClassicHiChainFirstBindPersistsOnlyAfterPeerProofs"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/AuthFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/AuthFixtures.swift",
   "schema" : 1,
   "suite" : "auth.hichain-classic-first-bind"
 }

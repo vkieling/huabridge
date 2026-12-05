@@ -182,7 +182,7 @@
       "source" : "HuaweiLinkParameters.uniqueValue duplicate guard"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CodecFixtures.swift",
   "schema" : 1,
   "suite" : "codec.link-params"
 }

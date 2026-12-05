@@ -106,7 +106,7 @@
       "source" : "AuthenticationAndAccountTests.testHiChainLiteVersionTwoRequiresAndUsesSixteenByteCredential"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CryptoFixtures.swift",
   "schema" : 1,
   "suite" : "crypto.digest"
 }

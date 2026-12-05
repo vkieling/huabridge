@@ -133,7 +133,7 @@
       "source" : "HuaweiWorkoutReader.totals; docs\/data\/workouts.md"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/DataFixtures.swift",
   "schema" : 1,
   "suite" : "data.workouts"
 }
