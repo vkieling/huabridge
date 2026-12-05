@@ -2,9 +2,8 @@ import IOBluetooth
 import XCTest
 @testable import HuaBridgeMacBT
 
-// The Bluetooth-helper-side tests. They used to live in `HuaweiFitCLITests/BluetoothDiscoveryTests.swift`;
-// the SDP lifecycle and delegate cases moved here when the Swift CLI was retired. The cases that
-// only covered the removed Huawei protocol code (link-parameter parsing) were dropped with it.
+// The Bluetooth-helper-side tests: the SDP lifecycle and delegate cases. The cases that only
+// covered the removed Swift CLI's protocol code (link-parameter parsing) were dropped with it.
 final class BluetoothDiscoveryTests: XCTestCase {
     func testSDPDelegateExposesAppleDocumentedObjectiveCSelector() throws {
         let lifecycle = BluetoothSDPQueryLifecycle()

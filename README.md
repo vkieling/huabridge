@@ -168,7 +168,7 @@ reference are in [`docs/cli.md`](docs/cli.md).
 
 | Path | Contents |
 |---|---|
-| `crates/huabridge-config` | environment-name compatibility and the one-time config/data migration |
+| `crates/huabridge-config` | shared `HUABRIDGE_*` environment names and configuration/data paths |
 | `crates/huabridge-proto` | sans-IO protocol: CRC, TLV, frames, command policy, trace, crypto, auth, codecs, parsers |
 | `crates/huabridge-devices` | model registry (transport, auth hint, quirks) |
 | `crates/huabridge-transport` | `Transport`/`Discovery` traits, memory/mock links, macOS Swift-helper client |

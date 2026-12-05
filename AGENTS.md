@@ -47,9 +47,8 @@ name the failure it catches, do not add it.
   or a contract type.
 - New readers live in `huabridge-proto` (parsing) and `huabridge-session` (orchestration), shared by
   CLI, desktop and simulator.
-- `huabridge-config` alone names the pre-rename environment variables and storage directories; new
-  paths and switches use its `env`/`migration` helpers, never a hardcoded `HUABRIDGE_*` name or
-  `.config/huabridge`.
+- `huabridge-config` alone names `HUABRIDGE_*` environment variables and storage directories; new
+  paths and switches use its `env` and path helpers, never a hardcoded name or `.config/huabridge`.
 - `huabridge-sim` never depends on `huabridge_proto::{auth, codec}`; it independently implements the
   watch side.
 - Only dependencies already in the crate's `Cargo.toml`; `npm install` only in the desktop UI.
