@@ -12,7 +12,7 @@ Cargo.toml                 workspace: members, shared dependencies and lints
 rust-toolchain.toml        pinned stable toolchain with clippy and rustfmt
 clippy.toml                unwrap/expect/panic allowed in tests only
 crates/
-  huabridge-config/        environment-name compatibility and the one-time path migration
+  huabridge-config/        shared environment and storage-location configuration
   huabridge-proto/         sans-IO wire protocol: CRC, TLV, frames, policy, trace, crypto,
                            auth state machines, codecs, file parsers
   huabridge-devices/       model registry: transport, auth hint, quirks
@@ -54,11 +54,9 @@ apps/desktop/src-tauri  ── proto, devices, transport, session, store
 
 Why the split:
 
-- `huabridge-config` is the only place that knows the pre-rename names. It reads a `HUABRIDGE_*`
-  variable with the old `HUAWEI_*` / `HUAWEI_FIT_*` name as a fallback (one deprecation line) and
-  copies `~/.config/huawei-fit` and the `huawei-fit` data tree to their HuaBridge locations once,
-  without moving or deleting the old tree. Every front end and library asks it for paths and
-  switches instead of hardcoding a name.
+- `huabridge-config` names the `HUABRIDGE_*` environment variables and the configuration and
+  platform-data directories. Every front end and library asks it for paths and switches instead of
+  hardcoding a name.
 - `huabridge-proto` is pure byte handling so it can run on any thread, in any order, and be replayed
   from fixtures. It has no I/O, no clock and no Bluetooth. (`huabridge-config` reads the process
   environment for the trace switch.)

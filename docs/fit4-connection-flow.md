@@ -181,16 +181,6 @@ Watch credentials live in `~/.config/huabridge/credentials.json` (mode 0600, dir
 | `pending-auth-credential:<ADDR>` | op-1 authToken saved the moment it is issued, before op 2 |
 | `persistent-auth-credential:<ADDR>` | the same authToken, promoted only after op-2 peer proofs verify |
 
-The pre-rename directory `~/.config/huawei-fit` is copied to `~/.config/huabridge` on first
-access (credentials, account setting, startup state and provider files); the old directory is left
-in place and an existing new one is never overwritten. The same applies to the desktop data tree
-(`~/Library/Application Support/huawei-fit` to `~/Library/Application Support/huabridge`, or the
-Linux `~/.local/share` pair), which brings over the SQLite history, raw files, cache and music library.
-A symlinked legacy root is followed; a link inside the tree is copied when it resolves inside that
-root, and a broken link, a link that points outside it or a loop is skipped with one path-free
-warning. Old `HUAWEI_*` / `HUAWEI_FIT_*` environment names still work as a fallback with one deprecation
-line; the `HUABRIDGE_*` name wins when both are set.
-
 The persistent secret is the **op-1 authToken**, never the op-2 session key. `pair` picks its intent from this state:
 
 - **verified credential** → `reconnect`: op 2 with the stored token; no PIN.

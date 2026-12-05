@@ -156,10 +156,11 @@ route-only with **Reset tile URL** and a Settings link.
 
 Records written while the old default was off did not distinguish "never chosen" from "chosen off",
 and every unrelated preference change persisted `mapTiles: false`. The rename to
-`io.github.vkieling.huabridge` also moved WebKit's data store, so a pre-rename opt-in could not
-survive. `parsePrefs` therefore treats a record without `mapTilesChosen` as never chosen and starts
-it on; only a record with `mapTilesChosen: true` can keep tiles off. `lib/prefs.test.ts` pins both the
-migration and the explicit-off round trip.
+`io.github.vkieling.huabridge` also moved WebKit's data store, so an opt-in recorded under the
+previous bundle identifier could not survive. `parsePrefs` therefore treats a record without
+`mapTilesChosen` as never chosen and starts it on; only a record with `mapTilesChosen: true` can
+keep tiles off. `lib/prefs.test.ts` pins both the old-default migration and the explicit-off round
+trip.
 
 The map line is a cartography-tuned magenta-red, `--map-route` `#d1196a` light / `#df1470` dark, 3.5
 px over a roughly 5.5 px casing (`--map-route-casing` white / near-black). Start and finish dots use
