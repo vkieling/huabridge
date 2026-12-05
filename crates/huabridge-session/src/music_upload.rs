@@ -148,9 +148,6 @@ pub const MAX_SKIPPED_PUSHES: usize = crate::channel::MAX_UNMATCHED_MESSAGES;
 /// [`MAX_UPLOAD_STALL`] are capped. Diagnostic only: a normal upload never sets it.
 pub const UPLOAD_STALL_ENV: &str = "HUABRIDGE_UPLOAD_STALL_MS";
 
-/// Pre-rename diagnostic stall switch, still accepted with one deprecation line.
-pub const UPLOAD_STALL_ENV_LEGACY: &str = "HUAWEI_FIT_UPLOAD_STALL_MS";
-
 /// Longest diagnostic stall [`UPLOAD_STALL_ENV`] may request.
 ///
 /// The Fit 4's `28/04` tag `03` (`app_wait_time`) is 30, in a unit the protocol does not document;
@@ -488,11 +485,7 @@ impl Drop for UploadTiming {
 /// The stall one upload uses: the option, else the environment, capped; zero means off.
 fn effective_stall(option: Option<Duration>) -> Duration {
     option
-        .or_else(|| {
-            parse_stall_ms(
-                huabridge_config::env::string(UPLOAD_STALL_ENV, UPLOAD_STALL_ENV_LEGACY).as_deref(),
-            )
-        })
+        .or_else(|| parse_stall_ms(huabridge_config::env::string(UPLOAD_STALL_ENV).as_deref()))
         .unwrap_or(Duration::ZERO)
         .min(MAX_UPLOAD_STALL)
 }
@@ -507,12 +500,7 @@ fn parse_stall_ms(raw: Option<&str>) -> Option<Duration> {
 fn effective_metadata_wait(option: Option<Duration>) -> Duration {
     option
         .or_else(|| {
-            // A brand-new switch has no pre-rename name, so the current name is passed twice; the
-            // helper only warns when a genuine legacy fallback is used.
-            parse_wait_ms(
-                huabridge_config::env::string(UPLOAD_METADATA_WAIT_ENV, UPLOAD_METADATA_WAIT_ENV)
-                    .as_deref(),
-            )
+            parse_wait_ms(huabridge_config::env::string(UPLOAD_METADATA_WAIT_ENV).as_deref())
         })
         .unwrap_or(UPLOAD_METADATA_WAIT)
         .min(MAX_UPLOAD_METADATA_WAIT)
@@ -664,9 +652,7 @@ impl UploadOptions {
 /// The batching choice one upload uses: the option, else the environment, else on.
 fn effective_batch(option: Option<bool>) -> bool {
     option.unwrap_or_else(|| {
-        // A brand-new switch has no pre-rename name, so the current name is passed twice.
-        !huabridge_config::env::string(UPLOAD_BATCH_ENV, UPLOAD_BATCH_ENV)
-            .is_some_and(|value| value.trim() == "0")
+        !huabridge_config::env::string(UPLOAD_BATCH_ENV).is_some_and(|value| value.trim() == "0")
     })
 }
 

@@ -1,20 +1,29 @@
 //! Shared configuration for every HuaBridge front end.
 //!
-//! Two jobs, both about surviving the rename from the project's working name:
-//!
-//! - [`env`] reads the `HUABRIDGE_*` environment variables and still accepts the pre-rename
-//!   `HUAWEI_*` / `HUAWEI_FIT_*` names. The current name wins when both are set, and a legacy
-//!   name logs one deprecation line per process.
-//! - [`migration`] copies the pre-rename configuration directory (`~/.config/huawei-fit`) and
-//!   platform data directory to their HuaBridge locations once, without moving or deleting
-//!   anything, so an existing credential and history keep working.
-//!
-//! Neither module reads, writes or migrates anything unless a front end asks for a path or a
-//! variable; tests use temporary homes only.
+//! [`env`] reads the `HUABRIDGE_*` environment variables, and the helpers below name the
+//! configuration and platform-data directories. Front ends and libraries ask this crate for
+//! variables and paths instead of hardcoding a name.
 
 #![forbid(unsafe_code)]
 
 pub mod env;
-pub mod migration;
 
-pub use migration::{adopt_config_directory, adopt_data_directory, adopt_legacy_directory};
+use std::path::{Path, PathBuf};
+
+/// Directory name of the per-user configuration tree.
+pub const CONFIG_DIRECTORY: &str = "huabridge";
+
+/// Directory name of the platform data tree (database, raw files, cache, music library).
+pub const DATA_DIRECTORY: &str = "huabridge";
+
+/// The HuaBridge configuration directory under `home`.
+#[must_use]
+pub fn config_directory(home: &Path) -> PathBuf {
+    home.join(".config").join(CONFIG_DIRECTORY)
+}
+
+/// The HuaBridge data directory inside `base` (the platform data directory).
+#[must_use]
+pub fn data_directory(base: &Path) -> PathBuf {
+    base.join(DATA_DIRECTORY)
+}

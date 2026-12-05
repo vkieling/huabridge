@@ -617,21 +617,16 @@ fn parse_sim_push(value: &str) -> Result<(u8, u8), CliError> {
 /// timing target and `HUABRIDGE_SYNC_TIMING=1` installs **only** the sync timing target. A
 /// timing-only run therefore does not enable the per-frame output whose stdio/IPC cost it is
 /// trying to measure. Any combination keeps every selected target.
-///
-/// A `huabridge_config` directive is always installed, so the one-line notice for a pre-rename
-/// environment variable or a first-run data migration reaches stderr without turning any
-/// diagnostic on.
 fn init_trace() {
-    let mut directives = vec!["huabridge_config=info".to_owned()];
-    if let Some(filter) = trace_filter(
+    let Some(filter) = trace_filter(
         huabridge_proto::trace::enabled(),
         upload_timing_enabled(),
         sync_timing_enabled(),
-    ) {
-        directives.push(filter);
-    }
+    ) else {
+        return;
+    };
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(directives.join(","));
+    let filter = EnvFilter::new(filter);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

@@ -26,16 +26,9 @@ use huabridge_proto::codec::account::{is_valid_account_id, masked_account_id};
 ///
 pub const ACCOUNT_ENV: &str = "HUABRIDGE_USER_ID";
 
-/// Pre-rename account variable, still accepted with one deprecation line. It wins over no value
-/// but loses to [`ACCOUNT_ENV`].
-pub const ACCOUNT_ENV_LEGACY: &str = "HUAWEI_USER_ID";
-
 /// Environment variable that overrides the account setting file location, for tests and advanced
 /// setups. Mirrors `HUABRIDGE_CREDENTIALS_FILE`.
 pub const ACCOUNT_FILE_ENV: &str = "HUABRIDGE_ACCOUNT_FILE";
-
-/// Pre-rename account-file override, still accepted with one deprecation line.
-pub const ACCOUNT_FILE_ENV_LEGACY: &str = "HUAWEI_FIT_ACCOUNT_FILE";
 
 /// Counter that keeps concurrent atomic writes from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -322,21 +315,12 @@ pub fn resolve_desktop_from(
         .ok_or(AccountError::NotConfigured)
 }
 
-/// The account id in an explicit environment: the current name wins, the pre-rename one is the
-/// fallback and logs one deprecation line.
+/// The account id in an explicit environment.
 fn environment_account(environment: &[(String, String)]) -> Option<&str> {
-    for key in [ACCOUNT_ENV, ACCOUNT_ENV_LEGACY] {
-        if let Some((_, value)) = environment
-            .iter()
-            .find(|(name, value)| name == key && !value.is_empty())
-        {
-            if key == ACCOUNT_ENV_LEGACY {
-                huabridge_config::env::warn_deprecated(ACCOUNT_ENV_LEGACY, ACCOUNT_ENV);
-            }
-            return Some(value);
-        }
-    }
-    None
+    environment
+        .iter()
+        .find(|(name, value)| name == ACCOUNT_ENV && !value.is_empty())
+        .map(|(_, value)| value.as_str())
 }
 
 /// The environment-then-`.env` part shared by both orders.
@@ -526,7 +510,7 @@ pub fn clear_account_file_at(path: &Path) -> Result<bool, AccountError> {
 pub fn default_account_file_path() -> Result<PathBuf, AccountError> {
     let home = home_directory();
     resolve_account_file_path(
-        huabridge_config::env::var(ACCOUNT_FILE_ENV, ACCOUNT_FILE_ENV_LEGACY).as_deref(),
+        huabridge_config::env::var(ACCOUNT_FILE_ENV).as_deref(),
         home.as_deref(),
     )
 }
@@ -552,7 +536,7 @@ fn resolve_account_file_path(
             }
         }
         None => home
-            .map(|home| huabridge_config::adopt_config_directory(home).join("account.json"))
+            .map(|home| huabridge_config::config_directory(home).join("account.json"))
             .ok_or(AccountError::NoHomeDirectory),
     }
 }
@@ -570,12 +554,7 @@ fn home_directory() -> Option<PathBuf> {
 ///
 #[must_use]
 pub fn value_in(contents: &str) -> Option<String> {
-    if let Some(value) = value_for_key(contents, ACCOUNT_ENV) {
-        return Some(value);
-    }
-    let value = value_for_key(contents, ACCOUNT_ENV_LEGACY)?;
-    huabridge_config::env::warn_deprecated(ACCOUNT_ENV_LEGACY, ACCOUNT_ENV);
-    Some(value)
+    value_for_key(contents, ACCOUNT_ENV)
 }
 
 /// The value of one explicit key in `.env` text.

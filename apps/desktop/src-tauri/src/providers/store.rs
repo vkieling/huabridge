@@ -32,9 +32,6 @@ pub const SPOTIFY_FILE: &str = "spotify.json";
 /// Environment override, used by tests and by a developer who wants a throwaway store.
 pub const PROVIDERS_DIRECTORY_ENV: &str = "HUABRIDGE_PROVIDERS_DIR";
 
-/// Pre-rename provider directory override, still accepted with one deprecation line.
-pub const PROVIDERS_DIRECTORY_ENV_LEGACY: &str = "HUAWEI_FIT_PROVIDERS_DIR";
-
 /// Counter that keeps concurrent atomic writes from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -281,14 +278,12 @@ impl ProviderStore {
 
 /// The default provider directory, honouring [`PROVIDERS_DIRECTORY_ENV`].
 fn default_directory() -> Option<PathBuf> {
-    if let Some(override_path) =
-        huabridge_config::env::var(PROVIDERS_DIRECTORY_ENV, PROVIDERS_DIRECTORY_ENV_LEGACY)
-    {
+    if let Some(override_path) = huabridge_config::env::var(PROVIDERS_DIRECTORY_ENV) {
         return Some(PathBuf::from(override_path));
     }
     env::var_os("HOME")
         .filter(|value| !value.is_empty())
-        .map(|home| huabridge_config::adopt_config_directory(Path::new(&home)))
+        .map(|home| huabridge_config::config_directory(Path::new(&home)))
         .map(|config| config.join(PROVIDERS_DIRECTORY))
 }
 

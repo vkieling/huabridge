@@ -53,9 +53,6 @@ pub const DEFAULT_MAX_RECORDS: usize = 2_000;
 /// sizes for the per-area and Files sub-read lines.
 pub const SYNC_TIMING_ENV: &str = "HUABRIDGE_SYNC_TIMING";
 
-/// Pre-rename sync timing switch, still accepted with one deprecation line.
-pub const SYNC_TIMING_ENV_LEGACY: &str = "HUAWEI_FIT_SYNC_TIMING";
-
 /// Dedicated tracing target for the sync timing summary.
 ///
 /// Kept separate from `huabridge_proto::trace` so a timing-only run does not enable the per-frame
@@ -72,9 +69,7 @@ pub fn sync_timing_requested(raw: Option<&str>) -> bool {
 /// Reads [`SYNC_TIMING_ENV`] once for one run.
 #[must_use]
 pub fn sync_timing_enabled() -> bool {
-    sync_timing_requested(
-        huabridge_config::env::string(SYNC_TIMING_ENV, SYNC_TIMING_ENV_LEGACY).as_deref(),
-    )
+    sync_timing_requested(huabridge_config::env::string(SYNC_TIMING_ENV).as_deref())
 }
 
 /// Per-connection time budget kept for diagnostics; live runs no longer set it.
