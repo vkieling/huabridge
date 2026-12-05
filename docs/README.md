@@ -8,9 +8,10 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`architecture.md`](architecture.md) | Crate graph, contract types and the global code rules. |
+| [`architecture.md`](architecture.md) | Crate graph, project layout, contract types and the global code rules. |
 | [`building.md`](building.md) | Host tools, building the CLI wrapper and the desktop bundle, and the offline gate. |
-| [`cli.md`](cli.md) | The `huabridge-fit` commands, the simulator, and the data areas `fetch` reads. |
+| [`cli.md`](cli.md) | The full `huabridge-fit` command reference, simulator scenarios, trace, and the data areas `fetch` reads. |
+| [`privacy.md`](privacy.md) | Network access, credentials, local data, connect at launch, and music-source terms. |
 | [`history/README.md`](history/README.md) | The port's phases and lanes, and the historical records below. |
 
 ## Project site
@@ -66,7 +67,7 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`releasing.md`](releasing.md) | Packaging the CLI and desktop bundles, and signing and notarizing a future release. |
+| [`releasing.md`](releasing.md) | Versioning, tagging `vX.Y.Z`, the draft release workflow, and signed-release requirements. |
 
 ## History
 
