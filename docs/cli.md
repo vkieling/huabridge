@@ -23,15 +23,46 @@ cargo run -p huabridge-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 
 cargo run -p huabridge-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
-`pair` and the writes are explicit changes. `music upload <file> --confirm-upload` sends one audio
-file; `music delete --track-id <id> --yes` removes one; `watchfaces activate|delete <name>` changes
-the active face (`delete` also needs `--confirm`). On an experimental model each write needs
-`--experimental-ok`. The read commands never write to the watch.
+## Commands
 
-`--sim <scenario>` replaces the watch with the in-process simulator, so the whole CLI works without
-Bluetooth. Scenarios are `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`,
-`phone-busy`, `drop-mid-file`, `slow-link` and `unknown-model`; `--sim-model` plays `watch-fit-4`
-(the default), `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`. See [`sim.md`](sim.md).
+| Command | What it does |
+|---|---|
+| `doctor` | Reports platform and Bluetooth controller state without connecting. |
+| `devices` | Lists Bluetooth devices already paired with this machine. |
+| `scan --timeout <seconds>` | Runs a bounded Bluetooth inquiry. |
+| `services --device <addr>` | Queries SDP records without opening the data channel. |
+| `probe --device <addr> [--capture <path>]` | Sends one link-parameters query and prints the redacted reply; `--capture` writes the raw reply to a new file and never overwrites. |
+| `diagnose --device <addr>` | Shows local state and stored-credential status without a write. `--report` prints the verification report; `--evidence <dir>` writes the diagnostic evidence bundle over one read-only connection, and `--keep-raw` adds verbatim files. |
+| `pair --device <addr> --confirm-same-account-pair` | Authenticates, binds or reconnects, and submits the account id. This changes the watch's trust state. |
+| `fetch <area> --device <addr>` | Reads one data area. Options: `--since`, `--until`, `--out`, `--max-records`, `--no-workout-samples`, `--ecg-samples`. |
+| `credentials status --device <addr>` | Inspects stored watch credentials. |
+| `account status` | Prints the configured Huawei account id, masked. |
+| `music upload <file> --confirm-upload` | Sends one audio file to the watch's music storage. `--title` and `--artist` override the stored metadata. |
+| `music delete --track-id <id> --yes` | Deletes selected tracks or playlists (`--playlist-id`); without `--yes` nothing connects. |
+| `watchfaces activate <name>` | Makes an installed face the active face. |
+| `watchfaces delete <name> --confirm` | Deletes an installed face that was not shipped with the watch. |
+
+`pair` and the writes are explicit changes; `music upload`, `music delete` and `watchfaces
+activate|delete` send only the commands the protocol policy allows. On an experimental model each
+write needs `--experimental-ok`. The read commands never write to the watch, and no read command
+binds or changes the trust state.
+
+## Global options
+
+| Option | Effect |
+|---|---|
+| `--json` | Emits JSON instead of the human summary. |
+| `--verbose` | Prints progress messages on stderr. |
+| `--sim [scenario]` | Replaces the watch with the in-process simulator; bare `--sim` means `default`. |
+| `--sim-model <model>` | Plays `watch-fit-4` (the default), `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`. |
+| `--sim-files <dir>` | Serves the raw files of one `samples/<run>` directory from the simulator. |
+| `--sim-push <service/command>` | Injects an unsolicited watch push into simulated music reads; diagnostics only, repeatable. |
+| `--timeout <seconds>` | Per-request deadline, greater than 0 and at most 120. |
+| `--no-submit-account` | Diagnostics only: leaves the `1a/05` account submission off this connection. No environment variable can do this. |
+
+`--sim` makes the whole CLI work without Bluetooth. Scenarios are `default`, `first-bind`,
+`resume-bind`, `forgotten-step1`, `bad-proof`, `phone-busy`, `drop-mid-file`, `slow-link` and
+`unknown-model`; see [`sim.md`](sim.md) for what each fault models.
 
 Set `HUABRIDGE_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names only).
 `fetch` authenticates with the stored credential, never binds, submits the account on every
@@ -71,8 +102,19 @@ configuration untouched. `fetch` writes the run under `samples/`, which is git-i
 | `p2p` | skin temperature, HRV, emotion, sleep apnea (capability-gated) |
 | `all` | every area above |
 
-Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files). `samples/` is
-git-ignored because it contains personal health data and device identifiers. Use
-`--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples` and
-`--ecg-samples` to bound a fetch. The terminal summary shows counts only; `--json` prints full
-values. The byte layouts and capability gates are in [`docs/data/`](data/README.md).
+## Samples
+
+Each run writes `samples/<timestamp>/`:
+
+- `meta.json` describes the run, the watch and the selected window;
+- one JSON file per area holds the parsed records;
+- `raw/` holds the verbatim files a `files` read downloaded.
+
+`--out <dir>` changes the sample root. Use `--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`),
+`--max-records`, `--no-workout-samples` and `--ecg-samples` to bound a fetch. The terminal summary
+shows counts only; `--json` prints full values.
+
+`samples/` is git-ignored because it contains personal health data and device identifiers. Never
+commit it, attach it to an issue, or share it. The byte layouts and capability gates are in
+[`data/README.md`](data/README.md), and [`data/samples.md`](data/samples.md) has the directory
+reference.

@@ -1,8 +1,9 @@
 # Building from source
 
 HuaBridge is a Rust workspace with a Tauri 2 desktop shell, a React UI and a Swift Bluetooth
-helper. There is no signed release yet: the desktop app and the CLI are built locally from a
-checkout. Packaging and signing are in [`releasing.md`](releasing.md).
+helper. The published releases are unsigned; you can also build the desktop app and the CLI locally
+from a checkout. Packaging, versioning and the draft release workflow are in
+[`releasing.md`](releasing.md).
 
 ## Host tools
 
