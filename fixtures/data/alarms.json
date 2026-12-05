@@ -88,7 +88,7 @@
       "source" : "HuaweiAlarmReader.read; docs\/data\/other.md"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/DataFixtures.swift",
   "schema" : 1,
   "suite" : "data.alarms"
 }

@@ -324,7 +324,7 @@
       "source" : "HuaweiTLV.parse maximumValueLength"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/ProtoFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/ProtoFixtures.swift",
   "schema" : 1,
   "suite" : "proto.tlv"
 }

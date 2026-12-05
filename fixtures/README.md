@@ -12,8 +12,6 @@ documented test PINs (`123456`, `246810`). No watch data, real nonce, token or k
 
 - The fixtures were exported from the Swift reference implementation, which was removed in commit
   `e8412f6` ("Retire the Swift CLI and keep only the Bluetooth helper").
-- `git show e8412f6^:macos/Tests/HuaweiFitCLITests/FixtureExport/<File>.swift` recovers the Swift
-  exporter, and `git show e8412f6^:macos/Sources/...` any Swift source it used.
 - The fixtures are **not regenerated**. Nothing in the repository produces `fixtures/*` from Swift
   any more, and `scripts/check.sh` no longer checks them for drift against a Swift producer.
 - New fixtures come only from live-verified Rust output or from `huabridge-sim-helper export`
@@ -29,7 +27,7 @@ instead of editing it.
 {
   "schema": 1,
   "suite": "<group>.<suite>",
-  "generatedBy": "macos/Tests/HuaweiFitCLITests/FixtureExport/<File>.swift",
+  "generatedBy": "swift-fixture-export/<File>.swift",
   "cases": [
     {
       "name": "stable-case-name",
@@ -44,8 +42,8 @@ instead of editing it.
 Bytes are lowercase hex in keys ending in `Hex`. Arrays of fields are `{ "tag": <int>, "valueHex": "…" }`.
 Error expectations use `{ "kind": "<Swift enum case>", "description": "…" }`; `kind` is the stable
 part. When a Swift case carries associated values the kind embeds them, for example
-`watchError(100010)`. `generatedBy` names the producer the file originally came from; that Swift
-path is history now (see "Provenance"), while the simulator suites name
+`watchError(100010)`. `generatedBy` names the producer the file originally came from; the Swift suites name
+`swift-fixture-export/<File>.swift`, while the simulator suites name
 `huabridge-sim-helper export`.
 
 ## Loading

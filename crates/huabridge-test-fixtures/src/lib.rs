@@ -338,9 +338,7 @@ mod tests {
             assert_eq!(suite.schema, 1);
             assert_eq!(suite.suite, format!("{group}.{name}"));
             assert!(
-                suite
-                    .generated_by
-                    .starts_with("macos/Tests/HuaweiFitCLITests/FixtureExport/"),
+                suite.generated_by.starts_with("swift-fixture-export/"),
                 "{}.{} has an unexpected generatedBy",
                 group,
                 name

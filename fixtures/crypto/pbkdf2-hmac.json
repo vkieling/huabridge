@@ -52,7 +52,7 @@
       "source" : "HuaweiLegacyAuthentication.hiChainLiteDigest PBKDF2 branch for auth version 3"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CryptoFixtures.swift",
   "schema" : 1,
   "suite" : "crypto.pbkdf2-hmac"
 }

@@ -72,7 +72,7 @@
       "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CodecFixtures.swift",
   "schema" : 1,
   "suite" : "codec.device-status"
 }

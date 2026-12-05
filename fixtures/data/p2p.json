@@ -160,7 +160,7 @@
       "source" : "HuaweiP2PReader.read ping gate; docs\/data\/p2p.md"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/DataFixtures.swift",
   "schema" : 1,
   "suite" : "data.p2p"
 }

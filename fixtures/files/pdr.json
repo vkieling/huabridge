@@ -38,7 +38,7 @@
       "source" : "HuaweiFileParsers.parsePDR header guard"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/FileFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/FileFixtures.swift",
   "schema" : 1,
   "suite" : "files.pdr"
 }

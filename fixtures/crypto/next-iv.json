@@ -70,7 +70,7 @@
       "source" : "HuaweiTransactionCrypto.nextIV random-length guard"
     }
   ],
-  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "generatedBy" : "swift-fixture-export\/CryptoFixtures.swift",
   "schema" : 1,
   "suite" : "crypto.next-iv"
 }
