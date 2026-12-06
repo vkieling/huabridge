@@ -1,56 +1,19 @@
 #!/bin/sh
 # Every offline gate in one command. Never touches a watch.
+#
+# The scoped gates live in scripts/check/; `scripts/check/changed.sh` runs only the ones a diff
+# needs. CI calls this script.
 set -eu
 
-ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$ROOT"
+# The path is resolved at runtime; lib.sh is linted on its own.
+# shellcheck disable=SC1091
+. "$(dirname -- "$0")/check/lib.sh"
 
-# Homebrew's rustup is not on the default PATH.
-if [ -d /opt/homebrew/opt/rustup/bin ]; then
-    PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-    export PATH
-fi
-
-step() {
-    printf '==> %s\n' "$1"
-}
-
-step "ShellCheck and actionlint"
-scripts/lint-scripts.sh
-
-step "cargo fmt --all --check"
-cargo fmt --all --check
-
-step "cargo clippy --workspace --all-targets"
-cargo clippy --workspace --all-targets -- -D warnings
-
-step "cargo test --workspace"
-cargo test --workspace
-
-step "TypeScript bindings are up to date"
-cargo run --quiet -p huabridge --example export-bindings
-if ! git diff --exit-code -- apps/desktop/ui/src/bindings.ts; then
-    printf 'apps/desktop/ui/src/bindings.ts is stale; commit the regenerated file\n' >&2
-    exit 1
-fi
-
-if [ -f macos/Package.swift ]; then
-    step "swift test (macos/, Bluetooth helper)"
-    ( cd macos && swift test )
-fi
-
-if [ -f apps/desktop/ui/package.json ]; then
-    step "npm ci (apps/desktop/ui)"
-    ( cd apps/desktop/ui && npm ci )
-
-    step "npm run build (apps/desktop/ui)"
-    ( cd apps/desktop/ui && npm run build )
-
-    step "npm run lint (apps/desktop/ui)"
-    ( cd apps/desktop/ui && npm run lint )
-
-    step "npm test (apps/desktop/ui)"
-    ( cd apps/desktop/ui && npm test )
-fi
+scripts/check/scripts.sh
+scripts/check/rust.sh
+scripts/check/bindings.sh
+scripts/check/macos.sh
+scripts/check/ui.sh
+scripts/check/repo.sh
 
 printf 'All gates passed.\n'

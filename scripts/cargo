@@ -1,0 +1,12 @@
+#!/bin/sh
+# A direct cargo call with the repository's rustup on PATH. Offline; never touches a watch.
+#
+#   scripts/cargo test -p huabridge-proto
+set -eu
+
+if [ -d /opt/homebrew/opt/rustup/bin ]; then
+    PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+    export PATH
+fi
+
+exec cargo "$@"

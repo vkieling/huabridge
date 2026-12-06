@@ -14,13 +14,16 @@ for tool in shellcheck actionlint; do
     }
 done
 
-# Only tracked scripts, so a stray local file cannot fail the gate. The list is NUL-separated so
-# paths with spaces survive.
+# Only tracked scripts, so a stray local file cannot fail the gate. `scripts/cargo` has no `.sh`
+# suffix, so it is listed by path. The list is NUL-separated so paths with spaces survive.
 if [ -z "$(git ls-files '*.sh')" ]; then
     printf 'no tracked shell scripts found\n' >&2
     exit 1
 fi
-git ls-files -z '*.sh' | xargs -0 shellcheck --format=gcc
+{
+    git ls-files -z '*.sh'
+    printf 'scripts/cargo\0'
+} | xargs -0 shellcheck --format=gcc
 
 # actionlint finds the workflow files from the repository root and uses the ShellCheck on PATH for
 # the inline `run:` snippets.
