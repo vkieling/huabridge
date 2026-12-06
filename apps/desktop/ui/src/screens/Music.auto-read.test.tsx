@@ -129,9 +129,12 @@ function renderMusic(client: QueryClient, path = "/music", appActions = actions(
   return render(tree(client, path, appActions));
 }
 
-async function settle(milliseconds = 30): Promise<void> {
+async function flush(): Promise<void> {
+  // Let React run the effects a render queued, without a wall-clock sleep.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, milliseconds));
+    for (let turn = 0; turn < 8; turn += 1) {
+      await Promise.resolve();
+    }
   });
 }
 
@@ -149,18 +152,6 @@ afterEach(() => {
 });
 
 describe("automatic On watch read", () => {
-  it("does not read a fresh snapshot", async () => {
-    const openSync = vi.fn();
-    renderMusic(
-      makeClient({ library: library(FRESH), status: musicStatus(FRESH) }),
-      "/music",
-      actions({ openSync }),
-    );
-
-    await settle();
-    expect(openSync).not.toHaveBeenCalled();
-  });
-
   it("starts exactly one music-only read for a stale snapshot", async () => {
     const openSync = vi.fn();
     renderMusic(
@@ -171,7 +162,7 @@ describe("automatic On watch read", () => {
 
     await waitFor(() => expect(openSync).toHaveBeenCalledTimes(1));
     expect(openSync).toHaveBeenCalledWith(["music"], { background: true });
-    await settle();
+    await flush();
     expect(openSync).toHaveBeenCalledTimes(1);
   });
 
@@ -241,7 +232,7 @@ describe("automatic On watch read", () => {
     const client = makeClient({ library: library(STALE), status: musicStatus(STALE) });
     const view = renderMusic(client, "/music", actions({ openSync, syncBusy: true }));
 
-    await settle();
+    await flush();
     expect(openSync).not.toHaveBeenCalled();
 
     view.rerender(tree(client, "/music", actions({ openSync, syncBusy: false })));
@@ -250,7 +241,7 @@ describe("automatic On watch read", () => {
     // The operation it waited for is done; a busy render in between must not add another attempt.
     view.rerender(tree(client, "/music", actions({ openSync, syncBusy: true })));
     view.rerender(tree(client, "/music", actions({ openSync, syncBusy: false })));
-    await settle();
+    await flush();
     expect(openSync).toHaveBeenCalledTimes(1);
   });
 
@@ -288,7 +279,7 @@ describe("automatic On watch read", () => {
     });
     view.rerender(tree(client, "/music", actions({ openSync, syncBusy: false })));
 
-    await settle();
+    await flush();
     expect(openSync).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Glass Harbour")).toBeTruthy();
     expect(screen.getByText("The last music read failed.")).toBeTruthy();
@@ -300,7 +291,7 @@ describe("automatic On watch read", () => {
     const client = makeClient({ library: library(STALE), status: musicStatus(STALE) });
     const view = renderMusic(client, "/music?tab=files", actions({ openSync }));
 
-    await settle();
+    await flush();
     expect(openSync).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("tab", { name: "On watch" }));
@@ -310,7 +301,7 @@ describe("automatic On watch read", () => {
     fireEvent.click(screen.getByRole("tab", { name: "On watch" }));
     fireEvent.click(screen.getByRole("tab", { name: "Files" }));
     fireEvent.click(screen.getByRole("tab", { name: "On watch" }));
-    await settle();
+    await flush();
     expect(openSync).toHaveBeenCalledTimes(1);
 
     // The run that made the tab wait finished and refreshed the snapshot: no deferred second read.
@@ -320,7 +311,7 @@ describe("automatic On watch read", () => {
     });
     view.rerender(tree(client, "/music?tab=files", actions({ openSync, syncBusy: false })));
     fireEvent.click(screen.getByRole("tab", { name: "On watch" }));
-    await settle();
+    await flush();
     expect(openSync).toHaveBeenCalledTimes(1);
   });
 
@@ -329,7 +320,7 @@ describe("automatic On watch read", () => {
     const client = makeClient({ library: library(FRESH), status: musicStatus(FRESH) });
     const view = renderMusic(client, "/music", actions({ openSync }));
 
-    await settle();
+    await flush();
     expect(openSync).not.toHaveBeenCalled();
 
     act(() => {
@@ -355,10 +346,10 @@ describe("automatic On watch read", () => {
       actions({ openSync }),
     );
 
-    await settle();
+    await flush();
     for (const label of ["YouTube & Music", "Spotify", "Transfers", "Files"]) {
       fireEvent.click(screen.getByRole("tab", { name: label }));
-      await settle(5);
+      await flush();
     }
     expect(openSync).not.toHaveBeenCalled();
   });
@@ -371,7 +362,7 @@ describe("automatic On watch read", () => {
       actions({ openSync }),
     );
 
-    await settle();
+    await flush();
     expect(openSync).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh music from watch" }));

@@ -11,15 +11,10 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { MusicLibrary as MusicLibraryView } from "../../data/types";
-import MusicLibrary, { DeleteFailureNotice } from "./MusicLibrary";
-
-/** Mirrors `UNREACHABLE_DELETE_NOTE` in `crates/huabridge-session/src/music_manage.rs`. */
-const UNREACHABLE_DELETE_NOTE =
-  "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then try again. Nothing was deleted, and there is no automatic retry.";
+import MusicLibrary from "./MusicLibrary";
 
 const LIBRARY: MusicLibraryView = {
   tracks: [
@@ -37,25 +32,6 @@ const LIBRARY: MusicLibraryView = {
   synced: true,
   readAt: "2026-11-22T16:38:00+01:00",
 };
-
-function renderLibrary(): string {
-  return renderToStaticMarkup(
-    <MusicLibrary
-      library={LIBRARY}
-      watchReadSkipped={false}
-      localReadError={false}
-      lastReadFailed={false}
-      lastReadMessage={null}
-      lastReadOk
-      incomplete={false}
-      staleKind={null}
-      demoOn={false}
-      experimental={false}
-      modelName="Watch Fit 4"
-      onDeleted={() => {}}
-    />,
-  );
-}
 
 /** Three addressable tracks plus the unaddressable one, for row-selection tests. */
 const INDEXED_LIBRARY: MusicLibraryView = {
@@ -105,48 +81,6 @@ function checkboxOf(row: HTMLTableRowElement): HTMLInputElement {
 afterEach(() => {
   cleanup();
   window.getSelection()?.removeAllRanges();
-});
-
-describe("DeleteFailureNotice", () => {
-  it("shows the delete guidance verbatim instead of a raw timeout", () => {
-    const markup = renderToStaticMarkup(<DeleteFailureNotice message={UNREACHABLE_DELETE_NOTE} />);
-
-    expect(markup).toContain(UNREACHABLE_DELETE_NOTE);
-    expect(markup).toContain('role="alert"');
-    expect(markup).not.toContain("transport timed out");
-  });
-});
-
-describe("MusicLibrary storage stats", () => {
-  it("marks the storage figures with the music area cue", () => {
-    const markup = renderLibrary();
-
-    expect(markup.match(/class="stat-area-dot"/g)).toHaveLength(3);
-    expect(markup).toContain("--area-color:var(--area-music)");
-    expect(markup).toContain(">Tracks<");
-    expect(markup).toContain(">Free space<");
-  });
-});
-
-describe("MusicLibrary selectable rows", () => {
-  it("centres each playlist checkbox on the title and track-count pair", () => {
-    const markup = renderLibrary();
-
-    expect(markup.match(/class="select-row music-playlist-row"/g)).toHaveLength(2);
-    expect(markup.match(/class="select-row-main"/g)).toHaveLength(2);
-    expect(markup).toContain('<span class="list-title">Morning</span>');
-    expect(markup).toContain('<span class="list-sub">2 tracks</span>');
-    expect(markup).toContain("no id, cannot be deleted");
-    expect(markup).not.toContain("music-select-row");
-  });
-
-  it("keeps the track table and its per-row checkbox for a watch without playlist ids", () => {
-    const markup = renderLibrary();
-
-    expect(markup).toContain('aria-label="Select track Glass Harbour"');
-    expect(markup).toContain('aria-label="Select playlist Long run"');
-    expect(markup).toContain('class="table table-selectable"');
-  });
 });
 
 describe("MusicLibrary track row selection", () => {

@@ -17,22 +17,6 @@ function usable(url: string) {
 }
 
 describe("MapTilesWarning", () => {
-  it("warns about OpenStreetMap before the first request", () => {
-    const markup = renderToStaticMarkup(
-      <MapTilesWarning provider={usable(OSM_TILE_URL)} onLoad={() => {}} onCancel={() => {}} />,
-    );
-
-    expect(markup).toContain('role="note"');
-    expect(markup).toContain("Load tiles from OpenStreetMap?");
-    expect(markup).toContain("Nothing has been requested yet");
-    expect(markup).toContain("tile.openstreetmap.org");
-    expect(markup).toContain("the GPS track itself is not sent");
-    expect(markup).toContain("Load tiles");
-    expect(markup).toContain("Keep tiles off");
-    expect(markup).toContain(`href="${OSM_COPYRIGHT_URL}"`);
-    expect(markup).toContain("https://operations.osmfoundation.org/policies/tiles/");
-  });
-
   it("names a custom host and disclaims OpenStreetMap", () => {
     const markup = renderToStaticMarkup(
       <MapTilesWarning

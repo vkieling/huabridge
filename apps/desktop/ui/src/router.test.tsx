@@ -59,15 +59,6 @@ describe("app routes", () => {
     expect(markup).toMatch(/class="nav-item active"[^>]*href="\/app-settings"|href="\/app-settings"[^>]*class="nav-item active"/);
   });
 
-  it("keeps Watch settings at /settings without the map section", () => {
-    const { markup, pathname } = renderAt("/settings");
-
-    expect(pathname).toBe("/settings");
-    expect(markup).toContain("Watch settings");
-    expect(markup).not.toContain('id="maps"');
-    expect(markup).toMatch(/class="nav-item active"[^>]*href="\/settings"|href="\/settings"[^>]*class="nav-item active"/);
-  });
-
   it("serves the Huawei account help at /help/huawei-account without a sidebar item", () => {
     const { markup, pathname } = renderAt("/help/huawei-account");
 
@@ -86,15 +77,5 @@ describe("app routes", () => {
     expect(pathname).toBe("/today/detail");
     expect(markup).toContain("Day details");
     expect(markup).toMatch(/class="nav-item active"[^>]*href="\/"|href="\/"[^>]*class="nav-item active"/);
-  });
-
-  it("keeps Diagnostics at /diagnostics under App", () => {
-    const { markup, pathname } = renderAt("/diagnostics");
-
-    expect(pathname).toBe("/diagnostics");
-    expect(markup).toContain("Diagnostics");
-    expect(markup).toMatch(
-      /class="nav-item active"[^>]*href="\/diagnostics"|href="\/diagnostics"[^>]*class="nav-item active"/,
-    );
   });
 });

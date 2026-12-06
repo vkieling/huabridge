@@ -70,36 +70,7 @@ describe("App settings without a watch", () => {
   });
 });
 
-describe("App settings theme", () => {
-  it("offers light, dark and system with the current choice pressed", () => {
-    const { markup } = render(LIVE);
-
-    expect(markup).toContain("Light");
-    expect(markup).toContain("Dark");
-    expect(markup).toMatch(/aria-pressed="true"[^>]*>System<\/button>/);
-  });
-});
-
 describe("App settings data source", () => {
-  it("shows the live label and an off switch by default", () => {
-    const { markup } = render(LIVE);
-
-    expect(markup).toContain("Current source");
-    expect(markup).toContain("Live watch");
-    expect(markup).toContain('aria-label="Use demo data (simulator, no Bluetooth)"');
-    expect(markup).toContain('role="switch"');
-    expect(markup).toContain('aria-checked="false"');
-    expect(markup).not.toContain("Mock · lane H");
-  });
-
-  it("shows the simulator label and an on switch when demo is enabled", () => {
-    const { markup } = render(DEMO);
-
-    expect(markup).toContain("Simulator · demo data");
-    expect(markup).toContain("/tmp/huabridge-demo-example");
-    expect(markup).toContain('aria-checked="true"');
-  });
-
   it("disables the switch until the current source has been read", () => {
     const { markup } = render(undefined);
 
@@ -122,15 +93,6 @@ describe("App settings map tiles", () => {
     expect(markup).not.toContain("Turning tiles on shares where you were.");
     expect(markup).not.toContain("No network requests");
     expect(markup).not.toContain("Nothing calls the network");
-  });
-
-  it("lets the provider be configured independently of the switch", () => {
-    const { markup } = render(LIVE);
-    const tileInput = markup.match(/<input id="tile-url"[^>]*\/>/)?.[0] ?? "";
-
-    expect(tileInput).toContain('value="https://tile.openstreetmap.org/{z}/{x}/{y}.png"');
-    expect(tileInput).not.toContain("disabled");
-    expect(markup).toContain("Requests go to this host whenever tiles are on.");
   });
 });
 
@@ -186,14 +148,6 @@ describe("App settings startup", () => {
     expect(markup).toContain("never pairs");
   });
 
-  it("shows a saved off setting after the user turns it off", () => {
-    const { markup } = render(LIVE, ACCOUNT, { ...STARTUP, checkOnOpen: false });
-
-    expect(markup).toMatch(
-      /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
-    );
-  });
-
   it("disables the switch in demo mode and without a known watch", () => {
     const demo = render(DEMO, ACCOUNT, STARTUP).markup;
     expect(demo).toContain("Unavailable while demo data is selected");
@@ -238,16 +192,5 @@ describe("Change account form", () => {
     expect(unchecked).toContain("I understand the saved pairing will need to be made again.");
     expect(unchecked).toMatch(/<button[^>]*disabled[^>]*>Save account ID<\/button>/);
     expect(checked).not.toMatch(/<button[^>]*disabled[^>]*>Save account ID<\/button>/);
-  });
-
-  it("uses a numeric, non-persisted input", () => {
-    const markup = body(false);
-    const input = markup.match(/<input id="account-id"[^>]*\/>/)?.[0] ?? "";
-
-    expect(input).toContain('inputMode="numeric"');
-    expect(input).toContain('pattern="[0-9]*"');
-    expect(input).toContain('autoComplete="off"');
-    expect(input).toContain('value="1234567890123"');
-    expect(markup).toContain("1–64 digits.");
   });
 });

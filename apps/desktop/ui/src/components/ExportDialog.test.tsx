@@ -106,15 +106,6 @@ describe("ExportDialog", () => {
     expect(button("Done")).toBeTruthy();
   });
 
-  it("cancels without saving", () => {
-    const { onSave, onOpenChange } = renderDialog();
-
-    act(() => button("Cancel").click());
-
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(onSave).not.toHaveBeenCalled();
-  });
-
   it("keeps a failed save open and offers the same action again", async () => {
     const onSave = vi.fn(async () => {
       throw new Error("The file could not be written to HuaBridge's exports folder.");

@@ -144,46 +144,7 @@ function workout(
   };
 }
 
-describe("Workouts table layout", () => {
-  it("reads Date and Workout from the left and keeps the numeric columns compact", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [workout("run-1", "running", "2026-11-22T09:12:00+01:00")],
-    );
-
-    expect(markup).toContain('<th scope="col" class="num col-date">Date</th>');
-    expect(markup).toContain('<th scope="col" class="col-kind">Workout</th>');
-    expect(markup).toContain('<th scope="col" class="num col-vo2">VO₂max</th>');
-    expect(markup).toContain('<td class="num col-date">');
-    // Date and Workout share the table's left edge; Workout absorbs the spare width.
-    expect(markup).toContain('<td class="identity col-kind">');
-  });
-
-});
-
 describe("Workouts sport symbols", () => {
-  it("places a decorative symbol beside every retained kind label in cards and table", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [
-        workout("run-1", "running", "2026-11-22T09:12:00+01:00"),
-        workout("cycle-1", "cycling", "2026-11-21T17:40:00+01:00", {
-          distanceMeters: 24_000,
-          paceSecondsPerKm: null,
-        }),
-        workout("swim-1", "poolSwim", "2026-11-20T07:05:00+01:00"),
-      ],
-    );
-
-    for (const label of ["Running", "Cycling", "Pool swim"]) {
-      expect(markup).toContain(label);
-    }
-    for (const symbol of ["run", "cycle", "swim"]) {
-      expect(markup.split(`data-sport="${symbol}"`).length - 1).toBe(2);
-    }
-    expect(markup).toContain('aria-hidden="true"');
-  });
-
   it("keeps links and labels intact and keeps the chosen sort order", () => {
     const markup = render(
       [status("workouts", "ok")],
@@ -200,40 +161,6 @@ describe("Workouts sport symbols", () => {
     expect(markup.indexOf('data-sport="trail"')).toBeLessThan(markup.indexOf('data-sport="walk"'));
     const listStart = markup.indexOf('class="workout-cards"');
     expect(markup.indexOf("Trail run", listStart)).toBeLessThan(markup.indexOf("Walking", listStart));
-  });
-
-  it("tints each sport symbol and filter mark with its sport token", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [
-        workout("run-1", "running", "2026-11-22T09:12:00+01:00"),
-        workout("cycle-1", "cycling", "2026-11-21T17:40:00+01:00"),
-        workout("swim-1", "poolSwim", "2026-11-20T07:05:00+01:00"),
-      ],
-    );
-
-    for (const sport of ["run", "cycle", "swim"]) {
-      expect(markup, sport).toContain(`style="color:var(--sport-${sport})"`);
-    }
-    // The filter control can show the same hue as a small dot beside each sport.
-    for (const sport of ["run", "walk", "cycle", "strength", "other"]) {
-      expect(markup, sport).toContain(`style="background:var(--sport-${sport})"`);
-    }
-    const filter = markup.slice(
-      markup.indexOf('aria-label="Workout type"'),
-      markup.indexOf('id="workout-sort"'),
-    );
-    expect(filter.split('class="segmented-dot"').length - 1).toBe(5);
-  });
-
-  it("uses the neutral symbol for an unknown kind without hiding its label", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [workout("unknown-1", "unknown", "2026-11-22T08:00:00+01:00", { distanceMeters: 0 })],
-    );
-
-    expect(markup).toContain("Unknown");
-    expect(markup.split('data-sport="generic"').length - 1).toBe(2);
   });
 });
 

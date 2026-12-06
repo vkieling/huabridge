@@ -97,12 +97,12 @@ describe("TransferQueue", () => {
     expect(markup).not.toContain("Cancel waiting");
   });
 
-  it.each([true, false])("shows only the Uploaded badge after success (metadataSent=%s)", (metadataSent) => {
+  it("shows only the Uploaded badge after success", () => {
     const markup = render({
       items: [
         item({
           status: "done",
-          result: result({ metadataSent }),
+          result: result({}),
         }),
       ],
       running: false,

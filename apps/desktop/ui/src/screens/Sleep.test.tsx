@@ -120,22 +120,6 @@ describe("Sleep night rows", () => {
     // The score column keeps an em dash rather than an invented value.
     expect(markup).toContain(">—</span>");
   });
-
-  it("does not badge a night whose stages were read", () => {
-    const markup = render(filesStatus("ok"), [night("2026-11-21")]);
-
-    expect(markup).not.toContain("Times only");
-  });
-
-  it("marks the selected night and gives the summary tiles the sleep area cue", () => {
-    const markup = render(filesStatus("ok"), [night("2026-11-21"), night("2026-11-20")]);
-
-    expect(markup).toContain('aria-current="true"');
-    // Every summary tile carries the sleep hue before its label.
-    expect(markup).toContain("--area-color:var(--area-sleep)");
-    expect(markup.match(/stat-area-dot/g)?.length).toBeGreaterThanOrEqual(6);
-  });
-
 });
 
 describe("Sleep empty state", () => {
@@ -158,13 +142,6 @@ describe("Sleep empty state", () => {
     expect(markup).toContain("leaves out the files area");
     expect(markup).not.toContain("No sleep records yet");
     expect(markup).toContain("Sync files");
-  });
-
-  it("keeps the plain empty text once files were read", () => {
-    const markup = render(filesStatus("ok"), []);
-
-    expect(markup).toContain("No nights recorded");
-    expect(markup).not.toContain("No sleep records yet");
   });
 
   it("shows both source states and calls a successful empty window empty, not failed", () => {

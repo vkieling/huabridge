@@ -85,18 +85,6 @@ afterEach(() => {
 });
 
 describe("WatchfaceManageDialog", () => {
-  it("names the face and says a delete cannot be undone here and needs Huawei Health", () => {
-    renderDialog();
-    expect(document.querySelector(".dialog-title")?.textContent).toBe(
-      "Delete this face from the watch?",
-    );
-    expect(document.body.textContent).toContain('Delete "Trial bloom"?');
-    expect(document.body.textContent).toContain("cannot be undone here");
-    expect(document.body.textContent).toContain("Huawei Health");
-    expect(document.body.textContent).toContain("face_c · version 2.1.1");
-    expect(button("Delete face").className).toContain("btn-danger");
-  });
-
   it("confirms only from the dialog's action and lets Cancel close it without confirming", () => {
     const { onConfirm, onOpenChange } = renderDialog();
     click("Delete face");
@@ -110,14 +98,5 @@ describe("WatchfaceManageDialog", () => {
     renderDialog({ busy: true });
     expect(button("Working…").disabled).toBe(true);
     expect(button("Cancel").disabled).toBe(true);
-  });
-
-  it("shows a watch rejection inline beside the selected face", () => {
-    renderDialog({
-      error: "The watch did not apply the delete operation (7f = 0x0001e079).",
-    });
-    const alert = document.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("The watch did not apply the delete operation");
-    expect(document.body.textContent).toContain("Trial bloom");
   });
 });

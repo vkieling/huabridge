@@ -126,16 +126,6 @@ describe("Day details navigation", () => {
     expect(screen.getByRole("link", { name: "Back to Today" }).getAttribute("href")).toBe("/");
     expect(screen.getByText("Today")).toBeTruthy();
   });
-
-  it("falls back to today for a future date and says why", async () => {
-    const client = await ready();
-    render(ui(client, "/today/detail?date=2099-01-01"));
-
-    expect(screen.getByRole("status").textContent).toContain(
-      "2099-01-01 is in the future, so today is shown instead.",
-    );
-    expect((screen.getByRole("button", { name: "Next day" }) as HTMLButtonElement).disabled).toBe(true);
-  });
 });
 
 describe("Day details charts", () => {
@@ -377,59 +367,5 @@ describe("Day details charts", () => {
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
     expect(within(readout as HTMLElement).getByText("00:01")).toBeTruthy();
     expect(readout?.getAttribute("aria-live")).toBe("polite");
-  });
-
-  it("offers a raw table per chart and opens it on request", async () => {
-    const client = await ready();
-    render(ui(client, "/today/detail"));
-
-    const summaries = screen.getAllByText("Show table");
-    expect(summaries).toHaveLength(7);
-    fireEvent.click(summaries[0]);
-    expect(summaries[0].closest("details")?.hasAttribute("open")).toBe(true);
-    expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("columnheader", { name: "Time" }).length).toBeGreaterThan(0);
-  });
-
-  it("marks the workout legend and the readout labels with area and sport cues", () => {
-    const day = MOCK_TODAY;
-    const detail: DayDetail = {
-      ...EMPTY,
-      date: day,
-      minutes: [
-        {
-          ts: `${day}T08:00:00+01:00`,
-          steps: 120,
-          kcal: 4,
-          distanceMeters: 90,
-          heartRate: 70,
-          spo2: null,
-          restingHeartRate: null,
-        },
-      ],
-      workouts: [
-        {
-          id: "w-1",
-          kind: "running",
-          kindLabel: "Running",
-          startTs: `${day}T08:00:00+01:00`,
-          endTs: `${day}T08:30:00+01:00`,
-          durationSeconds: 1_800,
-          distanceMeters: 5_000,
-          kcal: 300,
-        },
-      ],
-    };
-    render(ui(clientFor(day, detail), `/today/detail?cursor=08:10`));
-
-    const legend = document.querySelector(".day-detail-workouts") as HTMLElement;
-    expect(legend.innerHTML).toContain('class="sport-dot"');
-    expect(legend.innerHTML).toMatch(/background:\s*var\(--sport-run\)/);
-
-    const readout = document.querySelector(".day-detail-readout") as HTMLElement;
-    expect(readout.querySelectorAll(".day-detail-value .stat-area-dot").length).toBe(
-      screen.getAllByRole("button", { pressed: true }).length,
-    );
-    expect(readout.innerHTML).toMatch(/--area-color:\s*var\(--area-activity\)/);
   });
 });

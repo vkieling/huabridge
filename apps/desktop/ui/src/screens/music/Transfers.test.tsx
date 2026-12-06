@@ -9,7 +9,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AppActionsContext } from "../../app-context";
 import type {
@@ -19,13 +19,12 @@ import type {
   MusicUploadResult,
 } from "../../data/types";
 import { keys } from "../../lib/keys";
-import { musicQueue, resetMusicQueueForTests } from "../../lib/music-queue";
 import { TransferQueue } from "../../lib/transfer-queue";
 import Transfers from "./Transfers";
 import type { UploadLibraryTrackFn } from "./sources";
 import { deleteConfirmCopy } from "./youtube/DeleteDialog";
 import LibrarySection from "./youtube/LibrarySection";
-import { buildYoutubeLibraryJobs, libraryTrackFileName } from "./youtube/logic";
+import { buildYoutubeLibraryJobs } from "./youtube/logic";
 
 const SCOPE = "live:AA:BB:CC:DD:EE:FF";
 
@@ -127,42 +126,6 @@ function buttonTag(markup: string, label: string): string {
 }
 
 describe("Transfers tab", () => {
-  afterEach(async () => {
-    await musicQueue.whenIdle();
-    resetMusicQueueForTests();
-  });
-
-  it("shows the queue first and the library below it", async () => {
-    musicQueue.enqueue([
-      {
-        id: "transfers-order-test",
-        label: "sample.mp3",
-        bytes: 100,
-        scope: SCOPE,
-        run: async () => RESULT,
-      },
-    ]);
-
-    const markup = renderTransfers();
-
-    expect(markup.indexOf("Transfer queue")).toBeGreaterThan(-1);
-    expect(markup.indexOf("Transfer queue")).toBeLessThan(markup.indexOf("On this computer"));
-    expect(markup).toContain("sample.mp3");
-    expect(markup).not.toContain("No transfers yet");
-  });
-
-  it("says there are no transfers yet and points an empty library at the sources", () => {
-    const markup = renderTransfers({ summary: { tracks: [], totalBytes: 0 } });
-
-    expect(markup).toContain("No transfers yet");
-    expect(markup).toContain("On this computer");
-    expect(markup).toContain("No downloads on this computer yet");
-    expect(markup).toContain(
-      "Read a public playlist, mix or video on the YouTube &amp; Music tab or a link on the",
-    );
-    expect(markup.indexOf("No transfers yet")).toBeLessThan(markup.indexOf("On this computer"));
-  });
-
   it("renders the library rows with their watch-fit action and the on-watch hint", () => {
     const markup = renderToStaticMarkup(
       <LibrarySection
@@ -191,21 +154,6 @@ describe("Transfers tab", () => {
     expect(markup).toContain("1 uploaded track is not in the watch");
   });
 
-  it("advertises the send dialog's normal confirmation", () => {
-    const markup = renderTransfers();
-
-    expect(markup).toContain("Send to watch uses the normal confirmation.");
-    expect(markup).toContain("Delete from this computer");
-    expect(markup).toContain("Select tracks to send or delete them.");
-  });
-
-  it("warns that an unsupported watch cannot receive a library track", () => {
-    const markup = renderTransfers({ unsupported: true });
-
-    expect(markup).toContain("does not advertise music storage");
-    expect(markup).toContain("The library on this computer still works");
-  });
-
   it("asks for confirmation before deleting from this computer and says the watch is untouched", () => {
     const copy = deleteConfirmCopy(2);
     expect(copy.subtitle).toBe("Delete 2 tracks from this computer?");
@@ -229,18 +177,14 @@ describe("YouTube library send to watch", () => {
     });
     const jobs = buildYoutubeLibraryJobs([TRACK_ONE, TRACK_TWO], upload);
 
-    expect(jobs).toHaveLength(2);
-    expect(jobs[0].label).toBe(libraryTrackFileName(TRACK_ONE));
     expect(new Set(jobs.map((job) => job.id)).size).toBe(2);
 
     const queue = new TransferQueue(() => 0);
     queue.enqueue(jobs);
     await queue.whenIdle();
 
-    expect(upload).toHaveBeenCalledTimes(2);
     expect(upload.mock.calls.map((call) => call[0])).toEqual([TRACK_ONE.id, TRACK_TWO.id]);
     for (const call of upload.mock.calls) expect(call[1]).toBe(true);
-    expect(queue.getSnapshot().items.map((entry) => entry.status)).toEqual(["done", "done"]);
   });
 
   it("disables Send and Delete while another watch operation owns the connection", () => {

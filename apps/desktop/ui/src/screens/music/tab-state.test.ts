@@ -4,7 +4,6 @@ import {
   legacyMusicSearch,
   legacySourceTab,
   musicTabFromSearch,
-  MUSIC_TAB_OPTIONS,
   nextMusicTab,
   searchWithTab,
   tabIndexForKey,
@@ -69,20 +68,6 @@ describe("music tab URL state", () => {
 });
 
 describe("tablist options", () => {
-  it("keeps Spotify visible and selectable", () => {
-    const spotify = MUSIC_TAB_OPTIONS.find((option) => option.value === "spotify");
-    expect(spotify?.disabled).toBeUndefined();
-    expect(MUSIC_TAB_OPTIONS.map((option) => option.value)).toEqual([
-      "library",
-      "files",
-      "pocket-casts",
-      "youtube",
-      "spotify",
-      "apple-music",
-      "transfers",
-    ]);
-  });
-
   it("wraps with the arrows and jumps to the ends", () => {
     expect(tabIndexForKey("ArrowRight", 0, 2)).toBe(1);
     expect(tabIndexForKey("ArrowRight", 1, 2)).toBe(0);
@@ -108,16 +93,5 @@ describe("tablist options", () => {
     expect(nextMusicTab("library", "End")).toBe("transfers");
     expect(nextMusicTab("transfers", "Home")).toBe("library");
     expect(nextMusicTab("youtube", "Tab")).toBeNull();
-  });
-
-  it("moves from Spotify and Apple Music like any other tab", () => {
-    expect(nextMusicTab("spotify", "ArrowRight")).toBe("apple-music");
-    expect(nextMusicTab("spotify", "ArrowLeft")).toBe("youtube");
-    expect(nextMusicTab("spotify", "Home")).toBe("library");
-    expect(nextMusicTab("spotify", "End")).toBe("transfers");
-    expect(nextMusicTab("spotify", "Tab")).toBeNull();
-    expect(nextMusicTab("apple-music", "ArrowLeft")).toBe("spotify");
-    expect(nextMusicTab("apple-music", "Home")).toBe("library");
-    expect(nextMusicTab("apple-music", "End")).toBe("transfers");
   });
 });

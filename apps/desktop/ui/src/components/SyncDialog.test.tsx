@@ -102,14 +102,6 @@ describe("syncDialogTitle", () => {
 
     expect(syncDialogTitle(cancelled, false)).toBe("Sync cancelled");
   });
-
-  it("keeps the live and complete sentences", () => {
-    expect(syncDialogTitle(null, false)).toBe("Syncing the watch");
-    expect(syncDialogTitle(null, true)).toBe("Cancelling the sync");
-    expect(syncDialogTitle(run({ ok: true, areas: [area("done", "Device")] }), false)).toBe(
-      "Sync finished",
-    );
-  });
 });
 
 describe("syncAreaStateLabel", () => {

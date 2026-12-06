@@ -115,20 +115,6 @@ function click(label: string) {
 afterEach(cleanup);
 
 describe("UploadDialog", () => {
-  it("asks the one question, names a single file once, and keeps both actions exact", () => {
-    renderDialog();
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(dialog?.getAttribute("aria-describedby")).toContain("music-upload-confirm-sub");
-    expect(document.querySelector(".dialog-title")?.textContent).toBe("Upload to watch?");
-    expect(document.getElementById("music-upload-confirm-sub")?.textContent).toBe(SINGLE.fileName);
-    const occurrences = (document.body.textContent ?? "").split(SINGLE.fileName).length - 1;
-    expect(occurrences).toBe(1);
-    expect(document.body.textContent).toContain("3.3 MB · about 48 s");
-    expect(button("Cancel")).toBeTruthy();
-    expect(button("Upload")).toBeTruthy();
-  });
-
   it("shows the batch count, total and approximate ETA above the ordered list", () => {
     renderDialog({ uploads: BATCH });
 

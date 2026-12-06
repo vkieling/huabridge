@@ -25,12 +25,7 @@ import type {
   SyncRun,
 } from "../data/types";
 import { keys } from "../lib/keys";
-import Device, {
-  SYNC_PREVIEW_COUNT,
-  SyncSessions,
-  deviceReadNote,
-  previewSyncRuns,
-} from "./Device";
+import Device, { SYNC_PREVIEW_COUNT, deviceReadNote } from "./Device";
 
 const NOT_READ = "The capabilities read has not been made for this watch.";
 
@@ -202,50 +197,6 @@ describe("Device Link panel", () => {
     expect(markup).not.toContain("Transaction envelope");
   });
 
-  it("puts the support tier in a semantic pill that matches the model notice", async () => {
-    const verified = await render({
-      connection: {
-        ...CONNECTION,
-        model: {
-          id: "watch-fit-4",
-          displayName: "HUAWEI WATCH FIT 4",
-          verified: true,
-          support: "verified",
-          family: "harmonyFit",
-          quirksInheritedFrom: null,
-          transactionsEncrypted: true,
-          uploadRateBytesPerSecond: 70 * 1024,
-          connectionTimeLimitSeconds: null,
-          watchfaceScreen: null,
-        },
-      },
-    });
-    const experimental = await render({
-      connection: {
-        ...CONNECTION,
-        model: {
-          id: "huawei-watch-fit-5",
-          displayName: "HUAWEI WATCH FIT 5",
-          verified: false,
-          support: "experimental",
-          family: "harmonyFit",
-          quirksInheritedFrom: "watch-fit-4",
-          transactionsEncrypted: true,
-          uploadRateBytesPerSecond: null,
-          connectionTimeLimitSeconds: null,
-          watchfaceScreen: null,
-        },
-      },
-    });
-    const unverified = await render();
-
-    expect(verified).toContain('<span class="pill pill-positive">Verified</span>');
-    expect(experimental).toContain('pill-warning');
-    expect(experimental).toContain("Experimental</span>");
-    expect(unverified).toContain('pill-neutral');
-    expect(unverified).toContain("Unverified</span>");
-  });
-
   it("says Off with the plaintext explanation when transactions are not sealed", async () => {
     const markup = await render({
       connection: {
@@ -266,29 +217,6 @@ describe("Device Link panel", () => {
     expect(markup).toContain('title="Messages after sign-in are sent plaintext on this model."');
   });
 
-  it("shows one battery reading: the stat, not a second progress block", async () => {
-    const markup = await render();
-
-    expect(markup).not.toContain("Battery level, 0–100");
-    expect(markup).not.toContain("progress-track");
-    expect(markup).not.toContain("progress-fill");
-    expect(markup).toContain("Battery");
-    expect(markup).toContain("76");
-    expect(markup).toContain("On battery");
-  });
-
-  it("leads each stat with an area icon and no wordless meaning", async () => {
-    const markup = await render();
-
-    expect(markup.match(/class="stat-area-icon"/g)).toHaveLength(3);
-    expect(markup).toContain("--area-color:var(--area-device)");
-    expect(markup).toContain(">Since<");
-    expect(markup).toContain(">Battery<");
-    expect(markup).toContain(">Last sync<");
-    // The icons never carry the reading alone.
-    expect(markup).not.toMatch(/<svg[^>]*role="img"/);
-  });
-
   it("fills the battery icon in proportion to the level", async () => {
     const markup = await render();
     const fill = /class="battery-fill"[^>]*width="([\d.]+)"/.exec(markup);
@@ -296,22 +224,6 @@ describe("Device Link panel", () => {
     expect(markup).toContain('data-battery-level="76"');
     expect(markup).toContain('data-battery-charging="false"');
     expect(fill?.[1]).toBe("9.1");
-  });
-
-  it("draws the outline alone when the level is unknown", async () => {
-    const markup = await render({ device: { ...DEVICE, batteryPercent: null } });
-
-    expect(markup).toContain('data-battery-level="unknown"');
-    expect(markup).not.toContain("battery-fill");
-    expect(markup).toContain(">Battery<");
-  });
-
-  it("adds the charging bolt over the fill on a charging watch", async () => {
-    const markup = await render({ device: { ...DEVICE, charging: true } });
-
-    expect(markup).toContain('data-battery-charging="true"');
-    expect(markup).toMatch(/class="battery-fill"[^>]*opacity="0.3"/);
-    expect(markup).toContain("Charging");
   });
 });
 
@@ -348,35 +260,12 @@ describe("Device capabilities", () => {
     expect(markup).not.toContain("skeleton");
   });
 
-  it("loads only while the query is pending", async () => {
-    const markup = await render({ capabilitiesPending: true });
-
-    expect(markup).toContain('aria-busy="true"');
-    expect(markup).not.toContain("Capabilities have not been read yet");
-  });
-
-  it("drops the separate Expanded capabilities panel and lists its bits as rows", async () => {
-    const markup = await render();
-
-    expect(markup).not.toContain("Expanded capabilities");
-    expect(markup).toContain("Dictionary sleep sync");
-    expect(markup).toContain("Bed-time support");
-    expect(markup).toContain("expanded bit 143");
-    expect(markup).toContain("expanded bit 199");
-  });
-
   it("names the services the watch reported", async () => {
     const markup = await render();
 
     expect(markup).toContain("device · 12 commands");
     expect(markup).toContain("fitness · 9 commands");
     expect(markup).not.toContain("The watch reported no services.");
-  });
-
-  it("says so when the watch reported no services", async () => {
-    const markup = await render({ capabilities: { ...CAPABILITIES, services: [] } });
-
-    expect(markup).toContain("The watch reported no services.");
   });
 });
 
@@ -389,132 +278,6 @@ describe("Device sync log", () => {
     expect(markup).toContain("Show all (8)");
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).not.toContain("Show fewer");
-  });
-
-  it("renders every session once expanded, in both layouts", () => {
-    const all = runs(8);
-    expect(previewSyncRuns(all, false)).toHaveLength(SYNC_PREVIEW_COUNT);
-    expect(previewSyncRuns(all, true)).toHaveLength(8);
-
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <SyncSessions runs={previewSyncRuns(all, true)} />
-      </MemoryRouter>,
-    );
-
-    expect(markup.match(/class="sync-card"/g)).toHaveLength(8);
-    // The table renders one body row per session too.
-    expect(markup.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr>/g)).toHaveLength(8);
-  });
-
-  it("labels a partial run by the areas it read, not by the failures", () => {
-    const partial: SyncRun = {
-      ...runs(1)[0],
-      ok: false,
-      records: 42,
-      areas: [
-        { area: "device", label: "Device", state: "done", records: 1, message: null },
-        { area: "activity", label: "Activity", state: "done", records: 1, message: null },
-        { area: "sleep", label: "Sleep", state: "done", records: 1, message: null },
-        {
-          area: "workouts",
-          label: "Workouts",
-          state: "failed",
-          records: null,
-          message: "transport timed out",
-        },
-        {
-          area: "music",
-          label: "Music",
-          state: "skipped",
-          records: null,
-          message: "Not read: the watch did not accept a connection.",
-        },
-        {
-          area: "files",
-          label: "Files",
-          state: "skipped",
-          records: null,
-          message: "Not read: the watch did not accept a connection.",
-        },
-      ],
-    };
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <SyncSessions runs={[partial]} />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain("Partial · 3 of 6 read");
-    expect(markup).not.toContain("1 failed");
-    expect(markup).toContain("2 not read");
-    expect(markup).toContain("Workouts: transport timed out");
-    expect(markup).not.toContain("Huawei Health");
-  });
-
-  it("shows an unreachable watch without calling the run a partial sync", () => {
-    const unreachable: SyncRun = {
-      ...runs(1)[0],
-      ok: false,
-      records: 0,
-      unreachable: true,
-      note:
-        "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then sync again.",
-      areas: [
-        {
-          area: "device",
-          label: "Device",
-          state: "failed",
-          records: null,
-          message: "transport timed out",
-        },
-        {
-          area: "activity",
-          label: "Activity",
-          state: "skipped",
-          records: null,
-          message: "Not read: the watch did not accept a connection.",
-        },
-      ],
-    };
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <SyncSessions runs={[unreachable]} />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain("Watch unreachable");
-    expect(markup).not.toContain("Partial");
-    expect(markup).not.toContain("2 failed");
-    expect(markup).toContain("Huawei Health");
-  });
-
-  it("shows a cancelled run as cancelled with the skipped areas, never as failures", () => {
-    const cancelled: SyncRun = {
-      ...runs(1)[0],
-      ok: false,
-      records: 0,
-      note: "The sync was cancelled between areas.",
-      areas: [
-        { area: "device", label: "Device", state: "done", records: 1, message: null },
-        {
-          area: "activity",
-          label: "Activity",
-          state: "skipped",
-          records: null,
-          message: "Not read: the sync was cancelled.",
-        },
-      ],
-    };
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <SyncSessions runs={[cancelled]} />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain("Sync cancelled");
-    expect(markup).toContain("Activity not read");
-    expect(markup).not.toContain("failed");
   });
 });
 

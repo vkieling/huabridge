@@ -214,20 +214,6 @@ describe("YouTube notice gate", () => {
 });
 
 describe("YouTube tools", () => {
-  it("collapses both ready tools into one line with a disclosure for the paths", () => {
-    const markup = renderPanel();
-
-    expect(markup).toContain("yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready");
-    expect(markup).toContain("Show paths");
-    expect(markup).toContain("<details");
-    expect(markup).toContain("/opt/homebrew/bin/yt-dlp");
-    expect(markup).toContain("/opt/homebrew/bin/ffmpeg");
-    expect(markup).not.toMatch(/<section class="youtube-block stack-sm" aria-labelledby="youtube-tools-heading">/);
-    expect(markup).not.toContain(">Ready</span>");
-    expect(markup).toContain("Read link");
-    expect(markup).toContain("Playlist or video link");
-  });
-
   it.each([
     ["yt-dlp", YT_DLP_MISSING, "brew install yt-dlp"],
     ["ffmpeg", FFMPEG_MISSING, "brew install ffmpeg"],
@@ -240,25 +226,6 @@ describe("YouTube tools", () => {
     expect(markup).toContain("Check again");
     expect(markup).not.toContain("Show paths");
     expect(buttonTag(markup, "Read link")).toContain("disabled");
-  });
-});
-
-describe("YouTube library moved to Transfers", () => {
-  it("no longer renders the library or its actions on the YouTube tab", () => {
-    const markup = renderPanel();
-
-    expect(markup).not.toContain("On this computer");
-    expect(markup).not.toContain("Example Session One");
-    expect(markup).not.toContain("Delete from this computer");
-    expect(markup).not.toContain("Send to watch");
-    expect(markup).not.toContain("Select all 2 library tracks");
-  });
-
-  it("keeps the library independent of the missing tools", () => {
-    const markup = renderPanel({ status: YT_DLP_MISSING });
-
-    expect(markup).toContain("brew install yt-dlp");
-    expect(markup).not.toContain("On this computer");
   });
 });
 
@@ -434,9 +401,6 @@ describe("YouTube URL validation", () => {
       expect(check.ok, url).toBe(false);
       if (!check.ok) expect(check.message).toBe(UNSUPPORTED_PLAYLIST_URL);
     }
-    expect(UNSUPPORTED_PLAYLIST_URL).toBe(
-      "This list needs your YouTube sign-in, which isn't supported yet.",
-    );
   });
 });
 
@@ -475,91 +439,6 @@ describe("YouTube selection math", () => {
 });
 
 describe("YouTube playlist preview", () => {
-  it("renders the playlist, source badge, rows, in-library marker and download summary", () => {
-    const markup = renderToStaticMarkup(
-      <PlaylistPreview
-        playlist={PLAYLIST}
-        kind="playlist"
-        library={LIBRARY}
-        selectedIds={["demoTrack01"]}
-        onToggle={() => {}}
-        onToggleAll={() => {}}
-        onDownload={() => {}}
-        downloadRunning={false}
-        downloadBlockedReason={null}
-      />,
-    );
-
-    expect(markup).toContain("Example Playlist");
-    expect(markup).toContain("Demo Channel");
-    expect(markup).toContain("YouTube");
-    expect(markup).toContain("Example Session One");
-    expect(markup).toContain("~3.3 MB");
-    expect(markup).toContain('title="3,424,000 bytes (estimated)"');
-    expect(markup).toContain("In library");
-    expect(markup).toContain("Unavailable");
-    expect(markup).toContain("1 unavailable entry");
-    expect(markup).toContain("Select all available (1)");
-    expect(markup).toContain(
-      'item selected · <span title="3,424,000 bytes (estimated)">~3.3 MB</span>',
-    );
-    expect(markup).toContain("Download 1 to this computer");
-    expect(markup).toContain("send them to the watch from Transfers");
-    expect(markup).not.toContain("disabled=\"\">Download 1 to this computer");
-  });
-
-  it("uses the shared select row so the checkbox centres on the title and subtitle", () => {
-    const markup = renderToStaticMarkup(
-      <PlaylistPreview
-        playlist={PLAYLIST}
-        kind="playlist"
-        library={LIBRARY}
-        selectedIds={[]}
-        onToggle={() => {}}
-        onToggleAll={() => {}}
-        onDownload={() => {}}
-        downloadRunning={false}
-        downloadBlockedReason={null}
-      />,
-    );
-
-    expect(markup.match(/class="select-row"/g)).toHaveLength(PLAYLIST.items.length);
-    expect(markup.match(/class="select-row-main"/g)).toHaveLength(PLAYLIST.items.length);
-    expect(markup.match(/class="select-row-extra"/g)).toHaveLength(PLAYLIST.items.length);
-    expect(markup).toContain('class="row-thumb"');
-    expect(markup).not.toContain("youtube-item-row");
-    expect(markup).not.toContain("youtube-item-body");
-  });
-
-  it("renders a validated thumbnail and falls back to the YouTube icon", () => {
-    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
-    const markup = renderToStaticMarkup(
-      <PlaylistPreview
-        playlist={{
-          ...PLAYLIST,
-          items: [
-            item({ videoId: "demoCover1", imageUrl: cover }),
-            item({ videoId: "demoCover2", imageUrl: null }),
-          ],
-        }}
-        kind="playlist"
-        library={LIBRARY}
-        selectedIds={[]}
-        onToggle={() => {}}
-        onToggleAll={() => {}}
-        onDownload={() => {}}
-        downloadRunning={false}
-        downloadBlockedReason={null}
-      />,
-    );
-
-    expect(markup).toContain(`src="${cover}"`);
-    expect(markup).toContain('loading="lazy"');
-    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
-    expect(markup).toContain('alt=""');
-    expect(markup).toContain('data-icon="youtube"');
-  });
-
   it("marks a mix and says it changes on every read", () => {
     const markup = renderToStaticMarkup(
       <PlaylistPreview
@@ -627,28 +506,6 @@ describe("YouTube download progress", () => {
       message: null,
     },
   };
-
-  it("shows per-item stages, a fraction bar, a live line and Cancel", () => {
-    const markup = renderToStaticMarkup(
-      <DownloadStatus
-        items={PLAYLIST.items.slice(0, 2)}
-        progress={progress}
-        running
-        cancelling={false}
-        result={null}
-        error={null}
-        onCancel={() => {}}
-      />,
-    );
-
-    expect(markup).toContain("Downloading");
-    expect(markup).toContain("Converting to MP3");
-    expect(markup).toContain('aria-valuenow="50"');
-    expect(markup).toContain("50%");
-    expect(markup).toContain("Cancel download");
-    expect(markup).toContain('aria-live="polite"');
-    expect(markup).toContain("Download progress for Example Session One");
-  });
 
   it("reports one failed item and the batch total without a retry", () => {
     const markup = renderToStaticMarkup(

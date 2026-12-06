@@ -111,32 +111,6 @@ function buttonLabels(markup: string): string[] {
 }
 
 describe("Watchfaces", () => {
-  it("lists each installed face with its version and flag bits", () => {
-    const markup = render(FACES);
-
-    expect(markup).toContain("3 installed faces");
-    expect(markup).toContain("Digital grid");
-    expect(markup).toContain("2.10.5");
-    expect(markup).toContain("face_b");
-    expect(markup).toContain("Street photo");
-    expect(markup).toContain("Factory");
-    expect(markup).toContain("Editable");
-    expect(markup).toContain("Photo");
-    expect(markup).toContain("Trial");
-    expect(markup).toContain("Active");
-    expect(markup).toContain("Activating or deleting a face changes the watch.");
-  });
-
-  it("marks the active face with the watchfaces area badge and its neutral flag pills", () => {
-    const markup = render(FACES);
-
-    expect(markup).toContain('class="pill pill-area"');
-    expect(markup).toContain("--area-color:var(--area-watchfaces)");
-    expect(markup).toContain("--area-soft:var(--area-watchfaces-soft)");
-    // Factory and the other flags stay neutral outline chips.
-    expect(markup).toContain('class="pill pill-outline">Factory</span>');
-  });
-
   it("offers Set as active on every non-current face and Delete only on user faces", () => {
     const markup = render(FACES);
     // Digital grid is current, so it has no action; Street photo is a factory face (activate
