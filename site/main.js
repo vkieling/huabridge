@@ -2,7 +2,7 @@
 
 const devices = {
   fit4: {
-    name: "HUAWEI WATCH FIT 4",
+    name: "Huawei Watch Fit 4",
     tier: "Verified",
     tierClass: "tag-verified",
     reads: "Available",

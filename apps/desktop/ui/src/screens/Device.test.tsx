@@ -171,7 +171,7 @@ describe("Device Link panel", () => {
         ...CONNECTION,
         model: {
           id: "watch-fit-4",
-          displayName: "HUAWEI WATCH FIT 4",
+          displayName: "Huawei Watch Fit 4",
           verified: true,
           support: "verified",
           family: "harmonyFit",
@@ -184,7 +184,7 @@ describe("Device Link panel", () => {
       },
     });
 
-    // The header reads the friendly product name, never the registry's capitals.
+    // The header reads the friendly product name, never the product model's capitals.
     expect(markup).toContain("Watch Fit 4 · firmware SIM-1.0.0.1");
     expect(markup).not.toContain("HUAWEI WATCH FIT 4 · firmware");
     expect(markup).toContain(">Pairing<");
@@ -284,7 +284,7 @@ describe("Device sync log", () => {
 describe("Device capability copy", () => {
   const MODEL = {
     id: "watch-fit-4",
-    displayName: "HUAWEI WATCH FIT 4",
+    displayName: "Huawei Watch Fit 4",
     verified: true,
     transactionsEncrypted: true,
     uploadRateBytesPerSecond: 70 * 1024,

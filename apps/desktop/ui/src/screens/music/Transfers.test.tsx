@@ -106,7 +106,7 @@ function renderTransfers({
             uploadScope={SCOPE}
             demoOn={false}
             experimental={false}
-            modelName="HUAWEI WATCH FIT 4"
+            modelName="Huawei Watch Fit 4"
             uploadLibraryTrack={NO_UPLOAD}
             enqueue={() => {}}
           />

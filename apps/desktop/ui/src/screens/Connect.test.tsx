@@ -52,7 +52,7 @@ const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", direc
 const FIRST: DeviceSummary = {
   id: "dev-first",
   name: "HUAWEI WATCH FIT 4-EXAMPLE",
-  model: "HUAWEI WATCH FIT 4",
+  model: "Huawei Watch Fit 4",
   firmware: "20.0.0.99",
   addressMasked: "FF:EE:DD:CC:BB:AA",
   pairing: "unpaired",
@@ -62,7 +62,7 @@ const FIRST: DeviceSummary = {
 const SECOND: DeviceSummary = {
   id: "dev-second",
   name: "HUAWEI WATCH FIT 4 (second)",
-  model: "HUAWEI WATCH FIT 4",
+  model: "Huawei Watch Fit 4",
   firmware: "20.0.0.52",
   addressMasked: "11:22:33:44:55:66",
   pairing: "paired",
@@ -72,7 +72,7 @@ const SECOND: DeviceSummary = {
 const THIRD: DeviceSummary = {
   id: "dev-third",
   name: "HUAWEI WATCH FIT 4 (phone again)",
-  model: "HUAWEI WATCH FIT 4",
+  model: "Huawei Watch Fit 4",
   firmware: "SIM-1.0.0.1",
   addressMasked: "22:33:44:55:66:77",
   pairing: "attention",
@@ -184,8 +184,8 @@ describe("Connect watch picker", () => {
   });
 
   it("uses a model or neutral label when the display name is missing or an address", () => {
-    expect(deviceDisplayName({ ...FIRST, name: "" })).toBe("HUAWEI WATCH FIT 4");
-    expect(deviceDisplayName({ ...FIRST, name: "AA:BB:CC:xx:xx:xx" })).toBe("HUAWEI WATCH FIT 4");
+    expect(deviceDisplayName({ ...FIRST, name: "" })).toBe("Huawei Watch Fit 4");
+    expect(deviceDisplayName({ ...FIRST, name: "AA:BB:CC:xx:xx:xx" })).toBe("Huawei Watch Fit 4");
     expect(deviceDisplayName({ ...FIRST, name: "AA:BB:CC:DD:EE:FF", model: "Unknown" })).toBe("Huawei watch");
   });
 });

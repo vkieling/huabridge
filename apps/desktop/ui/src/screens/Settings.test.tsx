@@ -79,7 +79,7 @@ const CONNECTION: ConnectionSnapshot = {
   lastSync: null,
   model: {
     id: "watch-fit-4",
-    displayName: "HUAWEI WATCH FIT 4",
+    displayName: "Huawei Watch Fit 4",
     verified: true,
     support: "verified",
     family: "harmonyFit",

@@ -65,7 +65,7 @@ describe("AppShell model scope", () => {
   const VERIFIED = {
     ...model,
     id: "watch-fit-4",
-    displayName: "HUAWEI WATCH FIT 4",
+    displayName: "Huawei Watch Fit 4",
     verified: true,
     transactionsEncrypted: true,
     uploadRateBytesPerSecond: 71_680,
@@ -144,7 +144,7 @@ describe("AppShell model scope", () => {
       model: { ...VERIFIED, connectionTimeLimitSeconds: 26 },
     });
     expect(markup).toContain("Watch model.");
-    expect(markup).toContain("HUAWEI WATCH FIT 4 is verified with this build.");
+    expect(markup).toContain("Huawei Watch Fit 4 is verified with this build.");
     expect(markup).toContain("about 26 seconds");
     expect(markup).toContain('class="page-notice"');
   });

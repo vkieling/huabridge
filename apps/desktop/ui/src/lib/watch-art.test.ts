@@ -55,7 +55,7 @@ describe("watch artwork catalog", () => {
   it("keys the drawing from the connected model id first", () => {
     const model = {
       id: "watch-fit-4",
-      displayName: "HUAWEI WATCH FIT 4",
+      displayName: "Huawei Watch Fit 4",
       verified: true,
       transactionsEncrypted: true,
       uploadRateBytesPerSecond: 70 * 1024,
@@ -102,7 +102,7 @@ describe("watch artwork catalog", () => {
 describe("watch friendly name", () => {
   const fit4: DeviceModel = {
     id: "watch-fit-4",
-    displayName: "HUAWEI WATCH FIT 4",
+    displayName: "Huawei Watch Fit 4",
     verified: true,
     transactionsEncrypted: true,
     uploadRateBytesPerSecond: 70 * 1024,
@@ -114,7 +114,7 @@ describe("watch friendly name", () => {
     expect(watchFriendlyName(link({ model: fit4 }))).toBe("Watch Fit 4");
     expect(
       watchFriendlyName(
-        link({ model: { ...fit4, id: "huawei-watch-fit-5-pro", displayName: "HUAWEI WATCH FIT 5 Pro" } }),
+        link({ model: { ...fit4, id: "huawei-watch-fit-5-pro", displayName: "Huawei Watch Fit 5 Pro" } }),
       ),
     ).toBe("Watch Fit 5 Pro");
   });

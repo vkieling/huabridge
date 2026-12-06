@@ -710,9 +710,9 @@ fn model(
 ///
 /// The screen (408×480, `HWHD13`) is the only published-spec fact recorded here:
 ///
-/// - Fit 3: 1.82" AMOLED 408×480 (HUAWEI WATCH FIT 3 specifications);
-/// - Fit 4 Pro: 1.82" AMOLED 480×408 (HUAWEI WATCH FIT 4 Pro specifications);
-/// - Fit 5: 1.82" AMOLED 480×408 (HUAWEI WATCH FIT 5 specifications);
+/// - Fit 3: 1.82" AMOLED 408×480 (Huawei Watch Fit 3 specifications);
+/// - Fit 4 Pro: 1.82" AMOLED 480×408 (Huawei Watch Fit 4 Pro specifications);
+/// - Fit 5: 1.82" AMOLED 480×408 (Huawei Watch Fit 5 specifications);
 /// - Fit 5 Pro: 1.92" LTPO AMOLED 480×408 (WATCH FIT 5 series launch specification).
 ///
 /// It is an expectation only; the live size still comes from `27/01`.
