@@ -1,5 +1,7 @@
 //! Workout documents, list rows, details and export availability.
 
+use huabridge_proto::codec::workout::HrZoneMethod;
+
 use super::*;
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +115,19 @@ fn summary_of(workout: &WorkoutDoc) -> WorkoutSummary {
     summary_from(&summary, &samples_of(workout), workout.has_trajectory_file)
 }
 
+/// Maps the watch's raw method code to the three the screens name.
+///
+/// A code outside those three stays visible in the stored summary and the CLI, but the desktop row
+/// has no label for it, so it shows no method rather than inventing one.
+fn hr_zone_method(method: Option<HrZoneMethod>) -> Option<WorkoutHrZoneMethod> {
+    match method? {
+        HrZoneMethod::Mhr => Some(WorkoutHrZoneMethod::Mhr),
+        HrZoneMethod::Hrr => Some(WorkoutHrZoneMethod::Hrr),
+        HrZoneMethod::Lthr => Some(WorkoutHrZoneMethod::Lthr),
+        HrZoneMethod::Unknown(_) => None,
+    }
+}
+
 pub(super) fn summary_from(
     summary: &RawWorkoutSummary,
     samples: &[RawWorkoutSample],
@@ -151,6 +166,8 @@ pub(super) fn summary_from(
         load: summary.workout_load,
         aerobic_te: summary.training_effect_aerobic,
         anaerobic_te: summary.training_effect_anaerobic,
+        hr_zone_method: hr_zone_method(summary.hr_zone_method),
+        posture_type: summary.posture_type,
         has_route: has_trajectory_file,
     }
 }
@@ -417,6 +434,8 @@ fn empty_workout() -> WorkoutDetailPayload {
             load: None,
             aerobic_te: None,
             anaerobic_te: None,
+            hr_zone_method: None,
+            posture_type: None,
             has_route: false,
         },
         samples: Vec::new(),

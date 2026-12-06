@@ -791,6 +791,18 @@ pub enum WorkoutKind {
     Unknown,
 }
 
+/// Heart-rate zone method the watch used for the workout (`17/08` tag `24`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkoutHrZoneMethod {
+    /// Maximum heart rate.
+    Mhr,
+    /// Heart-rate reserve.
+    Hrr,
+    /// Lactate threshold heart rate.
+    Lthr,
+}
+
 /// One workout row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -841,6 +853,11 @@ pub struct WorkoutSummary {
     pub aerobic_te: Option<f64>,
     /// Anaerobic training effect.
     pub anaerobic_te: Option<f64>,
+    /// Heart-rate zone calculation method, when the summary reported one.
+    pub hr_zone_method: Option<WorkoutHrZoneMethod>,
+    /// Posture type from `e7` key `300010037`, when the summary reported one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub posture_type: Option<u8>,
     /// Whether a GPS or PDR track was stored.
     pub has_route: bool,
 }

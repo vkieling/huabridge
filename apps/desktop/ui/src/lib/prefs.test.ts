@@ -32,6 +32,73 @@ describe("parsePrefs", () => {
     expect(prefs.mapTiles).toBe(true);
     expect(prefs.mapTilesChosen).toBe(false);
     expect(prefs.tileUrl).toBe(OSM_TILE_URL);
+    expect(prefs.zoneMethod).toBe("recorded");
+    expect(prefs.maxHeartRateSource).toBe("observed");
+    expect(prefs.maxHeartRateAge).toBe(30);
+    expect(prefs.maxHeartRateManual).toBeNull();
+    expect(prefs.restingHeartRateSource).toBe("auto");
+    expect(prefs.restingHeartRateManual).toBeNull();
+    expect(prefs.zoneThresholds).toEqual({ mhr: null, hrr: null, lthr: null });
+  });
+
+  it("keeps a valid zone setup and its custom thresholds", async () => {
+    const { parsePrefs } = await importPrefs();
+
+    const prefs = parsePrefs(
+      JSON.stringify({
+        zoneMethod: "hrr",
+        maxHeartRateSource: "manual",
+        maxHeartRateAge: 41,
+        maxHeartRateManual: 188,
+        restingHeartRateSource: "manual",
+        restingHeartRateManual: 52,
+        zoneThresholds: {
+          mhr: [45, 55, 65, 75, 85],
+          hrr: [55, 70, 80, 88, 94],
+          lthr: null,
+        },
+      }),
+    );
+
+    expect(prefs.zoneMethod).toBe("hrr");
+    expect(prefs.maxHeartRateSource).toBe("manual");
+    expect(prefs.maxHeartRateAge).toBe(41);
+    expect(prefs.maxHeartRateManual).toBe(188);
+    expect(prefs.restingHeartRateSource).toBe("manual");
+    expect(prefs.restingHeartRateManual).toBe(52);
+    expect(prefs.zoneThresholds).toEqual({
+      mhr: [45, 55, 65, 75, 85],
+      hrr: [55, 70, 80, 88, 94],
+      lthr: null,
+    });
+  });
+
+  it("falls back to safe zone defaults for damaged values", async () => {
+    const { parsePrefs } = await importPrefs();
+
+    const prefs = parsePrefs(
+      JSON.stringify({
+        zoneMethod: "power",
+        maxHeartRateSource: "guess",
+        maxHeartRateAge: 500,
+        maxHeartRateManual: 20,
+        restingHeartRateSource: "guess",
+        restingHeartRateManual: 400,
+        zoneThresholds: {
+          mhr: [50, 60, 50, 80, 90],
+          hrr: "nope",
+          lthr: [40, 50, 60, 70],
+        },
+      }),
+    );
+
+    expect(prefs.zoneMethod).toBe("recorded");
+    expect(prefs.maxHeartRateSource).toBe("observed");
+    expect(prefs.maxHeartRateAge).toBe(30);
+    expect(prefs.maxHeartRateManual).toBeNull();
+    expect(prefs.restingHeartRateSource).toBe("auto");
+    expect(prefs.restingHeartRateManual).toBeNull();
+    expect(prefs.zoneThresholds).toEqual({ mhr: null, hrr: null, lthr: null });
   });
 
   it("migrates the old default-off record to tiles on", async () => {

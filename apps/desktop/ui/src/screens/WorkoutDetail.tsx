@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
+import { HR_MAX_SOURCE_LABEL, HR_RESTING_SOURCE_LABEL, hrZoneMethodLabel } from "../data/derive";
 import {
   formatDate,
   formatDay,
@@ -225,7 +226,7 @@ export default function WorkoutDetail() {
       <div className="section row cols-1-1">
         <Panel
           title="Time in heart-rate zones"
-          note={`Share of the session at each % of the highest heart rate in the last 30 days (${detail.hrMaxBaseline ?? detail.maxHeartRate ?? "—"} bpm).`}
+          note={zoneReferenceNote(detail)}
         >
           <ZoneBlock detail={detail} />
         </Panel>
@@ -336,12 +337,25 @@ export default function WorkoutDetail() {
   );
 }
 
+function zoneReferenceNote(detail: WorkoutDetailModel): string {
+  const method =
+    detail.hrZoneMethodSource === "workout"
+      ? `${hrZoneMethodLabel(detail.hrZoneMethod)}, recorded in this workout`
+      : detail.hrZoneMethodSource === "fallback"
+        ? "maximum heart rate, because the workout recorded no method"
+        : `${hrZoneMethodLabel(detail.hrZoneMethod)}, from App settings`;
+  return `Method: ${method}. Max ${detail.hrMaxReference} bpm (${HR_MAX_SOURCE_LABEL[detail.hrMaxSource]}); resting ${detail.restingHrReference} bpm (${HR_RESTING_SOURCE_LABEL[detail.restingHrSource]}).`;
+}
+
 function ZoneBlock({ detail }: { detail: WorkoutDetailModel }) {
   const total = detail.zones.reduce((sum, zone) => sum + zone.seconds, 0);
   if (total === 0) {
+    const z1 = detail.zones[0]?.minBpm ?? 0;
     return (
       <EmptyState title="No zone time">
-        The samples never crossed half of the observed maximum heart rate ({detail.maxHeartRate ?? "—"} bpm).
+        {z1 > 0
+          ? `The samples never reached ${z1} bpm, the start of Z1, so no zone time was counted.`
+          : "This session has no heart-rate reference, so no zone time was counted."}
       </EmptyState>
     );
   }
@@ -408,7 +422,10 @@ function ZoneBlock({ detail }: { detail: WorkoutDetailModel }) {
           ))}
         </tbody>
       </table>
-      <p className="note-text">A sample below half of the observed maximum sits outside the five zones and is not counted.</p>
+      <p className="note-text">
+        A sample below Z1 sits outside the five zones and is not counted. Each sample counts the
+        time until the next reading, capped at 60 seconds so a pause cannot inflate a zone.
+      </p>
     </div>
   );
 }

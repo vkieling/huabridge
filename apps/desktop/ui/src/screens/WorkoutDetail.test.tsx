@@ -48,6 +48,13 @@ const DETAIL: WorkoutDetail = {
   elevation: null,
   vo2MaxBaseline: null,
   hrMaxBaseline: null,
+  hrZoneMethod: "mhr",
+  hrZoneMethodSource: "fallback",
+  recordedHrZoneMethod: null,
+  hrMaxSource: "observed",
+  restingHrSource: "auto",
+  hrMaxReference: 180,
+  restingHrReference: 60,
   export: { gpx: true, tcx: true, tcxReason: null },
   notes: [],
 };
@@ -91,17 +98,29 @@ describe("WorkoutDetail route tiles", () => {
   });
 });
 
-function renderPanel(prefs: Prefs): string {
-  return renderToStaticMarkup(
-    <MemoryRouter>
-      <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
-    </MemoryRouter>,
-  );
-}
+  function renderPanel(prefs: Prefs): string {
+    return renderToStaticMarkup(
+      <MemoryRouter>
+        <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
+      </MemoryRouter>,
+    );
+  }
+
+  const PREF_BASE: Prefs = {
+    mapTiles: true,
+    tileUrl: OSM_TILE_URL,
+    zoneMethod: "recorded",
+    maxHeartRateSource: "observed",
+    maxHeartRateAge: 30,
+    maxHeartRateManual: null,
+    restingHeartRateSource: "auto",
+    restingHeartRateManual: null,
+    zoneThresholds: { mhr: null, hrr: null, lthr: null },
+  };
 
 describe("WorkoutRoutePanel provider states", () => {
   it("gives an unusable stored URL a reset action and a Settings path", () => {
-    const markup = renderPanel({ mapTiles: false, tileUrl: "not a tile url" });
+    const markup = renderPanel({ ...PREF_BASE, mapTiles: false, tileUrl: "not a tile url" });
 
     expect(markup).toContain("The saved tile URL is not usable");
     expect(markup).toContain("Reset tile URL");
@@ -110,7 +129,7 @@ describe("WorkoutRoutePanel provider states", () => {
   });
 
   it("says tiles are being requested without claiming the provider before one loads", () => {
-    const markup = renderPanel({ mapTiles: true, tileUrl: OSM_TILE_URL });
+    const markup = renderPanel({ ...PREF_BASE });
 
     expect(markup).toContain("Requesting map tiles from");
     expect(markup).toContain("tile.openstreetmap.org");
@@ -122,7 +141,7 @@ describe("WorkoutRoutePanel provider states", () => {
   });
 
   it("names the reset as turning tiles off when the stored URL is invalid and on", () => {
-    const markup = renderPanel({ mapTiles: true, tileUrl: "not a tile url" });
+    const markup = renderPanel({ ...PREF_BASE, tileUrl: "not a tile url" });
 
     expect(markup).toContain("Tiles are switched on, but the tile URL is not usable");
     expect(markup).toContain("Resetting turns tiles off until you opt in again.");
@@ -130,7 +149,7 @@ describe("WorkoutRoutePanel provider states", () => {
   });
 
   it("offers the opt-in warning only after a person turned tiles off", () => {
-    const markup = renderPanel({ mapTiles: false, mapTilesChosen: true, tileUrl: OSM_TILE_URL });
+    const markup = renderPanel({ ...PREF_BASE, mapTiles: false, mapTilesChosen: true });
 
     expect(markup).toContain("Map tiles are off. The route is drawn on a plain ground.");
     expect(markup).toContain("Show map tiles");

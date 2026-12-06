@@ -2638,6 +2638,15 @@ export type WorkoutExportAvailability = {
 	tcxReason?: string | null,
 };
 
+/**  Heart-rate zone method the watch used for the workout (`17/08` tag `24`). */
+export type WorkoutHrZoneMethod =
+/**  Maximum heart rate. */
+"mhr" |
+/**  Heart-rate reserve. */
+"hrr" |
+/**  Lactate threshold heart rate. */
+"lthr";
+
 /**  The activity kind the screens colour and filter by. */
 export type WorkoutKind =
 /**  Running. */
@@ -2737,6 +2746,10 @@ export type WorkoutSummary = {
 	aerobicTe: number | null,
 	/**  Anaerobic training effect. */
 	anaerobicTe: number | null,
+	/**  Heart-rate zone calculation method, when the summary reported one. */
+	hrZoneMethod: WorkoutHrZoneMethod | null,
+	/**  Posture type from `e7` key `300010037`, when the summary reported one. */
+	postureType: number | null,
 	/**  Whether a GPS or PDR track was stored. */
 	hasRoute: boolean,
 };

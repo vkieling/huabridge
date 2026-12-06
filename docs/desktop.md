@@ -428,6 +428,38 @@ row, sport filtering, recorded-time wording, personal bests without range contro
 preservation), `screens/Workouts.compare.test.tsx` (interactive same-sport selection and the detail
 table) and `screens/WorkoutDetail.test.tsx` (the back link keeps the list query).
 
+## Heart-rate zones
+
+The workout screen derives time in five zones from the stored samples; App settings chooses how.
+The choice is local (`fit-reader.prefs`, beside the theme and tile preferences), applies to every
+workout and never writes to the watch.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Method | `recorded` | Use the workout's own `hrZoneMethod`; fall back to `mhr` when it has none. |
+| Method values | — | `mhr`, `hrr` or `lthr` force one of the three calculations. |
+| Max HR | `observed` | The 30-day `hrMaxBaseline`, then the session maximum. |
+| Max HR alternatives | — | `age` uses 220 − age (10–100); `manual` stores a 60–250 bpm value. |
+| Resting HR | `auto` | The session's minimum, the app's previous stand-in for resting HR. |
+| Resting alternative | — | `manual` stores a 25–150 bpm value. |
+| Custom thresholds | none | Optional Z1–Z5 lower-bound percentages per method; `null` uses the defaults below. |
+
+Lower bounds come from Huawei/Gadgetbridge:
+
+- **MHR** — 50, 60, 70, 80, 90 % of max.
+- **HRR** — resting + 59, 74, 84, 88, 95 % of (max − resting).
+- **LTHR** — threshold is resting + 85 % of (max − resting); zones start at 67, 80, 89, 97, 102 %
+  of that threshold.
+
+Zone N spans `[boundN, boundN+1)`; Z5 is open-ended and only capped for display/counting at 110 %
+of max. A sample below Z1 is not counted. Each sample counts the time until the next sample (`t`),
+capped at 60 seconds so a pause cannot inflate a zone; the final sample keeps the previous gap.
+App settings shows the live bpm preview, and the workout card names the method plus where its max
+and resting references came from. Invalid stored methods, sources, ages, bpm values or threshold
+lists fall back without breaking the zones. Tests: `derive.test.ts` (the three method tables,
+custom thresholds, recorded→fallback, gap caps and below-Z1 samples) and `prefs.test.ts` (valid
+round trip and damaged-value fallbacks).
+
 ## Incremental sync
 
 The desktop no longer reads a fixed `since_days` window for every area. Each area starts at its newest

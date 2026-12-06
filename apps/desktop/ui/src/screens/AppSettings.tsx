@@ -10,6 +10,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { dataSource, errorMessage } from "../data";
+import {
+  HR_MAX_SOURCE_LABEL,
+  HR_RESTING_SOURCE_LABEL,
+  hrZoneBounds,
+  hrZoneMethodLabel,
+  resolveHrZoneReference,
+} from "../data/derive";
+import type { HrMaxSource, HrZoneMethodChoice, RestingHrSource } from "../data/types";
 import { switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import { usePrefs } from "../lib/prefs";
@@ -52,6 +60,10 @@ export default function AppSettings() {
           </div>
         </div>
       </Panel>
+
+      <div className="section">
+        <HeartRateZonesPanel />
+      </div>
 
       <div className="section">
         <StartupPanel />
@@ -105,6 +117,208 @@ export default function AppSettings() {
       </div>
     </>
   );
+}
+
+/**
+ * Heart-rate zone preferences: method, the max/resting references and a live bpm preview.
+ *
+ * These are display settings; the watch keeps its own zone summary. The observed and automatic
+ * references come from the newest stored workout, so the preview fills in once one exists. A
+ * workout that recorded its own method supplies it when the preference says "recorded".
+ */
+function HeartRateZonesPanel() {
+  const [prefs, setPrefs] = usePrefs();
+  const workouts = useQuery({ queryKey: keys.workouts(), queryFn: () => dataSource.workouts() });
+  const newest = workouts.data?.[0] ?? null;
+  const workout = useQuery({
+    queryKey: keys.workout(newest?.id ?? ""),
+    queryFn: () => dataSource.workout(newest!.id),
+    enabled: newest !== null,
+  });
+  const latest = workout.data ?? null;
+  const reference = resolveHrZoneReference({
+    method: prefs.zoneMethod,
+    recordedMethod: latest?.recordedHrZoneMethod ?? null,
+    maxSource: prefs.maxHeartRateSource,
+    age: prefs.maxHeartRateAge,
+    manualMaxHeartRate: prefs.maxHeartRateManual,
+    observedMaxHeartRate: latest?.hrMaxBaseline ?? latest?.maxHeartRate ?? null,
+    sessionMaxHeartRate: latest?.maxHeartRate ?? null,
+    restingSource: prefs.restingHeartRateSource,
+    manualRestingHeartRate: prefs.restingHeartRateManual,
+    autoRestingHeartRate: latest?.minHeartRate ?? null,
+    customThresholds: prefs.zoneThresholds,
+  });
+  const zones = hrZoneBounds(
+    reference.method,
+    reference.maxHeartRate,
+    reference.restingHeartRate,
+    prefs.zoneThresholds,
+  );
+  const preview = reference.maxHeartRate > 0;
+
+  return (
+    <Panel
+      title="Heart-rate zones"
+      note="How workout heart rate is split into Z1–Z5. The watch's own summary is not changed."
+    >
+      <div className="settings-panel settings-panel-flat">
+        <div className="settings-field">
+          <label className="settings-field-label" htmlFor="zone-method">
+            Method
+            <span className="settings-field-hint">
+              {HR_ZONE_METHOD_DESCRIPTION[prefs.zoneMethod]}
+            </span>
+          </label>
+          <select
+            id="zone-method"
+            className="input"
+            value={prefs.zoneMethod}
+            onChange={(event) =>
+              setPrefs({ zoneMethod: event.target.value as HrZoneMethodChoice })
+            }
+          >
+            <option value="recorded">Recorded in the workout (fallback: max HR)</option>
+            <option value="mhr">Percent of maximum heart rate</option>
+            <option value="hrr">Heart-rate reserve</option>
+            <option value="lthr">Lactate threshold</option>
+          </select>
+        </div>
+
+        <div className="settings-field">
+          <label className="settings-field-label" htmlFor="max-hr-source">
+            Maximum heart rate
+          </label>
+          <select
+            id="max-hr-source"
+            className="input"
+            value={prefs.maxHeartRateSource}
+            onChange={(event) =>
+              setPrefs({ maxHeartRateSource: event.target.value as HrMaxSource })
+            }
+          >
+            <option value="observed">Observed (highest in the last 30 days)</option>
+            <option value="age">Age estimate (220 − age)</option>
+            <option value="manual">Manual bpm</option>
+          </select>
+        </div>
+
+        {prefs.maxHeartRateSource === "age" ? (
+          <div className="settings-field">
+            <label className="settings-field-label" htmlFor="max-hr-age">
+              Age
+            </label>
+            <input
+              id="max-hr-age"
+              className="input"
+              type="number"
+              min={10}
+              max={100}
+              value={prefs.maxHeartRateAge}
+              onChange={(event) =>
+                setPrefs({ maxHeartRateAge: readBpm(event.target.value) ?? 0 })
+              }
+            />
+          </div>
+        ) : null}
+
+        {prefs.maxHeartRateSource === "manual" ? (
+          <div className="settings-field">
+            <label className="settings-field-label" htmlFor="max-hr-manual">
+              Maximum bpm
+            </label>
+            <input
+              id="max-hr-manual"
+              className="input"
+              type="number"
+              min={60}
+              max={250}
+              value={prefs.maxHeartRateManual ?? ""}
+              onChange={(event) =>
+                setPrefs({ maxHeartRateManual: readBpm(event.target.value) })
+              }
+            />
+          </div>
+        ) : null}
+
+        <div className="settings-field">
+          <label className="settings-field-label" htmlFor="resting-hr-source">
+            Resting heart rate
+          </label>
+          <select
+            id="resting-hr-source"
+            className="input"
+            value={prefs.restingHeartRateSource}
+            onChange={(event) =>
+              setPrefs({ restingHeartRateSource: event.target.value as RestingHrSource })
+            }
+          >
+            <option value="auto">Automatic (the session's minimum)</option>
+            <option value="manual">Manual bpm</option>
+          </select>
+        </div>
+
+        {prefs.restingHeartRateSource === "manual" ? (
+          <div className="settings-field">
+            <label className="settings-field-label" htmlFor="resting-hr-manual">
+              Resting bpm
+            </label>
+            <input
+              id="resting-hr-manual"
+              className="input"
+              type="number"
+              min={25}
+              max={150}
+              value={prefs.restingHeartRateManual ?? ""}
+              onChange={(event) =>
+                setPrefs({ restingHeartRateManual: readBpm(event.target.value) })
+              }
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <p className="settings-field-hint">
+        {preview
+          ? `Preview: ${hrZoneMethodLabel(reference.method)} with max ${reference.maxHeartRate} bpm (${HR_MAX_SOURCE_LABEL[reference.maxSource]}) and resting ${reference.restingHeartRate} bpm (${HR_RESTING_SOURCE_LABEL[reference.restingSource]}).`
+          : "Sync a workout, or choose a manual maximum, to preview the bpm bounds."}
+      </p>
+
+      <table className="table zone-table">
+        <caption className="sr-only">Preview of the heart-rate zone bounds</caption>
+        <thead>
+          <tr>
+            <th scope="col">Zone</th>
+            <th scope="col" className="num">Range</th>
+          </tr>
+        </thead>
+        <tbody>
+          {zones.map((zone) => (
+            <tr key={zone.zone}>
+              <td>{zone.label}</td>
+              <td className="num">
+                {preview ? `${zone.minBpm}–${zone.maxBpm} bpm` : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
+  );
+}
+
+const HR_ZONE_METHOD_DESCRIPTION: Record<HrZoneMethodChoice, string> = {
+  recorded: "Use the method the workout recorded; fall back to maximum heart rate.",
+  mhr: "Z1–Z5 start at 50/60/70/80/90 % of the maximum.",
+  hrr: "Zones use 59/74/84/88/95 % of the reserve above resting.",
+  lthr: "Lactate threshold at 85 % of the reserve; zones at 67/80/89/97/102 % of it.",
+};
+
+/** An integer bpm from a number input, or null for an empty or unusable value. */
+function readBpm(value: string): number | null {
+  if (value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.round(parsed) : null;
 }
 
 /**

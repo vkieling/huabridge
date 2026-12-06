@@ -615,6 +615,8 @@ pub struct WorkoutTruth {
     pub max_met: u32,
     /// Recovery time in minutes (`17/08` tag `11`).
     pub recovery_time_minutes: u16,
+    /// Heart-rate zone method (`17/08` tag `24`); `0` MHR, `1` HRR, `3` LTHR.
+    pub hr_zone_type: u8,
     /// Sample pages (`17/0A` data numbers, in order).
     pub data_pages: Vec<WorkoutDataPageTruth>,
     /// Pace pages (`17/0C` pace numbers, in order).
@@ -1367,6 +1369,7 @@ impl Builder {
             anaerobic_effect_tenths,
             max_met,
             recovery_time_minutes,
+            hr_zone_type: 0,
             data_pages,
             pace_pages,
             spo2_pages,

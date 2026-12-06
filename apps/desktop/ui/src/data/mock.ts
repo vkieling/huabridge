@@ -18,6 +18,7 @@ import {
   stageLabel,
   summarizeConsistency,
   syncFraction,
+  zoneConfigFromPrefs,
   type DayMetric,
 } from "./derive";
 import type {
@@ -97,6 +98,7 @@ import type {
 } from "./types";
 import type { DataSource } from "./source";
 import { providerFileName } from "../lib/music-sources";
+import { getPrefs } from "../lib/prefs";
 
 /** The fixed "now" the whole mock is built around, so screenshots repeat exactly. */
 export const MOCK_NOW: IsoInstant = "2026-11-22T16:38:00+01:00";
@@ -611,11 +613,19 @@ function buildWorkouts(): BuiltWorkout[] {
       aerobicTe: roundFor(between(1.8, 4.6), 1),
       anaerobicTe: roundFor(between(0, 2.4), 1),
       hasRoute,
+      hrZoneMethod: index % 3 === 1 ? "hrr" : index % 3 === 2 ? "lthr" : "mhr",
     };
     const detail: WorkoutDetail = {
       ...summary,
       splits,
       zones,
+      hrZoneMethod: "mhr",
+      hrZoneMethodSource: "fallback",
+      recordedHrZoneMethod: summary.hrZoneMethod ?? null,
+      hrMaxSource: "observed",
+      restingHrSource: "auto",
+      hrMaxReference: 0,
+      restingHrReference: 0,
       samples,
       route,
       sections: splits.slice(0, 6).map((split) => ({
@@ -660,13 +670,23 @@ function buildWorkouts(): BuiltWorkout[] {
       .sort((a, b) => a - b);
     workout.detail.vo2MaxBaseline = peers.length > 0 ? peers[Math.floor(peers.length / 2)] : null;
     workout.detail.hrMaxBaseline = highest > 0 ? highest : null;
-    workout.detail.zones = buildZones(workout.detail.samples, {
-      maxHeartRate: highest > 0 ? highest : (workout.summary.maxHeartRate ?? 180),
-      restingHeartRate: 54,
-      intervalSeconds: 5,
-    });
+    workout.detail = withHrZones(workout.detail);
   }
   return built;
+}
+
+/** Recompute a workout's zones from the current preferences and its stored references. */
+function withHrZones(detail: WorkoutDetail): WorkoutDetail {
+  const zones = buildZones(
+    detail.samples,
+    zoneConfigFromPrefs(getPrefs(), {
+      recordedMethod: detail.recordedHrZoneMethod,
+      observedMaxHeartRate: detail.hrMaxBaseline,
+      sessionMaxHeartRate: detail.maxHeartRate,
+      autoRestingHeartRate: detail.minHeartRate,
+    }),
+  );
+  return { ...detail, ...zones };
 }
 
 const WORKOUTS = buildWorkouts().sort((a, b) => b.summary.start.localeCompare(a.summary.start));
@@ -3059,9 +3079,9 @@ export const mockSource: DataSource = {
     failIfAsked("The workout");
     const found = WORKOUTS.find((workout) => workout.summary.id === id);
     if (!found) {
-      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
+      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], hrZoneMethod: "mhr", hrZoneMethodSource: "fallback", recordedHrZoneMethod: null, hrMaxSource: "observed", restingHrSource: "auto", hrMaxReference: 0, restingHrReference: 0, samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
     }
-    return found.detail;
+    return withHrZones(found.detail);
   },
 
   async exportWorkout(id, format) {

@@ -174,6 +174,14 @@ describe("tauriSource", () => {
     expect(detail.hrMaxBaseline).toBe(190);
     expect(detail.samples).toHaveLength(3);
     expect(detail.zones).toHaveLength(5);
+    expect(detail.hrZoneMethod).toBe("mhr");
+    expect(detail.hrZoneMethodSource).toBe("fallback");
+    expect(detail.hrMaxSource).toBe("observed");
+    expect(detail.restingHrSource).toBe("auto");
+    expect(detail.hrMaxReference).toBe(190);
+    expect(detail.restingHrReference).toBe(90);
+    expect(detail.zones.find((zone) => zone.zone === 1)?.seconds).toBe(1);
+    expect(detail.zones.find((zone) => zone.zone === 4)?.seconds).toBe(2);
     expect(detail.route).toHaveLength(2);
     expect(detail.sections).toHaveLength(1);
     expect(mocks.invoke).toHaveBeenCalledWith("workout", { id: "7" }, undefined);
