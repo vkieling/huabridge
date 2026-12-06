@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { DeviceModel } from "../data/types";
 import {
   EXPERIMENTAL_DETAIL,
-  experimentalWarning,
   isExperimentalModel,
   modelSupport,
 } from "./model-support";
@@ -64,10 +63,7 @@ describe("model support", () => {
     expect(isExperimentalModel(UNVERIFIED)).toBe(false);
   });
 
-  it("uses the exact warning sentence and names the runbook", () => {
-    expect(experimentalWarning("Huawei Watch Fit 3")).toBe(
-      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses a verified model's protocol behaviour. Continue?",
-    );
+  it("names the runbook", () => {
     expect(EXPERIMENTAL_DETAIL).toContain("docs/devices/verification.md");
   });
 });

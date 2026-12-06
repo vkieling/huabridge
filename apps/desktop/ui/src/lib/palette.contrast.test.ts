@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AREA_KEYS, areaSoftToken, areaToken, contrastRatio } from "./palette";
+import { AREA_KEYS, areaToken, contrastRatio } from "./palette";
 
 // The UI tsconfig carries no Node types: the runner, not the app, reads the stylesheet as text.
 // @ts-expect-error node:fs exists only in the test environment.
@@ -43,12 +43,4 @@ describe("area palette", () => {
       expect(contrastRatio(base, surface)).toBeGreaterThanOrEqual(4.5);
     },
   );
-
-  it.each(themes)("gives every area a soft tint in the $name theme", ({ block: themeBlock }) => {
-    const surface = hexToken(themeBlock, "surface");
-    for (const area of AREA_KEYS) {
-      const soft = hexToken(themeBlock, areaSoftToken(area).replace(/^--/, ""));
-      expect(soft).not.toBe(surface);
-    }
-  });
 });

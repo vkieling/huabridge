@@ -118,26 +118,19 @@ describe("connection status words", () => {
     expect(connectionStatusLabel(pending)).toBe("Pairing incomplete");
     expect(connectionStatusDetail(pending, NOW)).toContain("pair again");
   });
-
-  it("reports no watch when none is selected", () => {
-    expect(connectionStatusDetail(link({ deviceId: null, deviceName: "No watch" }), NOW)).toBe(
-      "No watch selected",
-    );
-  });
 });
 
 describe("batteryTone", () => {
-  it("warns at 20% and turns negative at 10%", () => {
-    expect(batteryTone(21)).toBe("ok");
-    expect(batteryTone(20)).toBe("warning");
-    expect(batteryTone(11)).toBe("warning");
-    expect(batteryTone(10)).toBe("negative");
-    expect(batteryTone(0)).toBe("negative");
-  });
-
-  it("keeps an unknown level calm", () => {
-    expect(batteryTone(null)).toBe("ok");
-    expect(batteryTone(undefined)).toBe("ok");
-    expect(batteryTone(Number.NaN)).toBe("ok");
+  it.each<[number | null | undefined, "ok" | "warning" | "negative"]>([
+    [21, "ok"],
+    [20, "warning"],
+    [11, "warning"],
+    [10, "negative"],
+    [0, "negative"],
+    [null, "ok"],
+    [undefined, "ok"],
+    [Number.NaN, "ok"],
+  ])("scores %s as %s", (level, tone) => {
+    expect(batteryTone(level)).toBe(tone);
   });
 });

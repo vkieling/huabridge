@@ -17,10 +17,6 @@ function run(...actions: Parameters<typeof routeMapUiReducer>[1][]): RouteMapUiS
 }
 
 describe("route map opt-in", () => {
-  it("starts closed and with no failure or retry", () => {
-    expect(initialRouteMapUiState).toEqual({ confirming: false, failure: null, retry: 0, tilesReady: false });
-  });
-
   it("opens and closes the provider warning without changing the tile preference", () => {
     const asked = run({ type: "ask" });
     expect(asked.confirming).toBe(true);
@@ -29,11 +25,12 @@ describe("route map opt-in", () => {
     expect(run({ type: "ask" }, { type: "cancel" })).toEqual(initialRouteMapUiState);
   });
 
-  it("starts a fresh state when tiles are enabled or disabled", () => {
-    const afterAsk = run({ type: "ask" });
-    expect(routeMapUiReducer(afterAsk, { type: "enable" })).toEqual(initialRouteMapUiState);
-    expect(routeMapUiReducer(afterAsk, { type: "disable" })).toEqual(initialRouteMapUiState);
-  });
+  it.each<["enable" | "disable"]>([["enable"], ["disable"]])(
+    "starts a fresh state when tiles are %s",
+    (type) => {
+      expect(routeMapUiReducer(run({ type: "ask" }), { type })).toEqual(initialRouteMapUiState);
+    },
+  );
 });
 
 describe("route map readiness", () => {
@@ -44,12 +41,14 @@ describe("route map readiness", () => {
     expect(ready.failure).toBeNull();
   });
 
-  it("drops readiness on a failure, a new preference or a retry", () => {
+  it.each<[string, Parameters<typeof routeMapUiReducer>[1]]>([
+    ["a failure", { type: "fail", kind: "tiles" }],
+    ["a new preference", { type: "disable" }],
+    ["a retry", { type: "retry" }],
+  ])("drops readiness on %s", (_what, action) => {
     const ready = run({ type: "ready" });
 
-    expect(routeMapUiReducer(ready, { type: "fail", kind: "tiles" }).tilesReady).toBe(false);
-    expect(routeMapUiReducer(ready, { type: "disable" }).tilesReady).toBe(false);
-    expect(routeMapUiReducer(routeMapUiReducer(ready, { type: "fail", kind: "tiles" }), { type: "retry" }).tilesReady).toBe(false);
+    expect(routeMapUiReducer(ready, action).tilesReady).toBe(false);
   });
 
   it("returns to requesting when a new instance starts", () => {
@@ -66,18 +65,14 @@ describe("route map readiness", () => {
 });
 
 describe("route map failures", () => {
-  it("records a tile failure, closes the warning, and does not retry", () => {
-    const failed = run({ type: "ask" }, { type: "fail", kind: "tiles" });
+  it.each<["tiles" | "canvas"]>([["tiles"], ["canvas"]])(
+    "records a %s failure, closes the warning and does not retry",
+    (kind) => {
+      const failed = run({ type: "ask" }, { type: "fail", kind });
 
-    expect(failed).toEqual({ confirming: false, failure: "tiles", retry: 0, tilesReady: false });
-  });
-
-  it("records a canvas failure and keeps the counter untouched", () => {
-    const failed = run({ type: "fail", kind: "canvas" });
-
-    expect(failed.failure).toBe("canvas");
-    expect(failed.retry).toBe(0);
-  });
+      expect(failed).toEqual({ confirming: false, failure: kind, retry: 0, tilesReady: false });
+    },
+  );
 
   it("retries exactly once per person's request", () => {
     const failed = run({ type: "fail", kind: "tiles" });

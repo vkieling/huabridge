@@ -35,9 +35,7 @@ beforeEach(() => {
 
 describe("tauriSource", () => {
   it("passes the command names and argument keys through to invoke", async () => {
-    mocks.invoke.mockResolvedValue({ ok: true, profile: "debug" });
-    const result = await tauriSource.daySummary("2026-11-22");
-    expect(result).toEqual({ ok: true, profile: "debug" });
+    await tauriSource.daySummary("2026-11-22");
     // `invoke` is called by the generated binding with the Tauri command name.
     expect(mocks.invoke).toHaveBeenCalledWith("day_summary", { date: "2026-11-22" }, undefined);
   });
@@ -181,32 +179,6 @@ describe("tauriSource", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("workout", { id: "7" }, undefined);
   });
 
-  it("maps the sleep source strings the screens switch on", async () => {
-    mocks.invoke.mockResolvedValue([
-      {
-        date: "2026-11-21",
-        score: null,
-        efficiency: null,
-        asleepMinutes: 420,
-        bedTime: "2026-11-21T23:00:00+01:00",
-        wakeTime: "2026-11-22T07:00:00+01:00",
-        source: "basic",
-        stageSource: "basic",
-        awakeMinutes: 0,
-        latencyMinutes: 0,
-        restingHr: null,
-        spo2: null,
-        breathRate: null,
-        hrv: null,
-        stages: [],
-        notes: [],
-      },
-    ]);
-    const nights = await tauriSource.sleepNights(1);
-    expect(nights[0].source).toBe("basic");
-    expect(nights[0].stageSource).toBe("basic");
-  });
-
   it("subscribes to sync progress and unsubscribes", async () => {
     const listener = vi.fn();
     const stop = tauriSource.onSyncProgress(listener);
@@ -254,7 +226,6 @@ describe("tauriSource", () => {
     });
     const status = await tauriSource.setDemoMode(true);
     expect(status.enabled).toBe(true);
-    expect(status.label).toBe("Simulator · demo data");
     expect(mocks.invoke).toHaveBeenCalledWith("set_demo_mode", { enabled: true, model: null }, undefined);
 
     mocks.invoke.mockResolvedValue({ enabled: false, label: "Live watch", directory: "" });

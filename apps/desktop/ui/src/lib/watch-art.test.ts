@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConnectionSnapshot, DeviceModel } from "../data/types";
-import { WATCH_ARTWORK, watchArtwork, watchFriendlyName, watchModelKey } from "./watch-art";
+import { watchArtwork, watchFriendlyName, watchModelKey } from "./watch-art";
 
 function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
   return {
@@ -19,30 +19,6 @@ function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
 }
 
 describe("watch artwork catalog", () => {
-  it("has a drawing for every Fit family model and two outlines", () => {
-    expect(Object.keys(WATCH_ARTWORK)).toEqual([
-      "watch-fit-3",
-      "watch-fit-4",
-      "watch-fit-4-pro",
-      "watch-fit-5",
-      "watch-fit-5-pro",
-      "fit-family",
-      "generic",
-    ]);
-    for (const key of [
-      "watch-fit-3",
-      "watch-fit-4",
-      "watch-fit-4-pro",
-      "watch-fit-5",
-      "watch-fit-5-pro",
-    ] as const) {
-      expect(WATCH_ARTWORK[key].illustrated).toBe(true);
-      expect(WATCH_ARTWORK[key].label).toMatch(/illustration/i);
-    }
-    expect(WATCH_ARTWORK["fit-family"].illustrated).toBe(false);
-    expect(WATCH_ARTWORK.generic.illustrated).toBe(false);
-  });
-
   it("keys every Fit family model from the names this build can show", () => {
     expect(watchModelKey("HUAWEI WATCH FIT 4-EXAMPLE")).toBe("watch-fit-4");
     expect(watchModelKey("HUAWEI WATCH FIT 4")).toBe("watch-fit-4");

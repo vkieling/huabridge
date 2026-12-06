@@ -41,31 +41,29 @@ describe("address-like legacy names", () => {
     expect(isAddressLike("")).toBe(false);
   });
 
-  it("never turns a legacy address into a displayed name", () => {
-    expect(sanitizeWatchName("AA:BB:CC:xx:xx:xx")).toBe(GENERIC_WATCH_NAME);
-    expect(sanitizeWatchName("AA:BB:CC:DD:EE:FF")).toBe(GENERIC_WATCH_NAME);
-    expect(sanitizeWatchName("")).toBe(GENERIC_WATCH_NAME);
-    expect(sanitizeWatchName("No watch")).toBe(GENERIC_WATCH_NAME);
-    expect(sanitizeWatchName("Huawei watch")).toBe(GENERIC_WATCH_NAME);
-    expect(sanitizeWatchName("  HUAWEI WATCH FIT 4-EXAMPLE  ")).toBe("HUAWEI WATCH FIT 4-EXAMPLE");
+  it.each<[string, string]>([
+    ["AA:BB:CC:xx:xx:xx", GENERIC_WATCH_NAME],
+    ["AA:BB:CC:DD:EE:FF", GENERIC_WATCH_NAME],
+    ["", GENERIC_WATCH_NAME],
+    ["No watch", GENERIC_WATCH_NAME],
+    ["Huawei watch", GENERIC_WATCH_NAME],
+    ["  HUAWEI WATCH FIT 4-EXAMPLE  ", "HUAWEI WATCH FIT 4-EXAMPLE"],
+  ])("sanitizes %j", (input, expected) => {
+    expect(sanitizeWatchName(input)).toBe(expected);
   });
 });
 
 describe("watchDisplayName", () => {
-  it("shows No watch only when no selection exists", () => {
-    expect(watchDisplayName(null)).toBe(NO_WATCH);
-    expect(watchDisplayName(undefined)).toBe(NO_WATCH);
-    expect(watchDisplayName(link({ deviceId: null }))).toBe(NO_WATCH);
-    expect(watchDisplayName(link({ deviceId: "   " }))).toBe(NO_WATCH);
-  });
-
-  it("keeps a real name for the selected watch", () => {
-    expect(watchDisplayName(link())).toBe("HUAWEI WATCH FIT 4-EXAMPLE");
-  });
-
-  it("replaces a selected watch's address-like name with the neutral label", () => {
-    expect(watchDisplayName(link({ deviceName: "AA:BB:CC:xx:xx:xx" }))).toBe(GENERIC_WATCH_NAME);
-    expect(watchDisplayName(link({ deviceName: "" }))).toBe(GENERIC_WATCH_NAME);
-    expect(watchDisplayName(link({ deviceName: "No watch" }))).toBe(GENERIC_WATCH_NAME);
+  it.each<[ConnectionSnapshot | null | undefined, string]>([
+    [null, NO_WATCH],
+    [undefined, NO_WATCH],
+    [link({ deviceId: null }), NO_WATCH],
+    [link({ deviceId: "   " }), NO_WATCH],
+    [link(), "HUAWEI WATCH FIT 4-EXAMPLE"],
+    [link({ deviceName: "AA:BB:CC:xx:xx:xx" }), GENERIC_WATCH_NAME],
+    [link({ deviceName: "" }), GENERIC_WATCH_NAME],
+    [link({ deviceName: "No watch" }), GENERIC_WATCH_NAME],
+  ])("names snapshot %#", (snapshot, expected) => {
+    expect(watchDisplayName(snapshot)).toBe(expected);
   });
 });

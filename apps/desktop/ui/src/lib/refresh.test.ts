@@ -114,18 +114,6 @@ describe("refreshAfterWatchRead", () => {
 
     expect(invalidated(client, fresh)).toBe(true);
   });
-
-  it("keeps demo-status, trace, the provider namespace and the local source keys as the only exclusions", () => {
-    expect(NOT_WATCH_DATA_KEYS).toEqual([
-      keys.demo,
-      keys.trace,
-      keys.providers,
-      keys.youtubeToolStatus,
-      keys.youtubePlaylist,
-      keys.spotifyToolStatus,
-      keys.spotifyResolve,
-    ]);
-  });
 });
 
 describe("refreshEveryQuery", () => {

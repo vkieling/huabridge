@@ -288,19 +288,18 @@ describe("buildSplits", () => {
 });
 
 describe("sleep stage naming", () => {
-  it("names the two documented basic codes", () => {
-    expect(stageLabel(6, "basic")).toBe("Light");
-    expect(stageLabel(7, "basic")).toBe("Deep");
-    expect(stageLabel(1, "basic")).toBe("Stage 1");
-  });
-
-  it("names the dictionary stages from their documented numbers", () => {
-    expect(stageLabel(1, "truSleep")).toBe("Light");
-    expect(stageLabel(2, "truSleep")).toBe("REM");
-    expect(stageLabel(3, "truSleep")).toBe("Deep");
-    expect(stageLabel(4, "truSleep")).toBe("Awake");
-    expect(stageLabel(5, "truSleep")).toBe("Nap");
-    expect(stageLabel(6, "truSleep")).toBe("Stage 6");
+  it.each<[number, "truSleep" | "basic", string]>([
+    [6, "basic", "Light"],
+    [7, "basic", "Deep"],
+    [1, "basic", "Stage 1"],
+    [1, "truSleep", "Light"],
+    [2, "truSleep", "REM"],
+    [3, "truSleep", "Deep"],
+    [4, "truSleep", "Awake"],
+    [5, "truSleep", "Nap"],
+    [6, "truSleep", "Stage 6"],
+  ])("names code %i from %s as %s", (code, source, label) => {
+    expect(stageLabel(code, source)).toBe(label);
   });
 
   it("totals minutes by code and keeps the codes in order", () => {
@@ -370,13 +369,15 @@ describe("summarizeConsistency", () => {
 });
 
 describe("formatting", () => {
-  it("formats durations, paces and distances the way the tables show them", () => {
-    expect(formatDuration(4_320)).toBe("1 h 12 m");
-    expect(formatDuration(2_520)).toBe("42 m");
-    expect(formatDuration(38)).toBe("38 s");
-    expect(formatPace(342)).toBe("5:42 /km");
-    expect(formatPace(null)).toBe("—");
-    expect(formatDistance(840)).toBe("840 m");
-    expect(formatDistance(12_430)).toBe("12.43 km");
+  it.each<[string, string, string]>([
+    ["duration over an hour", formatDuration(4_320), "1 h 12 m"],
+    ["duration under an hour", formatDuration(2_520), "42 m"],
+    ["duration under a minute", formatDuration(38), "38 s"],
+    ["pace", formatPace(342), "5:42 /km"],
+    ["missing pace", formatPace(null), "—"],
+    ["short distance", formatDistance(840), "840 m"],
+    ["long distance", formatDistance(12_430), "12.43 km"],
+  ])("formats the %s", (_what, actual, expected) => {
+    expect(actual).toBe(expected);
   });
 });

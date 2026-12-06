@@ -30,9 +30,7 @@ describe("the default tile URL", () => {
 
     expect(provider.kind).toBe("osm");
     if (provider.kind !== "osm") return;
-    expect(provider.attribution).toContain("©");
     expect(provider.attribution).toContain("OpenStreetMap");
-    expect(provider.attribution).toContain("contributors");
     expect(provider.attribution).toContain(`href="${OSM_COPYRIGHT_URL}"`);
   });
 

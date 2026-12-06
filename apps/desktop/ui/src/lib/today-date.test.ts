@@ -15,21 +15,20 @@ import {
 } from "./today-date";
 
 describe("isCalendarDate", () => {
-  it("accepts real calendar days, including a leap day", () => {
-    expect(isCalendarDate("2024-02-29")).toBe(true);
-    expect(isCalendarDate("2026-11-22")).toBe(true);
-    expect(isCalendarDate("2026-01-01")).toBe(true);
-  });
-
-  it("rejects overflow, malformed and short dates", () => {
-    expect(isCalendarDate("2026-02-29")).toBe(false);
-    expect(isCalendarDate("2026-04-31")).toBe(false);
-    expect(isCalendarDate("2026-13-01")).toBe(false);
-    expect(isCalendarDate("2026-00-10")).toBe(false);
-    expect(isCalendarDate("2026-1-1")).toBe(false);
-    expect(isCalendarDate("22 Nov 2026")).toBe(false);
-    expect(isCalendarDate("")).toBe(false);
-    expect(isCalendarDate(null)).toBe(false);
+  it.each<[string | null, boolean]>([
+    ["2024-02-29", true],
+    ["2026-11-22", true],
+    ["2026-01-01", true],
+    ["2026-02-29", false],
+    ["2026-04-31", false],
+    ["2026-13-01", false],
+    ["2026-00-10", false],
+    ["2026-1-1", false],
+    ["22 Nov 2026", false],
+    ["", false],
+    [null, false],
+  ])("isCalendarDate(%s) is %s", (value, expected) => {
+    expect(isCalendarDate(value)).toBe(expected);
   });
 });
 
@@ -91,11 +90,8 @@ describe("dayHref", () => {
 describe("dayDetailHref", () => {
   const today = "2026-11-22";
 
-  it("names today's date in the Day details route", () => {
+  it("names the day's date in the Day details route", () => {
     expect(dayDetailHref(today)).toBe("/today/detail?date=2026-11-22");
-  });
-
-  it("keeps a past day's date in the Day details route", () => {
     expect(dayDetailHref("2026-11-16")).toBe("/today/detail?date=2026-11-16");
   });
 });
