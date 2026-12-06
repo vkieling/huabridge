@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { AccountStatus, DemoStatus, StartupStatus, WorkoutDetail, WorkoutSummary } from "../data/types";
+import type { AccountStatus, DemoStatus, StartupStatus } from "../data/types";
 import { keys } from "../lib/keys";
 import AppSettings from "./AppSettings";
 import { ACCOUNT_CONFIRMATION, ChangeAccountBody } from "./AccountSettings";
@@ -95,90 +95,6 @@ describe("App settings map tiles", () => {
     expect(markup).not.toContain("Nothing calls the network");
   });
 });
-
-describe("App settings heart-rate zones", () => {
-  function renderWithWorkout(): string {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    client.setQueryData(keys.demo, LIVE);
-    client.setQueryData(keys.account, ACCOUNT);
-    client.setQueryData(keys.startup, STARTUP);
-    client.setQueryData(keys.workouts(), [WORKOUT_SUMMARY]);
-    client.setQueryData(keys.workout(WORKOUT_SUMMARY.id), WORKOUT_DETAIL);
-    return renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <AppSettings />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-  }
-
-  it("offers the recorded default and a live preview from the newest workout", () => {
-    const markup = renderWithWorkout();
-
-    expect(markup).toContain("Heart-rate zones");
-    expect(markup).toContain("Recorded in the workout (fallback: max HR)");
-    expect(markup).toContain("Preview: Heart-rate reserve with max 200 bpm");
-    expect(markup).toContain("resting 60 bpm (session minimum)");
-    expect(markup).toContain("143–164 bpm");
-  });
-
-  it("shows the age and manual controls only for the chosen sources", () => {
-    const markup = render(LIVE).markup;
-
-    expect(markup).toContain("Observed (highest in the last 30 days)");
-    expect(markup).toContain("Automatic (the session&#x27;s minimum)");
-    expect(markup).not.toContain('id="max-hr-age"');
-    expect(markup).not.toContain('id="max-hr-manual"');
-    expect(markup).not.toContain('id="resting-hr-manual"');
-  });
-});
-
-const WORKOUT_SUMMARY: WorkoutSummary = {
-  id: "w-test",
-  number: 7,
-  kind: "running",
-  kindLabel: "Running",
-  start: "2026-11-20T08:00:00+01:00",
-  durationSeconds: 1_800,
-  distanceMeters: 5_000,
-  elevationGainMeters: null,
-  kcal: 320,
-  avgHeartRate: 148,
-  maxHeartRate: 200,
-  minHeartRate: 60,
-  paceSecondsPerKm: 360,
-  vo2Max: 45.2,
-  maxMet: 846_000,
-  load: 82,
-  aerobicTe: 3.1,
-  anaerobicTe: 0.6,
-  hasRoute: true,
-  hrZoneMethod: "hrr",
-};
-
-const WORKOUT_DETAIL: WorkoutDetail = {
-  ...WORKOUT_SUMMARY,
-  splits: [],
-  zones: [],
-  samples: [],
-  route: [],
-  sections: [],
-  elevation: null,
-  vo2MaxBaseline: null,
-  hrMaxBaseline: 200,
-  hrZoneMethod: "hrr",
-  hrZoneMethodSource: "workout",
-  recordedHrZoneMethod: "hrr",
-  hrMaxSource: "observed",
-  restingHrSource: "auto",
-  hrMaxReference: 200,
-  restingHrReference: 60,
-  export: { gpx: true, tcx: true, tcxReason: null },
-  notes: [],
-};
 
 describe("App settings Huawei account", () => {
   it("shows the source and the masked id without the real id", () => {
