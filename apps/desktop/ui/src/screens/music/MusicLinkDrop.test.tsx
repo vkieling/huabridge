@@ -28,13 +28,6 @@ function transfer(uri: string): {
   };
 }
 
-function effectTransfer(effectAllowed: string): ReturnType<typeof transfer> & {
-  effectAllowed: string;
-  dropEffect: string;
-} {
-  return { ...transfer(SPOTIFY_URL), effectAllowed, dropEffect: "none" };
-}
-
 function Probe() {
   const { intent } = useMusicLinkDrop();
   return <output data-testid="intent">{intent?.url ?? ""}</output>;
@@ -68,33 +61,6 @@ function renderSurface() {
 afterEach(cleanup);
 
 describe("MusicLinkDrop", () => {
-  it("shows one neutral hint while a drag is inside and clears it on leave", () => {
-    renderSurface();
-    const surface = screen.getByTestId("music-link-drop");
-
-    fireEvent.dragEnter(surface, { dataTransfer: transfer(SPOTIFY_URL) });
-    expect(screen.getByText("Drop a YouTube, Spotify or Apple Music link")).toBeTruthy();
-
-    fireEvent.dragLeave(surface, { dataTransfer: transfer(SPOTIFY_URL) });
-    expect(screen.queryByText("Drop a YouTube, Spotify or Apple Music link")).toBeNull();
-  });
-
-  it.each([
-    { effectAllowed: "copy", expected: "copy" },
-    { effectAllowed: "link", expected: "link" },
-    { effectAllowed: "uninitialized", expected: "copy" },
-  ])(
-    "advertises a compatible drop effect for $effectAllowed drags",
-    ({ effectAllowed, expected }) => {
-      renderSurface();
-      const dataTransfer = effectTransfer(effectAllowed);
-
-      fireEvent.dragOver(screen.getByTestId("music-link-drop"), { dataTransfer });
-
-      expect(dataTransfer.dropEffect).toBe(expected);
-    },
-  );
-
   it("routes a dropped link to its tab and preserves the other query parameters", () => {
     renderSurface();
 

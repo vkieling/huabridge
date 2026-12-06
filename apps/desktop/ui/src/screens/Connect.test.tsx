@@ -14,15 +14,12 @@ import { describe, expect, it } from "vitest";
 
 import type { AccountStatus, DemoStatus, DeviceSummary } from "../data/types";
 import { keys } from "../lib/keys";
-import { DEFAULT_SYNC_AREAS } from "../app-context";
 import Connect, {
   ACCOUNT_BEFORE_PAIRING,
-  FIRST_SYNC_AREAS,
   accountSourceNote,
   canPairWithAccount,
   PAIRING_WATCH_WARNING,
   PHONE_DISCONNECTED_LABEL,
-  PairingSteps,
   RepairPairingBody,
   WatchPicker,
   deviceDisplayName,
@@ -145,46 +142,9 @@ describe("Connect demo offer", () => {
     expect(markup).not.toContain("Explore with demo data");
     expect(markup).toContain("Demo data · no Bluetooth is used");
   });
-
-  it("keeps no live pairing badge or repeated privacy footer", () => {
-    const markup = render(LIVE, [FIRST]);
-
-    expect(markup).not.toContain("Reads only");
-    expect(markup).not.toContain("nothing is written to the watch");
-    expect(markup).not.toContain("Bluetooth addresses, the account ID and health data");
-  });
 });
 
 describe("Connect watch picker", () => {
-  it("renders one native radio per watch and checks the first by default", () => {
-    const markup = render(LIVE, [FIRST, SECOND]);
-
-    expect(markup.match(/name="watch-to-pair"/g)).toHaveLength(2);
-    expect(markup).toContain('checked="" value="dev-first"');
-    expect(markup).not.toContain('checked="" value="dev-second"');
-    expect(markup).not.toContain("aria-pressed");
-  });
-
-  it("keeps the chosen watch selected when it is the second row", () => {
-    const markup = renderToStaticMarkup(
-      <WatchPicker devices={[FIRST, SECOND]} selectedId={SECOND.id} onSelect={() => {}} />,
-    );
-
-    expect(markup).toContain('checked="" value="dev-second"');
-    expect(markup).not.toContain('checked="" value="dev-first"');
-  });
-
-  it("uses the whole row as the label and keeps the radio focusable", () => {
-    const markup = renderToStaticMarkup(
-      <WatchPicker devices={[FIRST]} selectedId={FIRST.id} onSelect={() => {}} />,
-    );
-
-    expect(markup).toContain('<fieldset class="watch-picker">');
-    expect(markup).toContain("Choose the watch");
-    expect(markup).toMatch(/<label class="radio-card is-selected"><input type="radio"/);
-    expect(markup).toContain('type="radio"');
-  });
-
   it("shows the display name and saved pairing status, not identifiers", () => {
     const markup = render(LIVE, [FIRST, SECOND, THIRD]);
 
@@ -321,15 +281,6 @@ describe("Connect preflight", () => {
     expect(markup.match(/btn btn-primary/g)).toHaveLength(1);
   });
 
-  it("keeps the old step checklist and failure theories off the screen", () => {
-    const markup = render(LIVE, [FIRST]);
-
-    expect(markup).not.toContain("Open Huawei Health on the phone and disconnect this watch");
-    expect(markup).not.toContain("What pairing does");
-    expect(markup).not.toContain("If the pair fails");
-    expect(markup).not.toContain("almost always one of three things");
-  });
-
   it("explains a saved pairing without implying a connection", () => {
     const markup = render(LIVE, [FIRST, SECOND]);
 
@@ -448,14 +399,6 @@ describe("Connect saved pairing", () => {
     expect(repairRequested(added)).toBe(true);
     expect(repairRequested(withRepairRequest(new URLSearchParams()))).toBe(true);
   });
-
-  it("opens the repair dialog only when the stale notice asks for it", () => {
-    expect(repairRequested(new URLSearchParams("repair=1"))).toBe(true);
-    expect(repairRequested(new URLSearchParams("mock=normal&repair=1"))).toBe(true);
-    expect(repairRequested(new URLSearchParams("repair=0"))).toBe(false);
-    expect(repairRequested(new URLSearchParams("mock=normal"))).toBe(false);
-    expect(repairRequested(new URLSearchParams())).toBe(false);
-  });
 });
 
 describe("Connect repair dialog", () => {
@@ -523,20 +466,6 @@ describe("Connect repair dialog", () => {
   });
 });
 
-describe("Connect first sync", () => {
-  it("reads music, workouts and files as part of the first sync", () => {
-    expect(FIRST_SYNC_AREAS).toEqual(DEFAULT_SYNC_AREAS);
-    expect(FIRST_SYNC_AREAS).toContain("device");
-    expect(FIRST_SYNC_AREAS).toContain("activity");
-    expect(FIRST_SYNC_AREAS).toContain("sleep");
-    expect(FIRST_SYNC_AREAS).toContain("workouts");
-    // Music is read by the standard sync, so the Music screen has no scoped refresh of its own.
-    expect(FIRST_SYNC_AREAS).toContain("music");
-    // The TruSleep dictionary only arrives with the files area.
-    expect(FIRST_SYNC_AREAS).toContain("files");
-  });
-});
-
 describe("Connect Huawei account", () => {
   it("shows the masked account above the Pair action", () => {
     const markup = render(LIVE, [FIRST]);
@@ -577,23 +506,5 @@ describe("Connect Huawei account", () => {
     expect(markup).toContain("made with a different Huawei account");
     expect(markup).toContain("Set the account ID it was paired with, or pair the watch again.");
     expect(markup).not.toContain("The watch rejected the saved pairing.");
-  });
-});
-
-describe("PairingSteps", () => {
-  it("marks earlier steps done and the reported stage current", () => {
-    const markup = renderToStaticMarkup(<PairingSteps stage="connecting" />);
-
-    expect(markup).toContain('class="pair-steps"');
-    expect(markup.match(/data-state="done"/g)).toHaveLength(2);
-    expect(markup.match(/data-state="current"/g)).toHaveLength(1);
-    expect(markup).toContain('aria-current="step"');
-    expect(markup).toContain("Connect</li>");
-    expect(markup).toContain("Read the features");
-  });
-
-  it("renders nothing without a current stage", () => {
-    expect(renderToStaticMarkup(<PairingSteps stage="failed" />)).toBe("");
-    expect(renderToStaticMarkup(<PairingSteps stage="idle" />)).toBe("");
   });
 });

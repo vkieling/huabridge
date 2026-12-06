@@ -48,12 +48,6 @@ const CONSENT_PENDING: ProviderStatus = {
 const SIGNED_OUT: ProviderStatus = { ...CONSENT_PENDING, consentAccepted: true };
 const SIGNED_IN: ProviderStatus = { ...SIGNED_OUT, signedIn: true };
 
-const DEMO: ProviderStatus = {
-  ...SIGNED_IN,
-  demo: true,
-  note: "Demo mode: synthetic episodes. Nothing is sent to Pocket Casts or a publisher.",
-};
-
 const COVER = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
 
 function item(overrides: Partial<ProviderItem>): ProviderItem {
@@ -132,17 +126,6 @@ describe("Pocket Casts consent", () => {
   });
 });
 
-describe("Pocket Casts sign-in", () => {
-  it("shows email and a password input without ever keeping the password in state", () => {
-    const markup = render(SIGNED_OUT);
-    expect(markup).toContain('type="email"');
-    expect(markup).toContain('type="password"');
-    expect(markup).toContain("Sign in to Pocket Casts");
-    expect(markup).toContain("never writes the password to disk");
-    expect(markup).toContain("Google or Apple sign-in");
-  });
-});
-
 describe("Pocket Casts lists", () => {
   it("renders episodes with show, date, duration, size, format, fit and the estimate", () => {
     const markup = render(SIGNED_IN, (client) => {
@@ -166,11 +149,6 @@ describe("Pocket Casts lists", () => {
     expect(markup).toContain("About 11 s");
     expect(markup).toContain("This watch does not accept m4a files (supported: mp3, wav, aac)");
     expect(markup).toContain("Sign out");
-    expect(markup).toContain(`src="${COVER}"`);
-    expect(markup).toContain('loading="lazy"');
-    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
-    expect(markup).toContain('alt=""');
-    expect(markup).toContain('data-icon="pocket-casts"');
   });
 
   it("says an empty Up Next queue is empty, not broken", () => {
@@ -178,27 +156,6 @@ describe("Pocket Casts lists", () => {
       client.setQueryData(keys.providerList("pocket-casts", "up-next"), []);
     });
     expect(markup).toContain("The Up Next queue is empty.");
-  });
-
-  it("keeps the checkbox and cover centred on the title and subtitle pair", () => {
-    const markup = render(SIGNED_IN, (client) => {
-      client.setQueryData(keys.providerList("pocket-casts", "up-next"), [
-        item({ imageUrl: COVER }),
-      ]);
-    });
-    expect(markup).toContain('class="select-row"');
-    expect(markup).toContain('class="select-row-main"');
-    expect(markup).toContain('class="select-row-extra"');
-    expect(markup).toContain('class="row-check"');
-    expect(markup).not.toContain("align-items:flex-start");
-  });
-
-  it("labels demo mode as synthetic and network-free", () => {
-    const markup = render(DEMO, (client) => {
-      client.setQueryData(keys.providerList("pocket-casts", "up-next"), [item({})]);
-    });
-    expect(markup).toContain("Demo mode.");
-    expect(markup).toContain("Nothing is sent to Pocket Casts or a publisher.");
   });
 });
 

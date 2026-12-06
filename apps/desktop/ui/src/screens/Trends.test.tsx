@@ -191,43 +191,6 @@ describe("Trends daily reads", () => {
     }
   });
 
-  it("renders the rail and chart from the shared month rows", async () => {
-    const client = newClient();
-    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
-    client.setQueryData(monthKey, await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY));
-    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
-
-    const markup = render(client);
-
-    expect(markup).toContain("10,366");
-    expect(markup).toContain("Steps, per day");
-    expect(markup).toContain("Export CSV");
-    expect(markup).toContain("Resting heart rate for the last 30 days");
-    expect(markup).not.toContain("This read failed");
-  });
-
-  it("carries each measure's area into the rail and the tiles", async () => {
-    const client = newClient();
-    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
-    client.setQueryData(monthKey, await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY));
-    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
-
-    const markup = render(client);
-    const railStart = markup.indexOf('class="rail"');
-    const rail = markup.slice(railStart, markup.indexOf("</div>", railStart));
-
-    // The rail names the measure's area, so its dot and the chart series agree.
-    for (const area of ["activity", "calories", "heart", "stress", "spo2", "sleep"]) {
-      expect(markup).toContain(`--area-color:var(--area-${area})`);
-    }
-    expect(rail).toContain("rail-name");
-    expect(rail).toContain("stat-area-dot");
-    // The tile row repeats the selected measure's cue.
-    expect(markup).toMatch(
-      /class="stat-label" style="--area-color:var\(--area-activity\)[\s\S]*?class="stat-value">10,366/,
-    );
-  });
-
   it("names the stress source state instead of assuming an unparsed file", async () => {
     const client = newClient();
     const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);

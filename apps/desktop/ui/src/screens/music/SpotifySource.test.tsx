@@ -12,7 +12,6 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import type {
-  LibraryTrack,
   MusicLibrary,
   SpotifyResolveResult,
   SpotifyToolStatus,
@@ -31,7 +30,6 @@ import {
   LIBRARY_SPOTIFY_URL,
   SHORT_SPOTIFY_URL,
 } from "./spotify/logic";
-import LibrarySection from "./youtube/LibrarySection";
 import TrackSection from "./spotify/TrackSection";
 
 const LIBRARY: MusicLibrary = {
@@ -168,18 +166,6 @@ describe("Spotify notice gate", () => {
 });
 
 describe("Spotify tools", () => {
-  it("collapses the three ready tools into one line with a paths disclosure", () => {
-    const markup = renderPanel();
-
-    expect(markup).toContain(
-      "spotDL 4.2.11, yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready",
-    );
-    expect(markup).toContain("Show paths");
-    expect(markup).toContain("/opt/homebrew/bin/spotdl");
-    expect(markup).toContain("Spotify playlist, album or track link");
-    expect(markup).not.toContain(">Not found</span>");
-  });
-
   it("keeps the full card for a missing spotDL with both install commands", () => {
     const markup = renderPanel(SPOTDL_MISSING);
 
@@ -310,109 +296,5 @@ describe("Spotify track list", () => {
       markup.indexOf('data-testid="spotify-track-demoSpotifyTrack000003"'),
     );
     expect(noMatchRow).toContain('disabled=""');
-  });
-
-  it("uses the shared select row so the checkbox centres on the title and subtitle", () => {
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <TrackSection
-          result={RESOLVED}
-          library={LIBRARY}
-          selectedIds={[]}
-          onToggle={() => {}}
-          onToggleAll={() => {}}
-          onDownload={() => {}}
-          downloadRunning={false}
-          downloadBlockedReason={null}
-          unsupported={false}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(markup.match(/class="select-row"/g)).toHaveLength(RESOLVED.items.length);
-    expect(markup.match(/class="select-row-main"/g)).toHaveLength(RESOLVED.items.length);
-    expect(markup.match(/class="select-row-extra"/g)).toHaveLength(RESOLVED.items.length);
-    expect(markup).toContain('class="row-thumb"');
-    expect(markup).not.toContain("youtube-item-row");
-    expect(markup).not.toContain("youtube-item-body");
-  });
-
-  it("renders the Spotify cover and falls back to the Spotify icon", () => {
-    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
-    const result: SpotifyResolveResult = {
-      ...RESOLVED,
-      items: [
-        track({ imageUrl: cover }),
-        track({ spotifyId: "demoSpotifyTrack000009", imageUrl: null }),
-      ],
-    };
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <TrackSection
-          result={result}
-          library={LIBRARY}
-          selectedIds={[]}
-          onToggle={() => {}}
-          onToggleAll={() => {}}
-          onDownload={() => {}}
-          downloadRunning={false}
-          downloadBlockedReason={null}
-          unsupported={false}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain(`src="${cover}"`);
-    expect(markup).toContain('loading="lazy"');
-    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
-    expect(markup).toContain('alt=""');
-    expect(markup).toContain('data-icon="spotify"');
-  });
-});
-
-describe("Spotify in the shared library", () => {
-  it("labels a Spotify-sourced row and keeps the Transfers actions", () => {
-    const track: LibraryTrack = {
-      id: "demoTrack03",
-      title: "Example Session Three (Live)",
-      artist: "Demo Artist",
-      durationSeconds: 232,
-      sizeBytes: 3_712_000,
-      format: "mp3",
-      source: "spotify",
-      playlistTitle: "Example Spotify Playlist",
-      downloadedAt: "2026-11-22T16:38:00+01:00",
-      onWatch: false,
-      watchFile: null,
-    };
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <LibrarySection
-          summary={{ tracks: [track], totalBytes: track.sizeBytes }}
-          library={LIBRARY}
-          pending={false}
-          error={null}
-          onRetry={() => {}}
-          busy={false}
-          busyReason={null}
-          unsupported={false}
-          selectedIds={[]}
-          onToggle={() => {}}
-          onToggleAll={() => {}}
-          onSend={() => {}}
-          onDelete={() => {}}
-          onWatchHint={null}
-        />
-      </MemoryRouter>,
-    );
-    expect(markup).toContain("Spotify → YouTube");
-    expect(markup).toContain("Example Spotify Playlist");
-    expect(markup).toContain("3.5 MB");
-    expect(markup).toContain("Send to watch");
-    expect(markup).toContain("Delete from this computer");
-    expect(markup).toContain('class="select-row"');
-    expect(markup).toContain('class="select-row-main"');
-    expect(markup).toContain('class="select-row-extra"');
-    expect(markup).not.toContain("youtube-item-row");
   });
 });

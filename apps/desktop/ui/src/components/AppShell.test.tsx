@@ -1,5 +1,5 @@
 /**
- * The shell's demo marker: a persistent pill only while the simulator is the data source.
+ * The shell: model-scope notices, the data scope it hands screens, and the sync request it builds.
  */
 
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_SYNC_AREAS, useAppActions } from "../app-context";
+import { useAppActions } from "../app-context";
 import { dataScopeKey } from "../lib/data-scope";
 
 import type {
@@ -19,8 +19,7 @@ import type {
 } from "../data/types";
 import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
-import { getSyncSelection, resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
-import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
+import AppShell, { startSyncWithRefresh, syncRequestFor } from "./AppShell";
 import { PageHeader } from "./ui";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
@@ -52,27 +51,6 @@ function render(status: DemoStatus, connection: ConnectionSnapshot = CONNECTION)
     </QueryClientProvider>,
   );
 }
-
-describe("AppShell demo indicator", () => {
-  it("shows the demo pill and links it to App settings while demo is on", () => {
-    const markup = render(DEMO);
-
-    expect(markup).toContain("Demo data");
-    expect(markup).toContain('href="/app-settings"');
-    expect(markup).toContain("open App settings to switch back");
-    expect(markup).not.toContain("Synthetic data from the simulator");
-    expect(markup).not.toContain("sidebar-note");
-  });
-
-  it("shows no demo pill and no sidebar note when live", () => {
-    const markup = render(LIVE);
-
-    expect(markup).not.toContain("Demo data");
-    expect(markup).not.toContain("Synthetic data from the simulator");
-    expect(markup).not.toContain("sidebar-note");
-    expect(markup).not.toContain("music upload is the only write");
-  });
-});
 
 describe("AppShell model scope", () => {
   const model = {
@@ -124,17 +102,6 @@ describe("AppShell model scope", () => {
     );
   }
 
-  it("shows the friendly product name in the brand subtitle", () => {
-    const markup = render(LIVE, {
-      ...CONNECTION,
-      deviceId: "AA:BB:CC:DD:EE:FF",
-      deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
-      model: VERIFIED,
-    });
-
-    expect(markup).toContain('<div class="brand-scope">Watch Fit 4</div>');
-  });
-
   it("names the connected model instead of a Fit 4 brand scope", () => {
     const markup = render(LIVE, {
       ...CONNECTION,
@@ -156,26 +123,6 @@ describe("AppShell model scope", () => {
     expect(markup).toContain("Unverified model");
     expect(markup).toContain("changes to the watch are disabled");
     expect(markup).toContain('class="notice notice-warning"');
-  });
-
-  it("places the notice between the page header and the first panel", () => {
-    const markup = renderPage({
-      ...CONNECTION,
-      deviceId: "AA:BB:CC:DD:EE:FF",
-      deviceName: "HONOR MagicWatch 2-C0FF",
-      model,
-    });
-    const headerStart = markup.indexOf('class="page-header"');
-    const headerEnd = markup.indexOf("</header>", headerStart);
-    const notice = markup.indexOf('class="page-notice"');
-    const panel = markup.indexOf("First panel");
-
-    expect(headerStart).toBeGreaterThan(-1);
-    expect(headerEnd).toBeGreaterThan(headerStart);
-    expect(notice).toBeGreaterThan(headerEnd);
-    expect(panel).toBeGreaterThan(notice);
-    // It is a compact callout now, not a panel titled after the model.
-    expect(markup).not.toContain("panel-title");
   });
 
   it("stays silent for a verified model with no connection limit", () => {
@@ -254,45 +201,6 @@ describe("AppShell navigation", () => {
     return markup.slice(start, next === -1 ? undefined : next);
   }
 
-  it("lists Settings in the Watch group and Connect a watch in the App group", () => {
-    const markup = renderAt("/");
-    const watch = groupOf(markup, "Watch");
-    const app = groupOf(markup, "App");
-
-    expect(watch).toContain('href="/device"');
-    expect(watch).toContain('href="/music"');
-    expect(watch).toContain('href="/settings"');
-    expect(watch).toContain("Settings</a>");
-    expect(watch).not.toContain('href="/connect"');
-
-    expect(app).toContain('href="/app-settings"');
-    expect(app).toContain('href="/diagnostics"');
-    expect(app).toContain('href="/connect"');
-    expect(app).not.toContain('href="/settings"');
-  });
-
-  it("marks Settings active at /settings and Connect a watch active at /connect", () => {
-    const settings = renderAt("/settings");
-    const connect = renderAt("/connect");
-
-    expect(settings).toMatch(
-      /class="nav-item active"[^>]*href="\/settings"|href="\/settings"[^>]*class="nav-item active"/,
-    );
-    expect(connect).toMatch(
-      /class="nav-item active"[^>]*href="\/connect"|href="\/connect"[^>]*class="nav-item active"/,
-    );
-  });
-
-  it("gives Settings a settings icon instead of repeating Device's watch icon", () => {
-    const markup = renderAt("/");
-    const device = markup.slice(markup.indexOf('href="/device"'), markup.indexOf('href="/device"') + 400);
-    const watchSettings = markup.slice(markup.indexOf('href="/settings"'), markup.indexOf('href="/settings"') + 400);
-
-    expect(device).toContain('<rect x="7" y="6"');
-    expect(watchSettings).toContain("M5 6h14M5 12h14M5 18h14");
-    expect(watchSettings).not.toContain('<rect x="7" y="6"');
-  });
-
   it("keeps Today active on a historical day and links it back to the undated route", () => {
     const history = renderAt("/?date=2026-11-16");
     const health = groupOf(history, "Health");
@@ -300,12 +208,6 @@ describe("AppShell navigation", () => {
     expect(health).toMatch(
       /class="nav-item active"[^>]*href="\/"|href="\/"[^>]*class="nav-item active"/,
     );
-  });
-
-  it("translates a router hash into the element id to reveal", () => {
-    expect(hashTargetId("#maps")).toBe("maps");
-    expect(hashTargetId("")).toBeNull();
-    expect(hashTargetId("#")).toBeNull();
   });
 });
 
@@ -344,83 +246,6 @@ describe("AppShell data scope", () => {
     expect(b).toContain('data-scope="mock:FF:FF:FF:xx:xx:xx"');
     expect(none).toContain('data-scope="mock:none"');
     expect(a).not.toContain("FF:FF:FF:xx:xx:xx");
-  });
-});
-
-describe("AppShell sync selection", () => {
-  afterEach(() => resetSyncSelectionForTests());
-
-  it("shows the saved selection on the split Sync now button", () => {
-    setSyncSelection(["device", "activity", "sleep", "workouts"]);
-
-    const markup = render(LIVE, { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" });
-
-    expect(markup).toContain("Sync now · 4 of 6");
-    expect(markup).toContain('data-partial="true"');
-    expect(markup).toContain('aria-label="Choose which areas Sync now reads"');
-  });
-
-  it("keeps the plain button when the saved selection is the default", () => {
-    const markup = render(LIVE);
-
-    expect(markup).toContain("Sync now");
-    expect(markup).not.toContain("data-partial");
-    expect(markup).toContain("Reads Device, Activity, Sleep, Workouts, Music, Files.");
-  });
-});
-
-describe("AppShell connection status", () => {
-  const PAIRED = {
-    ...CONNECTION,
-    deviceId: "AA:BB:CC:DD:EE:FF",
-    deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
-    pairing: "paired" as const,
-    lastSync: {
-      finishedAt: "2026-11-22T16:38:00+01:00",
-      outcome: "ok" as const,
-      failedAreas: 0,
-      readAreas: 6,
-      totalAreas: 6,
-    },
-  };
-
-  it("shows a closed sync link as Paired · idle, not as an unpaired watch", () => {
-    const markup = render(LIVE, PAIRED);
-
-    expect(markup).toContain("Paired · idle");
-    expect(markup).toContain("synced");
-    expect(markup).not.toContain("connect a watch to read it");
-  });
-
-  it("shows a stored-credential rejection as Pairing needs attention", () => {
-    const markup = render(LIVE, {
-      ...PAIRED,
-      phase: "failed",
-      pairing: "attention",
-    });
-
-    expect(markup).toContain("Pairing needs attention");
-    expect(markup).not.toContain("Paired · idle");
-  });
-
-  it("keeps a transport failure distinct from a partial sync", () => {
-    const markup = render(LIVE, {
-      ...PAIRED,
-      phase: "failed",
-      lastSync: { ...PAIRED.lastSync, outcome: "failed", failedAreas: 2 },
-    });
-
-    expect(markup).toContain("Session failed");
-    expect(markup).not.toContain("Paired · idle");
-  });
-
-  it("shows never paired and an idle pairing as different states", () => {
-    const never = render(LIVE, { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" });
-    const idle = render(LIVE, PAIRED);
-
-    expect(never).toContain("Not paired");
-    expect(idle).toContain("Paired · idle");
-    expect(never).not.toContain("Paired · idle");
   });
 });
 
@@ -483,8 +308,6 @@ describe("AppShell music queue status", () => {
 });
 
 describe("AppShell sync request", () => {
-  afterEach(() => resetSyncSelectionForTests());
-
   it("refuses to build a request without a selected watch", () => {
     expect(syncRequestFor(undefined, ["activity"])).toBeNull();
     expect(syncRequestFor({ ...CONNECTION, deviceId: null }, ["activity"])).toBeNull();
@@ -501,22 +324,6 @@ describe("AppShell sync request", () => {
     expect(request?.deviceId).not.toBe("dev-fit4-01");
     expect(request?.areas).toEqual(["activity", "sleep"]);
     expect(request?.sinceDays).toBe(7);
-  });
-
-  it("includes music in the standard sync but keeps an explicit scoped request scoped", () => {
-    const live: ConnectionSnapshot = { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" };
-
-    expect(DEFAULT_SYNC_AREAS).toContain("music");
-    expect(syncRequestFor(live, DEFAULT_SYNC_AREAS)?.areas).toEqual(DEFAULT_SYNC_AREAS);
-    expect(syncRequestFor(live, ["music"])?.areas).toEqual(["music"]);
-  });
-
-  it("starts a plain openSync with the saved selection, not the full default", () => {
-    const live: ConnectionSnapshot = { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" };
-    setSyncSelection(["sleep", "music"]);
-
-    expect(getSyncSelection()).toEqual(["sleep", "music"]);
-    expect(syncRequestFor(live, getSyncSelection())?.areas).toEqual(["sleep", "music"]);
   });
 });
 

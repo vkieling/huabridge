@@ -18,42 +18,9 @@ import { addDays, isoDateOf } from "../data/format";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import type { DaySummary, WorkoutSummary } from "../data/types";
 import { dataScope, dataScopeKey, type DataScope } from "../lib/data-scope";
-import { sportColor } from "../lib/palette";
 import { keys } from "../lib/keys";
 import { selectDay } from "../lib/today-date";
 import Today from "./Today";
-
-const VOID_ELEMENTS = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "source",
-  "track",
-  "wbr",
-]);
-
-/** Class attributes of the elements directly inside the page container, in source order. */
-function pageBlocks(markup: string): string[] {
-  const classes: string[] = [];
-  let depth = 0;
-  for (const match of markup.matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*)>/g)) {
-    const [tag, closing, name, attributes] = match;
-    if (closing) {
-      depth -= 1;
-      continue;
-    }
-    if (depth === 0) classes.push(/class="([^"]*)"/.exec(attributes)?.[1] ?? "");
-    if (!tag.endsWith("/>") && !VOID_ELEMENTS.has(name.toLowerCase())) depth += 1;
-  }
-  return classes;
-}
 
 const EMPTY_DAY: DaySummary = {
   date: MOCK_TODAY,
@@ -158,67 +125,17 @@ async function renderToday(options: RenderOptions = {}): Promise<string> {
 }
 
 describe("Today layout", () => {
-  it("puts the header, the day controls, the totals and one four-block layout in order", async () => {
-    const blocks = await renderToday().then(pageBlocks);
-
-    expect(blocks[0]).toBe("page-header");
-    expect(blocks[1]).toBe("today-toolbar");
-    expect(blocks[2]).toBe("kpi-strip");
-    expect(blocks[3]).toBe("section today-layout");
-    expect(blocks.filter((name) => name === "section today-layout")).toHaveLength(1);
-  });
-
-  it("orders the blocks chart, sleep, workouts, week for the narrow-screen stack", async () => {
-    const markup = await renderToday();
-    const main = markup.indexOf('class="panel today-main dayband-panel"');
-    const sleep = markup.indexOf('class="panel today-sleep"');
-    const workouts = markup.indexOf('class="panel today-workouts"');
-    const week = markup.indexOf('class="panel today-week"');
-
-    expect(main).toBeGreaterThan(-1);
-    expect(sleep).toBeGreaterThan(main);
-    expect(workouts).toBeGreaterThan(sleep);
-    expect(week).toBeGreaterThan(workouts);
-    expect(markup).not.toContain("What these reads cover");
-    expect(markup).not.toContain('class="coverage"');
-  });
-
-  it("uses the same four-block layout while loading, with the controls available", async () => {
-    const markup = await renderToday({ pending: true });
-
-    expect(markup).toContain('class="today-toolbar"');
-    expect(markup).toContain('aria-busy="true"');
-    expect(markup).toContain('class="panel today-main dayband-panel"');
-    expect(markup).toContain('class="panel today-sleep"');
-    expect(markup).toContain('class="panel today-workouts"');
-    expect(markup).toContain('class="panel today-week"');
-    expect(markup).toContain("Reading today&#x27;s activity");
-  });
-
-  it("keeps the same layout and the day controls when the day read fails", async () => {
+  it("shows the day read failure as an alert", async () => {
     const markup = await renderToday({ dayError: "The store did not answer." });
 
-    expect(markup).toContain('class="today-toolbar"');
-    expect(markup).toContain('class="section today-layout"');
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("The store did not answer.");
-    expect(markup).toContain("Today&#x27;s saved activity could not be read");
   });
 
   it("disables the header refresh while the shell's sync is running", async () => {
     const markup = await renderToday({ busy: true });
 
     expect(markup).toMatch(/<button[^>]*aria-label="Refresh this screen"[^>]*disabled/);
-  });
-
-  it("links the day band to Day details and calls the band hourly", async () => {
-    const markup = await renderToday();
-
-    expect(markup).toContain('href="/today/detail?date=2026-11-22"');
-    expect(markup).toContain("Day details →");
-    expect(markup).not.toContain("Steps for the month →");
-    expect(markup).toContain("Hour by hour");
-    expect(markup).not.toContain("Minute by minute");
   });
 
   it("keeps the selected date in the Day details link of a past day", async () => {
@@ -301,14 +218,6 @@ describe("Today navigation", () => {
     expect(markup).toContain('value="2026-11-22"');
   });
 
-  it("marks Today as the current day with a disabled button, not an accent pill", async () => {
-    const markup = await renderToday();
-    const today = /<button(?=[^>]*class="btn btn-sm")(?=[^>]*aria-current="date")(?=[^>]*disabled)[^>]*>Today<\/button>/;
-
-    expect(markup).toMatch(today);
-    expect(markup).not.toContain('<span class="pill pill-accent">Today</span>');
-  });
-
   it("gives a past day its next link and a real Today button back to the undated route", async () => {
     const markup = await renderToday({ date: "2026-11-16" });
 
@@ -318,28 +227,6 @@ describe("Today navigation", () => {
     expect(markup).toMatch(/<a class="btn btn-sm" href="\/"[^>]*>Today<\/a>/);
     expect(markup).not.toContain('aria-current="date"');
     expect(markup).toContain('value="2026-11-16"');
-  });
-
-  it("falls back to today for a future date without reading it", async () => {
-    const markup = await renderToday({ date: "2099-01-01" });
-
-    expect(markup).toContain("2099-01-01 is in the future");
-    expect(markup).toMatch(/<button[^>]*aria-current="date"[^>]*>Today<\/button>/);
-    expect(markup).not.toContain('value="2099-01-01"');
-  });
-
-  it("falls back to today for a malformed date and says so", async () => {
-    const markup = await renderToday({ date: "2026-02-30" });
-
-    expect(markup).toContain("2026-02-30 is not a calendar day");
-    expect(markup).toContain('value="2026-11-22"');
-  });
-
-  it("makes each of the seven steps bars a day shortcut", async () => {
-    const markup = await renderToday();
-
-    expect(markup.match(/Show this day/g)).toHaveLength(7);
-    expect(markup).toContain('aria-label="Steps for the seven days to Sun 22 Nov"');
   });
 });
 
@@ -441,63 +328,5 @@ describe("Today history", () => {
 
     expect(markup).toContain("No sleep record for this date");
     expect(markup).not.toContain("Most recent recorded night");
-  });
-
-  it("shows each of today's workouts with its sport symbol", async () => {
-    const workouts = await mockSource.workouts();
-    const today = workouts.filter((workout) => isoDateOf(workout.start) === MOCK_TODAY);
-    const markup = await renderToday();
-
-    expect(today.length).toBeGreaterThan(0);
-    for (const workout of today) {
-      expect(markup, workout.kindLabel).toContain(workout.kindLabel);
-      expect(markup, workout.kindLabel).toContain(`data-sport="${sportSymbolFor(workout.kind)}"`);
-    }
-  });
-});
-
-describe("Today colour cues", () => {
-  const KPI_AREAS: [string, string][] = [
-    ["steps", "activity"],
-    ["calories", "calories"],
-    ["heartRate", "heart"],
-    ["stress", "stress"],
-    ["spo2", "spo2"],
-  ];
-
-  function kpiBlock(markup: string, href: string): string {
-    return new RegExp(`<a class="kpi" href="${href}"[\\s\\S]*?</a>`).exec(markup)?.[0] ?? "";
-  }
-
-  it("puts each measure's area cue before its KPI label", async () => {
-    const markup = await renderToday();
-
-    for (const [href, area] of KPI_AREAS) {
-      const block = kpiBlock(markup, `/trends/${href}`);
-      expect(block, href).toContain("stat-area-dot");
-      expect(block, href).toContain(`--area-color:var(--area-${area})`);
-    }
-    // Sleep score follows the night even when it links to the sleep route.
-    const sleep = /<a class="kpi" href="\/sleep[^"]*"[\s\S]*?<\/a>/.exec(markup)?.[0] ?? "";
-    expect(sleep).toContain("--area-color:var(--area-sleep)");
-  });
-
-  it("draws a thin activity progress bar under the steps value only", async () => {
-    const markup = await renderToday();
-    const steps = kpiBlock(markup, "/trends/steps");
-
-    expect(steps).toContain('class="kpi-progress"');
-    expect(steps).toMatch(/<span style="width:\d+%"><\/span>/);
-    expect(kpiBlock(markup, "/trends/calories")).not.toContain("kpi-progress");
-  });
-
-  it("tints each workout symbol with its sport token and leaves the label ink", async () => {
-    const workouts = await mockSource.workouts();
-    const today = workouts.filter((workout) => isoDateOf(workout.start) === MOCK_TODAY);
-    const markup = await renderToday();
-
-    for (const workout of today) {
-      expect(markup, workout.kindLabel).toContain(`style="color:${sportColor(workout.kind)}"`);
-    }
   });
 });

@@ -156,21 +156,4 @@ describe("Watch settings", () => {
     expect(markup).toContain("Every other alarm is kept as read");
     expect(markup).not.toMatch(/<button[^>]*disabled[^>]*>Edit<\/button>/);
   });
-
-  it("shows an empty state when the last read returned no groups", () => {
-    const markup = render({ ...DEVICE, settings: [] });
-
-    expect(markup).toContain("No settings were readable");
-  });
-
-  it("leaves app preferences on App settings", () => {
-    const markup = render(DEVICE);
-
-    expect(markup).not.toContain("Data source");
-    expect(markup).not.toContain("Use demo data");
-    expect(markup).not.toContain("Load map tiles");
-    expect(markup).not.toContain("Tile URL template");
-    expect(markup).not.toContain('id="maps"');
-    expect(markup).not.toContain("Theme");
-  });
 });

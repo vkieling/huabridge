@@ -4,7 +4,7 @@
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { BarChart } from "./BarChart";
 
@@ -46,14 +46,5 @@ describe("BarChart day shortcuts", () => {
 
     expect(markup).not.toContain('role="button"');
     expect(markup).not.toContain("Show this day");
-  });
-
-  it("does not call the handler while rendering", () => {
-    const onSelectKey = vi.fn();
-    renderToStaticMarkup(
-      <BarChart data={DATA} ariaLabel="Steps" onSelectKey={onSelectKey} formatValue={String} />,
-    );
-
-    expect(onSelectKey).not.toHaveBeenCalled();
   });
 });

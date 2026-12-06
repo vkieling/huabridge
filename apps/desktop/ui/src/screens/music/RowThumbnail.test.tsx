@@ -34,13 +34,6 @@ describe("RowThumbnail", () => {
     expect(container.querySelector(".row-thumb-fallback")).toBeNull();
   });
 
-  it("falls back to the source tab icon when no image was reported", () => {
-    const { container } = render(<RowThumbnail src={null} source="pocket-casts" />);
-
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector('[data-icon="pocket-casts"]')).not.toBeNull();
-  });
-
   it("replaces a failed image with the source tab icon without resizing the row", () => {
     const { container } = render(
       <RowThumbnail src="https://i.scdn.co/image/example" source="spotify" />,

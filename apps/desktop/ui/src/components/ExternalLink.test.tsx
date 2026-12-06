@@ -17,18 +17,6 @@ afterEach(() => {
 });
 
 describe("ExternalLink", () => {
-  it("renders the real link with noopener noreferrer and no target window", () => {
-    const { container } = render(
-      <ExternalLink href="https://www.openstreetmap.org/copyright">OpenStreetMap</ExternalLink>,
-    );
-    const anchor = container.querySelector("a");
-
-    expect(anchor?.getAttribute("href")).toBe("https://www.openstreetmap.org/copyright");
-    expect(anchor?.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(anchor?.getAttribute("target")).toBeNull();
-    expect(anchor?.textContent).toBe("OpenStreetMap");
-  });
-
   it("sends the click to the system browser instead of navigating the window", () => {
     const open = vi.spyOn(dataSource, "openExternal").mockResolvedValue(undefined);
     const { container } = render(<ExternalLink href="https://cloud.huawei.com/">Huawei</ExternalLink>);

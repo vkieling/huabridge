@@ -172,6 +172,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Let queued promise callbacks and React Query notifications run without a clock. */
+async function flushPromises(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 function listQuery(client: QueryClient, list: "up-next" | "new-releases" | "podcasts") {
   return client.getQueryCache().find({
     queryKey: keys.providerList("pocket-casts", list),
@@ -227,7 +233,7 @@ describe("Pocket Casts tab lifecycle", () => {
     ).toBeUndefined();
 
     view.rerender(panel(client, false));
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushPromises();
 
     expect(upNext).toHaveBeenCalledTimes(1);
     expect(newReleases).not.toHaveBeenCalled();
@@ -243,7 +249,7 @@ describe("Pocket Casts tab lifecycle", () => {
 
     view.rerender(panel(client, false));
     await client.invalidateQueries({ queryKey: keys.providerStatus("pocket-casts") });
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushPromises();
     expect(providerStatus).not.toHaveBeenCalled();
 
     view.rerender(panel(client, true));
@@ -258,7 +264,7 @@ describe("Pocket Casts tab lifecycle", () => {
 
     view.rerender(panel(client, false));
     view.rerender(panel(client, true));
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushPromises();
     expect(upNext).toHaveBeenCalledTimes(1);
 
     const query = listQuery(client, "up-next");
@@ -298,29 +304,6 @@ describe("Pocket Casts tab lifecycle", () => {
     ).toBeTruthy();
   });
 
-  it("shows the show cover on the podcast row and on its episode rows", async () => {
-    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
-    upNext.mockResolvedValue([{ ...EPISODE_A, imageUrl: cover }]);
-    subscriptions.mockResolvedValue([{ ...PODCAST, imageUrl: cover }]);
-    podcastEpisodes.mockResolvedValue([{ ...SHOW_EPISODE, imageUrl: cover }]);
-
-    const client = makeClient();
-    render(panel(client, true));
-    expect(await screen.findByText("Episode A")).toBeTruthy();
-    expect(document.querySelector("img.row-thumb-image")?.getAttribute("src")).toBe(cover);
-
-    fireEvent.click(screen.getByRole("button", { name: "Podcasts" }));
-    expect(await screen.findByText("Example Show")).toBeTruthy();
-    const podcastImage = document.querySelector("img.row-thumb-image");
-    expect(podcastImage?.getAttribute("src")).toBe(cover);
-    expect(podcastImage?.getAttribute("loading")).toBe("lazy");
-    expect(podcastImage?.getAttribute("referrerpolicy")).toBe("no-referrer");
-
-    fireEvent.click(screen.getByRole("button", { name: "Episodes" }));
-    expect(await screen.findByText("Show Episode")).toBeTruthy();
-    expect(document.querySelector("img.row-thumb-image")?.getAttribute("src")).toBe(cover);
-  });
-
   it("lets the explicit Refresh bypass the stale window", async () => {
     const client = makeClient();
     render(panel(client, true));
@@ -349,7 +332,7 @@ describe("Pocket Casts tab lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "New releases" }));
     expect(await screen.findByText("New Release")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Up Next" }));
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushPromises();
 
     expect(upNext).toHaveBeenCalledTimes(2);
     expect(
@@ -503,7 +486,7 @@ describe("Pocket Casts tab lifecycle", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     view.rerender(panel(client, true, { enqueue }));
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushPromises();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(enqueue).not.toHaveBeenCalled();
     expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(true);

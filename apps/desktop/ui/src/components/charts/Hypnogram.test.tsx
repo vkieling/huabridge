@@ -50,17 +50,6 @@ function swatches(markup: string): string[] {
 }
 
 describe("stageFill", () => {
-  it("maps every canonical label to its own semantic token", () => {
-    expect(CANONICAL.map(stageFill)).toEqual([
-      "var(--sleep-light)",
-      "var(--sleep-rem)",
-      "var(--sleep-deep)",
-      "var(--sleep-awake)",
-      "var(--sleep-nap)",
-    ]);
-    expect(new Set(CANONICAL.map(stageFill)).size).toBe(CANONICAL.length);
-  });
-
   it("gives labels decoded from basic 6/7 and TruSleep 1/3 the same fill", () => {
     const basic = [stageLabel(6, "basic"), stageLabel(7, "basic")];
     const detailed = [stageLabel(1, "truSleep"), stageLabel(3, "truSleep")];

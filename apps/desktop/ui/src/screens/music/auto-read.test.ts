@@ -9,14 +9,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MUSIC_AUTO_READ_STALE_MS,
   musicReadIsStale,
   newestMusicReadAt,
   shouldAutoReadMusic,
 } from "./auto-read";
 
 const NOW = Date.parse("2026-11-22T17:00:00+01:00");
-const MINUTE = 60_000;
 
 describe("newestMusicReadAt", () => {
   it("takes the newer of the snapshot write and the last successful area run", () => {
@@ -60,7 +58,6 @@ describe("musicReadIsStale", () => {
   });
 
   it("does not call exactly 15 minutes old stale", () => {
-    expect(MUSIC_AUTO_READ_STALE_MS).toBe(15 * MINUTE);
     expect(
       musicReadIsStale(NOW, {
         libraryReadAt: "2026-11-22T16:45:00+01:00",

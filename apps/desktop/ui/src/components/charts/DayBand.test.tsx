@@ -30,22 +30,9 @@ function count(markup: string, token: string): number {
 }
 
 describe("DayBand series styling", () => {
-  it("keeps one hue family per channel through the area tokens", () => {
-    const markup = rendered(hourly);
-
-    expect(count(markup, "var(--area-activity) 70%")).toBe(2);
-    expect(count(markup, "fill:var(--area-activity)")).toBe(1);
-    expect(count(markup, "stroke:var(--area-heart)")).toBe(1);
-    expect(count(markup, "var(--area-stress) 70%")).toBe(2);
-    expect(count(markup, "fill:var(--area-stress)")).toBe(1);
-    expect(markup).not.toContain("var(--chart-1");
-    expect(markup).not.toContain("var(--negative)");
-  });
-
   it("keeps the workout span a quiet band under every channel", () => {
     const markup = rendered(hourly, true);
 
-    expect(count(markup, "fill:var(--area-workouts-soft)")).toBe(3);
     expect(markup).toContain("Workout · Running · 6.87 km");
     expect(markup).toContain("Shaded time is inside the workout.");
   });

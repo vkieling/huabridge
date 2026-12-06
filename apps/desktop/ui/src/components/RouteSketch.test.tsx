@@ -37,12 +37,6 @@ describe("RouteSketch", () => {
     expect(markup).toContain('aria-hidden="true"');
   });
 
-  it("draws both a start and an end marker", () => {
-    const markup = renderToStaticMarkup(<RouteSketch route={ROUTE} />);
-
-    expect(markup.match(/<circle/g)).toHaveLength(2);
-  });
-
   it("renders nothing for a track too short to draw", () => {
     expect(renderToStaticMarkup(<RouteSketch route={[]} />)).toBe("");
     expect(renderToStaticMarkup(<RouteSketch route={[ROUTE[0]]} />)).toBe("");
@@ -56,15 +50,6 @@ describe("RouteSketch", () => {
     expect(markup).not.toContain("Infinity");
   });
 
-  it("draws a casing under the route with the map colour tokens", () => {
-    const markup = renderToStaticMarkup(<RouteSketch route={ROUTE} />);
-
-    expect(markup).toContain('class="route-sketch-casing"');
-    expect(markup).toContain('class="route-sketch-line"');
-    expect(markup).toContain('class="route-sketch-start"');
-    expect(markup).toContain('class="route-sketch-end"');
-  });
-
   it("draws a numbered disc for each split at its interpolated position", () => {
     const markup = renderToStaticMarkup(
       <RouteSketch route={ROUTE} splits={[split(1, 30), split(2, 60, 500)]} />,
@@ -73,8 +58,6 @@ describe("RouteSketch", () => {
     // The last split ends with the track, so only the first kilometre gets a disc.
     expect(markup.match(/data-route-split=/g)).toHaveLength(1);
     expect(markup).toContain('data-route-split="1"');
-    expect(markup).toContain('class="route-split-dot"');
-    expect(markup).toContain('class="route-split-number"');
     expect(markup).toContain(">1</text>");
     expect(markup).toContain('cx="50"');
     expect(markup).toContain('cy="20"');

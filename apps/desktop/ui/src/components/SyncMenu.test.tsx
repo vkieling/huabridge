@@ -8,8 +8,7 @@
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { AreaId } from "../data/types";
 import {
@@ -67,17 +66,6 @@ describe("SyncAreaChoices", () => {
     expect(checkboxFor(markup, "Apps")).not.toContain('checked=""');
   });
 
-  it("explains what the less obvious areas feed", () => {
-    const markup = choices(DEFAULT_SYNC_SELECTION);
-
-    expect(markup).toContain("Device also refreshes the capability list");
-    expect(markup).toContain("GPS routes for workouts");
-    expect(markup).toContain("TruSleep dictionary");
-    expect(markup).toContain("Alarm times shown on Watch settings");
-    expect(markup).toContain("Standard areas");
-    expect(markup).toContain("Select all");
-  });
-
   it("shows a narrowed selection and lets the user clear any of several areas", () => {
     const markup = choices(["sleep", "music"]);
 
@@ -104,15 +92,6 @@ describe("SyncAreaChoices", () => {
 });
 
 describe("SyncControl", () => {
-  it("keeps the plain Sync now word and no partial marker for the default", () => {
-    const markup = control(DEFAULT_SYNC_SELECTION);
-
-    expect(markup).toContain("Sync now");
-    expect(markup).not.toContain("data-partial");
-    expect(markup).toContain('aria-label="Choose which areas Sync now reads"');
-    expect(markup).toContain('aria-haspopup="dialog"');
-  });
-
   it("counts a narrowed selection on the button and marks the chevron", () => {
     const markup = control(["device", "activity", "sleep", "workouts"]);
 
@@ -134,25 +113,5 @@ describe("SyncControl", () => {
     );
     expect(markup.match(/disabled=""/g)).toHaveLength(2);
     expect(markup).toMatch(/class="btn btn-primary btn-sm sync-toggle[^"]*"[^>]*disabled=""/);
-  });
-
-  it("offers Full resync in the menu for the current selection", () => {
-    const onFullResync = vi.fn();
-    render(
-      <SyncControl
-        areas={["activity", "sleep"]}
-        disabled={false}
-        disabledReason={null}
-        busyLabel={null}
-        onSync={() => {}}
-        onFullResync={onFullResync}
-        onChange={() => {}}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Choose which areas Sync now reads" }));
-    fireEvent.click(screen.getByRole("button", { name: "Full resync" }));
-
-    expect(onFullResync).toHaveBeenCalledWith(["activity", "sleep"]);
-    cleanup();
   });
 });

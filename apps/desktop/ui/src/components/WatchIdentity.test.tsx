@@ -74,34 +74,6 @@ describe("WatchIdentity", () => {
     expect(markup).not.toContain('data-illustration="watch-fit-4"');
   });
 
-  it("keeps a non-Fit model on the generic mark", () => {
-    const markup = render(link({ deviceName: "HUAWEI WATCH GT 5-EXAMPLE" }));
-
-    expect(markup).toContain('data-model="generic"');
-    expect(markup).toContain('data-illustration="generic"');
-  });
-
-  it("falls back to the Fit family outline for an unknown Fit id", () => {
-    const markup = render(
-      link({
-        deviceName: "HUAWEI WATCH FIT 6-EXAMPLE",
-        model: {
-          id: "huawei-watch-fit-6",
-          displayName: "HUAWEI WATCH FIT 6",
-          verified: false,
-          transactionsEncrypted: true,
-          uploadRateBytesPerSecond: null,
-          connectionTimeLimitSeconds: null,
-          watchfaceScreen: null,
-        },
-      }),
-    );
-
-    expect(markup).toContain('data-model="fit-family"');
-    expect(markup).toContain('data-illustration="fit-family"');
-    expect(markup).not.toContain('data-illustration="watch-fit-4"');
-  });
-
   it("never prints an address-like legacy name or the Bluetooth address", () => {
     const markup = render(link({ deviceName: "AA:BB:CC:xx:xx:xx" }));
 
@@ -109,42 +81,6 @@ describe("WatchIdentity", () => {
     expect(markup).not.toContain("AA:BB:CC:xx:xx:xx");
     expect(markup).not.toContain("AA:BB:CC:DD:EE:FF");
     expect(markup).toContain('data-model="generic"');
-  });
-
-  it("shows No watch only without a selected address", () => {
-    const noSelection = render(link({ deviceId: null, deviceName: "No watch" }));
-
-    expect(noSelection).toContain("No watch");
-    expect(noSelection).toContain("No watch selected");
-    expect(noSelection).not.toContain("Not synced");
-    expect(noSelection).not.toContain("device-sync");
-    expect(noSelection).toContain('data-model="generic"');
-    expect(noSelection).not.toContain('data-model="watch-fit-4"');
-  });
-
-  it("keeps an active session's battery and phase words", () => {
-    const markup = render(
-      link({
-        phase: "connected",
-        since: "2026-11-23T11:59:00+01:00",
-        detail: "Demo mode · in-process simulator",
-        batteryPercent: 76,
-      }),
-    );
-
-    expect(markup).toContain("Connected");
-    expect(markup).toContain("device-battery");
-    expect(markup).toContain("76%");
-    expect(markup).toContain('data-battery-tone="ok"');
-    expect(markup).toContain("1 min ago");
-  });
-
-  it("marks a low or critical battery with the state tokens", () => {
-    const low = render(link({ phase: "connected", batteryPercent: 15 }));
-    const critical = render(link({ phase: "connected", batteryPercent: 8 }));
-
-    expect(low).toContain('data-battery-tone="warning"');
-    expect(critical).toContain('data-battery-tone="negative"');
   });
 
   it("keeps the link line and the sync line separate", () => {

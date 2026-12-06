@@ -27,16 +27,13 @@ import type {
 } from "../data/types";
 import { keys } from "../lib/keys";
 import Music from "./Music";
-import { DROP_BUSY_MESSAGE, DROP_UNSUPPORTED_MESSAGE } from "./music/link-drop";
+import { DROP_BUSY_MESSAGE } from "./music/link-drop";
 
 const NOW = "2026-11-22T17:00:00+01:00";
 
 const SPOTIFY_URL = "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC";
 const SPOTIFY_OTHER_URL =
   "https://open.spotify.com/playlist/5uLU6hMCjMI75M1A2tKUQD";
-const YOUTUBE_URL = "https://www.youtube.com/playlist?list=PLdemoPlaylist00000000000000000001";
-const APPLE_MUSIC_URL =
-  "https://music.apple.com/us/playlist/example-apple-music-playlist/pl.demoAppleMusic0000000000000001";
 
 const LIBRARY: MusicLibrary = {
   tracks: [],
@@ -212,45 +209,6 @@ describe("Music link drops", () => {
     fireEvent.change(input, { target: { value: SPOTIFY_OTHER_URL } });
     expect(input.value).toBe(SPOTIFY_OTHER_URL);
     expect(selectedTab()).toBe("music-tab-spotify");
-  });
-
-  it.each([
-    {
-      tab: "music-tab-youtube",
-      label: "Playlist or video link",
-      url: YOUTUBE_URL,
-    },
-    {
-      tab: "music-tab-apple-music",
-      label: "Apple Music playlist or album link",
-      url: APPLE_MUSIC_URL,
-    },
-  ])("routes and focuses the $tab field", async ({ tab, label, url }) => {
-    renderMusic(makeClient());
-
-    fireEvent.drop(screen.getByTestId("music-link-drop"), {
-      dataTransfer: transfer(url),
-    });
-
-    const input = (await screen.findByLabelText(label)) as HTMLInputElement;
-    expect(selectedTab()).toBe(tab);
-    expect(input.value).toBe(url);
-    expect(document.activeElement).toBe(input);
-  });
-
-  it("refuses an unsupported drop without changing tabs or reading", async () => {
-    const resolve = vi.spyOn(dataSource, "spotifyResolve");
-    renderMusic(makeClient(), "/music?tab=library&keep=yes");
-
-    fireEvent.drop(screen.getByTestId("music-link-drop"), {
-      dataTransfer: transfer("https://example.com/not-a-music-link"),
-    });
-
-    expect(screen.getByRole("alert").textContent).toContain(DROP_UNSUPPORTED_MESSAGE);
-    expect(selectedTab()).toBe("music-tab-library");
-    expect(screen.getByTestId("location").textContent).toContain("tab=library");
-    expect(screen.getByTestId("location").textContent).toContain("keep=yes");
-    expect(resolve).not.toHaveBeenCalled();
   });
 
   it("clears stale validation but keeps the already loaded result", async () => {

@@ -60,26 +60,21 @@ describe("parseMusicLinkDrop", () => {
     expect(asked).not.toContain("text/html");
   });
 
-  it("routes each provider to its own tab", () => {
-    const youtube = data({ "text/uri-list": YOUTUBE_URL });
-    const spotify = data({ "text/plain": SPOTIFY_URL });
-    const apple = data({ "text/uri-list": APPLE_MUSIC_URL });
+  it.each([
+    ["YouTube URI-list", { "text/uri-list": YOUTUBE_URL }, "youtube", YOUTUBE_URL],
+    ["Spotify URI-list", { "text/uri-list": SPOTIFY_URL }, "spotify", SPOTIFY_URL],
+    ["Apple Music URI-list", { "text/uri-list": APPLE_MUSIC_URL }, "apple-music", APPLE_MUSIC_URL],
+    ["plain text without a URI-list", { "text/plain": SPOTIFY_URL }, "spotify", SPOTIFY_URL],
+    [
+      "plain text after an empty URI-list",
+      { "text/uri-list": "  \r\n ", "text/plain": SPOTIFY_URL },
+      "spotify",
+      SPOTIFY_URL,
+    ],
+  ])("routes %s to its tab", (_name, formats, tab, url) => {
+    const { drop } = data(formats);
 
-    expect(parseMusicLinkDrop(youtube.drop)).toEqual({
-      ok: true,
-      tab: "youtube",
-      url: YOUTUBE_URL,
-    });
-    expect(parseMusicLinkDrop(spotify.drop)).toEqual({
-      ok: true,
-      tab: "spotify",
-      url: SPOTIFY_URL,
-    });
-    expect(parseMusicLinkDrop(apple.drop)).toEqual({
-      ok: true,
-      tab: "apple-music",
-      url: APPLE_MUSIC_URL,
-    });
+    expect(parseMusicLinkDrop(drop)).toEqual({ ok: true, tab, url });
   });
 
   it("trims surrounding whitespace from one plain-text URL", () => {
@@ -109,22 +104,6 @@ describe("parseMusicLinkDrop", () => {
     });
 
     expect(parseMusicLinkDrop(drop)).toEqual({ ok: false, message: DROP_EMPTY_MESSAGE });
-  });
-
-  it("falls back to plain text when the URI-list format is missing or empty", () => {
-    const missing = data({ "text/plain": SPOTIFY_URL });
-    const empty = data({ "text/uri-list": "  \r\n ", "text/plain": SPOTIFY_URL });
-
-    expect(parseMusicLinkDrop(missing.drop)).toEqual({
-      ok: true,
-      tab: "spotify",
-      url: SPOTIFY_URL,
-    });
-    expect(parseMusicLinkDrop(empty.drop)).toEqual({
-      ok: true,
-      tab: "spotify",
-      url: SPOTIFY_URL,
-    });
   });
 
   it("refuses credentials even when a provider validator would see a normalized host", () => {
@@ -236,16 +215,18 @@ describe("parseMusicLinkDrop", () => {
 });
 
 describe("preferredDropEffect", () => {
-  it("prefers copy whenever the source allows it", () => {
-    for (const allowed of ["copy", "copyLink", "copyMove", "all", "uninitialized", ""]) {
-      expect(preferredDropEffect(allowed)).toBe("copy");
-    }
-    expect(preferredDropEffect(undefined)).toBe("copy");
-  });
-
-  it("uses link only for link-only drags", () => {
-    expect(preferredDropEffect("link")).toBe("link");
-    expect(preferredDropEffect("linkMove")).toBe("link");
+  it.each([
+    ["copy", "copy"],
+    ["copyLink", "copy"],
+    ["copyMove", "copy"],
+    ["all", "copy"],
+    ["uninitialized", "copy"],
+    ["", "copy"],
+    [undefined, "copy"],
+    ["link", "link"],
+    ["linkMove", "link"],
+  ])("maps %s to %s", (allowed, effect) => {
+    expect(preferredDropEffect(allowed)).toBe(effect);
   });
 
   it("never forces an incompatible effect", () => {
