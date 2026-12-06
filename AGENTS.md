@@ -38,7 +38,17 @@ name the failure it catches, do not add it.
 
 - Never restate a constant, `Debug`/`Default`, a getter, a re-export, exact CSS or layout, copy that
   is not a contract, library or language behaviour, or that a mock echoes its input.
-- Fold near-identical table rows into one parameterized test.
+- Fold near-identical table rows into one parameterized test (`it.each`, a Rust table).
+- Nothing the compiler or type checker already proves: `Send`, exhaustive maps, prop or return
+  shapes.
+- No tests of mock or demo data, and no restating a constants table, registry or default.
+- UI tests assert behaviour, not markup: no copy (unless it is a promise to the user, such as
+  privacy, licence or "nothing was sent"), class names, CSS tokens, colours, layout order, ARIA
+  wiring, `href`s, or that a click calls a prop.
+- Test logic once, in `lib/` or `data/`; a screen test covers only the wiring a `lib/` test cannot.
+- No real time: no sleeps and no fake timers. Flush promises or wait for the observable condition.
+  A real or fake wait is allowed only when the timeout itself is the behaviour under test; in the
+  UI, disable the lint rule inline and say why.
 
 ## Layout and contracts
 

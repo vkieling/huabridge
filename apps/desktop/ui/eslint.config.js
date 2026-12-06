@@ -43,4 +43,22 @@ export default tseslint.config(
       "@typescript-eslint/no-misused-promises": "error",
     },
   },
+  {
+    // Tests do not wait on the clock: flush promises or wait for the observable condition.
+    // A test whose subject is a timeout disables this rule inline and says why.
+    files: ["src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.name='setTimeout']",
+          message: "No real-time sleeps in tests; flush promises or vi.waitFor the condition.",
+        },
+        {
+          selector: "CallExpression[callee.property.name='useFakeTimers']",
+          message: "No fake timers unless the timeout is the behaviour under test (disable inline with a reason).",
+        },
+      ],
+    },
+  },
 );
