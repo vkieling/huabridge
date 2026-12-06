@@ -6,7 +6,7 @@
   <a href="https://github.com/vkieling/huabridge/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vkieling/huabridge/ci.yml?branch=main&label=CI" alt="CI status"></a>
   <a href="https://github.com/vkieling/huabridge/releases/latest"><img src="https://img.shields.io/github/v/release/vkieling/huabridge?display_name=tag" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-blue" alt="Platforms: macOS, Linux and Windows">
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-blue" alt="Platforms: macOS and Linux">
 </p>
 <p>
   <a href="#install"><strong>Download</strong></a> ·
@@ -44,7 +44,6 @@ Builds are unsigned; the macOS app is not notarized.
 
 - **macOS** — `huabridge-macos-unsigned.zip` for the app, or `huabridge-cli-macos-unsigned.zip` for the CLI bundle.
 - **Linux** — `huabridge-cli-linux-x86_64` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware; see [`docs/linux.md`](docs/linux.md).
-- **Windows** — `huabridge-cli-windows-x86_64.exe` for the CLI. The simulator works, but there is no Bluetooth transport.
 
 After moving `HuaBridge.app` to `/Applications`, open it once with right-click (or Control-click) →
 **Open**, then confirm. Alternatively remove the quarantine attribute:
@@ -109,7 +108,6 @@ cargo run -p huabridge-cli -- fetch all --sim default --json
 |---|---|---|---|
 | **macOS 13 or later** | Yes | Yes | Yes, through the macOS Bluetooth helper |
 | **Linux** | — | Yes | Unverified BlueZ/RFCOMM transport |
-| **Windows** | — | Yes | No transport; simulator only |
 
 The registry resolves models by advertised name, and tiers gate every write. Model ids and the
 promotion process are in [`docs/devices/README.md`](docs/devices/README.md).
