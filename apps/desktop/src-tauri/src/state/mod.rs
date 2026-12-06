@@ -36,12 +36,12 @@ use huabridge_sim::SimModel;
 
 /// Environment variable that turns the simulator on. The app is live by default; only the exact
 /// value `1` selects demo mode.
-pub const DEMO_ENV: &str = "HUABRIDGE_DESKTOP_DEMO";
+pub const DEMO_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO;
 /// Optional environment variable that selects the simulator model at startup.
 ///
 /// The app setting (`set_demo_mode`'s `model`) is the normal way; this is for screenshots and
 /// tests that start straight in demo mode.
-pub const DEMO_MODEL_ENV: &str = "HUABRIDGE_DESKTOP_DEMO_MODEL";
+pub const DEMO_MODEL_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO_MODEL;
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
 /// Pause between live area connections; the simulator does not need one.

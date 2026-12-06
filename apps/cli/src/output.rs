@@ -3,6 +3,7 @@
 //! Command output keeps the Swift key names
 //! (camelCase) so the two CLIs can be diffed; the summary never prints a value.
 
+use huabridge_config::env::{HUABRIDGE_TRACE, HUABRIDGE_USER_ID};
 use serde_json::{Map, Value};
 
 /// A command failed with the CLI error shape.
@@ -124,9 +125,9 @@ Offline:
 
 probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.
-The Huawei user ID is read from HUABRIDGE_USER_ID (environment, else the nearest .env, else the app's ~/.config/huabridge/account.json); it is only shown masked.
+The Huawei user ID is read from {HUABRIDGE_USER_ID} (environment, else the nearest .env, else the app's ~/.config/huabridge/account.json); it is only shown masked.
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
-diagnose reads only Bluetooth state the OS already has. HUABRIDGE_TRACE=1 prints a redacted wire trace.
+diagnose reads only Bluetooth state the OS already has. {HUABRIDGE_TRACE}=1 prints a redacted wire trace.
 diagnose --report also queries SDP and, with a verified credential, reads capabilities and product
 versions on one read-only session; it never binds. Its output is safe to paste into an issue.
 diagnose --evidence writes the privacy-safe evidence bundle for the stress/sleep/account gaps on one
@@ -165,7 +166,7 @@ mod tests {
             assert!(text.contains(command), "missing {command}");
         }
         assert!(text.contains("--sim <scenario>"));
-        assert!(text.contains("HUABRIDGE_TRACE=1"));
+        assert!(text.contains(&format!("{HUABRIDGE_TRACE}=1")));
     }
 
     #[test]

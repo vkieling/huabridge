@@ -30,7 +30,7 @@ pub const YOUTUBE_FILE: &str = "youtube.json";
 /// token or link.
 pub const SPOTIFY_FILE: &str = "spotify.json";
 /// Environment override, used by tests and by a developer who wants a throwaway store.
-pub const PROVIDERS_DIRECTORY_ENV: &str = "HUABRIDGE_PROVIDERS_DIR";
+pub const PROVIDERS_DIRECTORY_ENV: &str = huabridge_config::env::HUABRIDGE_PROVIDERS_DIR;
 
 /// Counter that keeps concurrent atomic writes from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -28,6 +28,7 @@ use clap::{Parser, Subcommand};
 
 use crate::backend::{Backend, ConnectSwitches, DEFAULT_TIMEOUT, load_replay, normalize_address};
 use crate::output::CliError;
+use huabridge_config::env::HUABRIDGE_USER_ID;
 use huabridge_sim::Scenario;
 use huabridge_sim::SimModel;
 use huabridge_sim::transport::SIM_ADDRESS;
@@ -365,9 +366,9 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
     match cli.command {
         Command::Account { action } => {
             if action != "status" {
-                return Err(CliError::usage(
-                    "account supports only status; set the ID in App settings or HUABRIDGE_USER_ID in .env",
-                ));
+                return Err(CliError::usage(format!(
+                    "account supports only status; set the ID in App settings or {HUABRIDGE_USER_ID} in .env"
+                )));
             }
             commands::account_status(options.json).map(|()| done)
         }

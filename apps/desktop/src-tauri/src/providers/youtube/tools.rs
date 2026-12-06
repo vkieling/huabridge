@@ -38,9 +38,9 @@ use std::time::{Duration, Instant, SystemTime};
 use super::types::{ToolInfo, YoutubeToolStatus};
 
 /// Override for the `yt-dlp` executable. When set, it is the only candidate.
-pub const YT_DLP_OVERRIDE_ENV: &str = "HUABRIDGE_YT_DLP_OVERRIDE";
+pub const YT_DLP_OVERRIDE_ENV: &str = huabridge_config::env::HUABRIDGE_YT_DLP_OVERRIDE;
 /// Override for the `ffmpeg` executable. When set, it is the only candidate.
-pub const FFMPEG_OVERRIDE_ENV: &str = "HUABRIDGE_FFMPEG_OVERRIDE";
+pub const FFMPEG_OVERRIDE_ENV: &str = huabridge_config::env::HUABRIDGE_FFMPEG_OVERRIDE;
 
 /// How long a version probe may take before the tool is reported as found with a problem.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);

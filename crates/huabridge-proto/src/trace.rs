@@ -9,7 +9,7 @@ use crate::policy::Direction;
 use crate::tlv::Tlv;
 
 /// Environment variable that enables the trace.
-pub const TRACE_ENV: &str = "HUABRIDGE_TRACE";
+pub const TRACE_ENV: &str = huabridge_config::env::HUABRIDGE_TRACE;
 
 /// One redacted trace line.
 #[derive(Debug, Clone, PartialEq, Eq)]

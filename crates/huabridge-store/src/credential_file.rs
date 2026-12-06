@@ -20,7 +20,7 @@ use thiserror::Error;
 
 /// Environment variable that overrides the credential file location.
 ///
-pub const CREDENTIALS_FILE_ENV: &str = "HUABRIDGE_CREDENTIALS_FILE";
+pub const CREDENTIALS_FILE_ENV: &str = huabridge_config::env::HUABRIDGE_CREDENTIALS_FILE;
 
 /// Counter that keeps concurrent atomic writes to one store from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -655,11 +655,11 @@ mod tests {
         let home = root.path();
         assert_eq!(
             resolve_path(None, Some(home)).expect("default path"),
-            home.join(".config/huabridge/credentials.json")
+            huabridge_config::config_directory(home).join("credentials.json")
         );
         assert_eq!(
             resolve_path(Some(OsStr::new("")), Some(home)).expect("empty override"),
-            home.join(".config/huabridge/credentials.json")
+            huabridge_config::config_directory(home).join("credentials.json")
         );
         assert_eq!(
             resolve_path(Some(OsStr::new("/tmp/credentials.json")), Some(home))
