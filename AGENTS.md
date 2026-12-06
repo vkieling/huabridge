@@ -2,18 +2,49 @@
 
 Desktop and CLI access to Huawei watches. The Watch Fit 4 is the only verified model; Gadgetbridge's
 Huawei implementation is the protocol reference, and the Fit 4 quirks in `docs/` bind equally.
-`CONTRIBUTING.md` is normative for humans.
+`CONTRIBUTING.md` is normative for humans. Area rules live in the `AGENTS.md` beside the code
+(`CLAUDE.md` links to the same file); read it before editing that area.
 
 ## Working loop
 
-- `scripts/check.sh` is the only gate; it never connects to a watch, and a change is done when it is
-  green. If rustup is not on PATH, prefix commands with
-  `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
+While working, run `scripts/check/changed.sh` (or the area script it names). Before pushing, run
+`scripts/check.sh`; a change is done when the full gate is green. Neither connects to a watch.
+
+- Use `scripts/cargo` for a direct `cargo` call: it fixes the rustup PATH itself.
 - Live commands run from `target/HuaBridge.app/Contents/MacOS/huabridge-cli`, after
   `scripts/build-cli-app.sh`: the bundle carries the Bluetooth usage description macOS requires,
   `cargo run` does not.
 - `~/.config/huabridge/credentials.json` (0600) is the only credential source; no command
   re-prompts.
+
+## Map
+
+| Path | Owns |
+|---|---|
+| `crates/huabridge-config` | `HUABRIDGE_*` names and storage directories; leaf, never depends on proto |
+| `crates/huabridge-proto` | sans-IO protocol: crc, frame, tlv, policy, trace, crypto, auth, codecs, parsers; no I/O or clock |
+| `crates/huabridge-devices` | model registry: transport, auth hint, quirks, support tier; no protocol logic |
+| `crates/huabridge-transport` | `Transport`/`Discovery` traits; the only async boundary to hardware |
+| `crates/huabridge-session` | connect → authenticate → capabilities → readers; never names a concrete transport |
+| `crates/huabridge-store` | SQLite store, JSON credential file and export; session never depends on it |
+| `crates/huabridge-sim` | independent virtual watch: auth peers, responders, dataset, engine; shares no client auth/codec |
+| `crates/huabridge-test-fixtures` | dev-only loader for `fixtures/*.json`; never a runtime dependency |
+| `apps/cli` | the `huabridge-cli` front end and its `--sim` mode; no protocol logic |
+| `apps/desktop/src-tauri` | Tauri commands and events over session and store; no protocol logic |
+| `apps/desktop/ui` | React screens over `DataSource`; display types only, no Rust structs |
+| `macos/` | Bluetooth Classic helper only; no protocol code |
+
+## Task → read → edit
+
+| Change | Read first | Edit |
+|---|---|---|
+| Data reader or `fetch` area | `docs/data/README.md`, "Areas", then the area's page | `huabridge-proto`, `huabridge-session` |
+| Music upload or Music screen | `docs/desktop-music.md`, "On watch management" and "Transfer queue" | `huabridge-session`, `apps/desktop/ui` |
+| Helper NDJSON | `docs/helper-protocol.md`, "Requests" | `macos/`, `huabridge-transport` |
+| A live run fails | `docs/debugging.md` | — |
+| Device registry row | `docs/devices/verification.md`, "8. When to flip the tier to `verified`" | `huabridge-devices` |
+| Simulator scenario | `docs/sim.md`, "Scenarios" | `huabridge-sim` |
+| New module or contract type | `docs/architecture.md`, "Protocol contracts" | — |
 
 ## Git workflow
 
@@ -52,16 +83,12 @@ name the failure it catches, do not add it.
 
 ## Layout and contracts
 
-- `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front: edit implementation files,
-  and agree in the issue or pull request before touching `lib.rs`, a `mod.rs`, a shared `Cargo.toml`
-  or a contract type.
 - New readers live in `huabridge-proto` (parsing) and `huabridge-session` (orchestration), shared by
   CLI, desktop and simulator.
-- `huabridge-config` alone names `HUABRIDGE_*` environment variables and storage directories; new
-  paths and switches use its `env` and path helpers, never a hardcoded name or `.config/huabridge`.
-- `huabridge-sim` never depends on `huabridge_proto::{auth, codec}`; it independently implements the
-  watch side.
-- Only dependencies already in the crate's `Cargo.toml`; `npm install` only in the desktop UI.
+- `huabridge-config` alone names `HUABRIDGE_*` variables and storage paths;
+  `scripts/check/repo.sh` rejects a literal elsewhere.
+- `huabridge-sim` implements the watch side independently; `scripts/check/repo.sh` rejects an
+  `auth`/`codec` import from `huabridge-proto`.
 - Watch-side changes go in Rust or the simulator; `macos/` keeps only the Bluetooth helper.
 
 ## Live watch rules
@@ -91,9 +118,13 @@ IDs. Read the account ID with `account status` (masked), never by printing `.env
 output keeps that shape. Never commit `samples/`, `.env`, PacketLogger captures or raw protocol
 dumps.
 
-## Documentation
+## Recipes
 
-`docs/README.md` indexes every document. Read `docs/architecture.md` before adding a module or
-contract type, `docs/data/README.md` before changing a reader or `fetch`, and
-`docs/helper-protocol.md` before touching the helper's NDJSON, `docs/debugging.md` when a live run
-fails, and `docs/devices/verification.md` before promoting a registry row to verified.
+- One crate's gates: `scripts/check/rust.sh huabridge-proto`
+- One test: `scripts/cargo test -p huabridge-proto crc16_matches_known_huawei_request_vector`
+- Simulator probe: `scripts/cargo run -q -p huabridge-cli -- --sim default --json probe`
+- Other simulator shapes: `--sim <scenario>` and `--sim-model <model>`; `docs/sim.md`, "Scenarios"
+  and "Models".
+- Redacted wire trace: put `HUABRIDGE_TRACE=1` in front of any command.
+- Regenerate bindings: `scripts/check/bindings.sh`
+- Live CLI bundle: `scripts/build-cli-app.sh`

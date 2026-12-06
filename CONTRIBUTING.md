@@ -38,8 +38,7 @@ Optional, only for the desktop music sources:
 - `spotdl` (`brew install pipx && pipx install spotdl`) for reading public Spotify playlists.
   The app never downloads or bundles these tools; it runs the user's own copies.
 
-`npm install` is allowed only in `apps/desktop/ui`. Do not add a dependency to another crate
-without agreeing on it in the issue or pull request first.
+`npm install` is allowed only in `apps/desktop/ui`.
 
 ## Live-watch safety rules
 
