@@ -58,7 +58,7 @@ export default function About() {
               <div>
                 <div className="settings-field-label">Version</div>
                 <div className="settings-field-hint">
-                  {info?.name ?? "HuaBridge"} desktop and the huabridge-fit CLI
+                  {info?.name ?? "HuaBridge"} desktop and the huabridge-cli CLI
                 </div>
               </div>
               <div className="settings-field-value">

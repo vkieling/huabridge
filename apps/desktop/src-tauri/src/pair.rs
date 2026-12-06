@@ -1,6 +1,6 @@
 //! Pairing from the desktop app.
 //!
-//! The app runs the same flow as `huabridge-fit pair --confirm-same-account-pair`: the caller must
+//! The app runs the same flow as `huabridge-cli pair --confirm-same-account-pair`: the caller must
 //! confirm the same-account pairing prompt, the on-watch warning is on the Connect screen before
 //! the button is enabled, and the session is opened with `SessionIntent::Pair(BindConsent::
 //! Confirmed)`. Pairing is disabled in demo mode; the simulator already carries a synthetic

@@ -1,6 +1,6 @@
 //! Diagnostic evidence collection over one read-only `files` connection.
 //!
-//! This is the orchestration behind `huabridge-fit diagnose --evidence <dir>`
+//! This is the orchestration behind `huabridge-cli diagnose --evidence <dir>`
 //! (`docs/evidence.md`). It answers three open questions without exporting health data:
 //!
 //! - the Fit 4 stress file reports format version 3584, which this build does not parse

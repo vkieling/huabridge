@@ -5,7 +5,7 @@
     reason = "test code asserts with unwrap/expect/panic"
 )]
 
-//! End-to-end tests for every `huabridge-fit` command against the virtual Watch Fit 4.
+//! End-to-end tests for every `huabridge-cli` command against the virtual Watch Fit 4.
 //!
 //! Nothing here touches Bluetooth: `--sim` starts an in-process simulator on a memory link. Each
 //! test uses its own temp HOME, credential file and working directory, so no real account,
@@ -952,7 +952,7 @@ fn fetch_exits_nonzero_when_the_watch_forgot_the_pairing() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("huabridge-fit pair --confirm-same-account-pair"),
+        stdout.contains("huabridge-cli pair --confirm-same-account-pair"),
         "{stdout}"
     );
 

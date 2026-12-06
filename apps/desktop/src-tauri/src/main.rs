@@ -6,5 +6,5 @@
 )]
 
 fn main() {
-    huabridge_desktop_lib::run();
+    huabridge_lib::run();
 }

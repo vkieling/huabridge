@@ -1,5 +1,5 @@
 [package]
-name = "huabridge-desktop"
+name = "huabridge"
 description = "Tauri desktop shell for Huawei watches"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ publish = false
 workspace = true
 
 [lib]
-name = "huabridge_desktop_lib"
+name = "huabridge_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

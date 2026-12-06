@@ -343,7 +343,7 @@ pub enum ConnectError {
     /// and the watch dropped this Mac's token (`docs/fit4-connection-flow.md`, credential
     /// lifecycle). The stored record is left untouched; `pair` backs it up and starts a first bind.
     #[error(
-        "The watch no longer accepts this computer's stored pairing (it was probably reset, or Huawei Health on your phone reconnected). Run `huabridge-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again."
+        "The watch no longer accepts this computer's stored pairing (it was probably reset, or Huawei Health on your phone reconnected). Run `huabridge-cli pair --confirm-same-account-pair`; it backs up the old record and pairs again."
     )]
     StoredCredentialRejected {
         /// Stage that rejected the credential.

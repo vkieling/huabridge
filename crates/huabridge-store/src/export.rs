@@ -126,7 +126,7 @@ pub fn workout_gpx(workout: &WorkoutSummary, points: &[GpsPoint]) -> Result<Stri
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str(concat!(
-        "<gpx version=\"1.1\" creator=\"huabridge-fit\"",
+        "<gpx version=\"1.1\" creator=\"huabridge-cli\"",
         " xmlns=\"http://www.topografix.com/GPX/1/1\"",
         " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
         " xsi:schemaLocation=\"http://www.topografix.com/GPX/1/1 ",
@@ -780,7 +780,7 @@ mod tests {
         let xml = workout_gpx(&summary(), &points()).expect("gpx");
         let expected = concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-            "<gpx version=\"1.1\" creator=\"huabridge-fit\"",
+            "<gpx version=\"1.1\" creator=\"huabridge-cli\"",
             " xmlns=\"http://www.topografix.com/GPX/1/1\"",
             " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
             " xsi:schemaLocation=\"http://www.topografix.com/GPX/1/1 ",

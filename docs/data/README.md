@@ -29,13 +29,13 @@ modules implement.
 
 ```sh
 # capability map only (no health data)
-huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+huabridge-cli fetch capabilities --device AA:BB:CC:DD:EE:FF --json
 
 # one area into samples/<timestamp>/
-huabridge-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+huabridge-cli fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 
 # everything, including raw files
-huabridge-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+huabridge-cli fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
 `fetch` uses the verified credential from `~/.config/huabridge/credentials.json` and never binds.
@@ -45,7 +45,7 @@ requires `pair` to have succeeded once. Live commands must run through the app b
 
 ```sh
 scripts/build-cli-app.sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch capabilities --device AA:BB:CC:DD:EE:FF
 ```
 
 On the wire `fetch` stays read-only: the only packets it originates are the replies the watch asks

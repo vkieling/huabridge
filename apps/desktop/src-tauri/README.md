@@ -8,8 +8,8 @@ temporary SQLite database and credential file, so every screen works without Blu
 ```sh
 # If rustup is not on PATH (e.g. Homebrew's rustup):
 # export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-cargo build -p huabridge-desktop
-cargo test -p huabridge-desktop
+cargo build -p huabridge
+cargo test -p huabridge
 (cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm run test)
 ```
 
@@ -36,7 +36,7 @@ open with 30 days of simulated data.
 To run only the backend without Bluetooth, use the example binding exporter:
 
 ```sh
-cargo run -p huabridge-desktop --example export-bindings
+cargo run -p huabridge --example export-bindings
 ```
 
 To screenshot the screens with sim data, build the bundle and launch it with demo mode on; the
@@ -46,7 +46,7 @@ sidecar and Bluetooth usage description are only needed for a real watch:
 apps/desktop/src-tauri/scripts/stage-helper.sh   # optional for demo; required for a live bundle
 (cd apps/desktop/ui && npm run build)
 (cd apps/desktop/src-tauri && ../ui/node_modules/.bin/tauri build --config tauri.bundle.conf.json --bundles app)
-HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge-desktop"
+HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge"
 ```
 
 The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail

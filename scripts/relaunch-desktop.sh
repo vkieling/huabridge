@@ -58,15 +58,15 @@ if [ "$build_only" -eq 1 ]; then
     exit 0
 fi
 
-if pgrep -x huabridge-desktop >/dev/null; then
+if pgrep -x huabridge >/dev/null; then
     osascript -e 'tell application id "io.github.vkieling.huabridge" to quit'
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        if ! pgrep -x huabridge-desktop >/dev/null; then
+        if ! pgrep -x huabridge >/dev/null; then
             break
         fi
         sleep 1
     done
-    if pgrep -x huabridge-desktop >/dev/null; then
+    if pgrep -x huabridge >/dev/null; then
         echo "The previous app is still running. Quit it normally, then open the new bundle." >&2
         exit 1
     fi

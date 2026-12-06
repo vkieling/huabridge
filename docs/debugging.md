@@ -2,12 +2,12 @@
 
 Work from the cheapest, least intrusive tool upward. Every example uses a placeholder address.
 Build the wrapper once with `scripts/build-cli-app.sh`; the Rust CLI is
-`target/HuaBridge.app/Contents/MacOS/huabridge-fit`.
+`target/HuaBridge.app/Contents/MacOS/huabridge-cli`.
 
 ## 1. `diagnose`: macOS state, and the paste-able report
 
 ```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF
 ```
 
 Reports only what macOS already holds for this process:
@@ -21,7 +21,7 @@ Reports only what macOS already holds for this process:
 ### `diagnose --report`: the paste-able verification summary
 
 ```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 Adds the registry row (id, support tier, family, `verified`, quirk source and inheritance,
@@ -45,7 +45,7 @@ Proves RFCOMM opens and the watch speaks the protocol. Add `--capture <new file>
 ## 3. `HUABRIDGE_TRACE=1`: redacted wire trace
 
 ```sh
-HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
+HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-cli pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
 ```
 
 One line per message on stderr: direction, `service/command`, payload length, and TLV `tag:length` pairs. For safe single bytes it also prints the value: HiChain framing, the negotiation auth type, and the HiChain request ID, which is a timestamp. For JSON-bearing tags it prints key names, `message`/`operationCode` numbers, and `+NUL` when the string was NUL-terminated. It never prints values. An encrypted IV that happens to start with `{` is shown as "json(INVALID…)"; that is cosmetic.
@@ -97,7 +97,7 @@ capability discovery, as the reference client does. With `HUABRIDGE_TRACE=1` loo
 
 ## Linux (unverified)
 
-There is no `.app` wrapper on Linux; build the CLI with `cargo build -p huabridge-fit` (or the
+There is no `.app` wrapper on Linux; build the CLI with `cargo build -p huabridge-cli` (or the
 release equivalent) and run it from the target directory. Live access needs a running `bluetoothd`
 and the D-Bus development headers at build time; [`linux.md`](linux.md) records the dependency and
 the verification still owed.
@@ -168,9 +168,9 @@ What to try:
 
 1. Turn off Bluetooth on the phone (or force-quit Huawei Health) and sync again. This is the one
    change the hypothesis predicts; if it works, the phone is competing for the link.
-2. `huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF` shows what macOS holds (`isConnected`,
+2. `huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF` shows what macOS holds (`isConnected`,
    `cachedServiceCount`); a link Huawei Health holds often shows as connected.
-3. `huabridge-fit probe --device AA:BB:CC:DD:EE:FF` proves RFCOMM opens and the watch answers at all.
+3. `huabridge-cli probe --device AA:BB:CC:DD:EE:FF` proves RFCOMM opens and the watch answers at all.
 4. If the area still times out with the phone's Bluetooth off, the link itself is the problem; the
    trace (`HUABRIDGE_TRACE=1`) shows whether `opening RFCOMM` was followed by anything.
 
@@ -179,7 +179,7 @@ What to try:
 Credentials are in a file, not Keychain:
 
 ```sh
-huabridge-fit credentials status --device AA:BB:CC:DD:EE:FF
+huabridge-cli credentials status --device AA:BB:CC:DD:EE:FF
 ```
 
 It prints the path and slot names only. `HUABRIDGE_CREDENTIALS_FILE`

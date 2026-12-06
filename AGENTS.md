@@ -9,7 +9,7 @@ Huawei implementation is the protocol reference, and the Fit 4 quirks in `docs/`
 - `scripts/check.sh` is the only gate; it never connects to a watch, and a change is done when it is
   green. If rustup is not on PATH, prefix commands with
   `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
-- Live commands run from `target/HuaBridge.app/Contents/MacOS/huabridge-fit`, after
+- Live commands run from `target/HuaBridge.app/Contents/MacOS/huabridge-cli`, after
   `scripts/build-cli-app.sh`: the bundle carries the Bluetooth usage description macOS requires,
   `cargo run` does not.
 - `~/.config/huabridge/credentials.json` (0600) is the only credential source; no command

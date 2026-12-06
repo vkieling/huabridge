@@ -1091,7 +1091,7 @@ mod tests {
     use std::fs;
 
     fn executable_in(directory: &Path) -> PathBuf {
-        directory.join("bin").join("huabridge-fit")
+        directory.join("bin").join("huabridge-cli")
     }
 
     #[test]
@@ -1137,13 +1137,13 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let macos = root.path().join("HuaBridge.app/Contents/MacOS");
         fs::create_dir_all(&macos).expect("create bundle");
-        let exe = macos.join("huabridge-fit");
+        let exe = macos.join("huabridge-cli");
         fs::write(&exe, b"#!/bin/sh\n").expect("write exe");
         let helper = macos.join(HELPER_BINARY);
         fs::write(&helper, b"#!/bin/sh\n").expect("write helper");
         // Remove the sibling candidate so the bundle lookup is what succeeds.
         fs::remove_file(&helper).expect("remove sibling");
-        let nested = macos.join("resources/bin/huabridge-fit");
+        let nested = macos.join("resources/bin/huabridge-cli");
         fs::create_dir_all(nested.parent().expect("nested parent")).expect("create nested");
         fs::write(&nested, b"#!/bin/sh\n").expect("write nested exe");
         let bundled = macos.join(HELPER_BINARY);

@@ -105,7 +105,7 @@ impl DemoWorkspace {
             .unwrap_or_default();
         let sequence = WORKSPACE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let directory = std::env::temp_dir().join(format!(
-            "huabridge-desktop-demo-{}-{stamp}-{sequence}",
+            "huabridge-demo-{}-{stamp}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&directory).map_err(|error| CommandError::Demo(error.to_string()))?;

@@ -272,7 +272,7 @@
           </div>
           <div data-reveal>
             <dt>Linux</dt>
-            <dd>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator (<code>--sim</code>). Live Bluetooth is not implemented yet.</dd>
+            <dd>The Rust workspace and <code>huabridge-cli</code> build and run against the simulator (<code>--sim</code>). Live Bluetooth is not implemented yet.</dd>
           </div>
         </dl>
       </div>
@@ -309,14 +309,14 @@
         </div>
         <div class="terminal" data-reveal>
           <div class="terminal-title">Try the CLI without a watch</div>
-          <pre><code><span class="prompt">$</span> cargo run -p huabridge-fit -- fetch all --sim default --json
+          <pre><code><span class="prompt">$</span> cargo run -p huabridge-cli -- fetch all --sim default --json
 
-<span class="prompt">$</span> cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
+<span class="prompt">$</span> cargo run -p huabridge-cli -- pair --sim first-bind --confirm-same-account-pair
 
-<span class="prompt">$</span> cargo run -p huabridge-fit -- devices
+<span class="prompt">$</span> cargo run -p huabridge-cli -- devices
 
 <span class="prompt">$</span> scripts/build-cli-app.sh
-<span class="prompt">$</span> target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></pre>
+<span class="prompt">$</span> target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-cli doctor</code></pre>
         </div>
       </div>
     </section>
@@ -389,7 +389,7 @@
               <pre><code>git clone https://github.com/<wbr>vkieling/<wbr>huabridge
 cd huabridge
 scripts/build-cli-app.sh
-target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></pre>
+target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-cli doctor</code></pre>
             </div>
             <div class="code-block">
               <div class="code-title">Desktop app</div>
@@ -433,7 +433,7 @@ target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-fit doctor</code></
           </details>
           <details>
             <summary>What about Linux?</summary>
-            <p>The Rust workspace and <code>huabridge-fit</code> build and run against the simulator on Linux; live Bluetooth is not implemented yet. The desktop app is macOS-only today.</p>
+            <p>The Rust workspace and <code>huabridge-cli</code> build and run against the simulator on Linux; live Bluetooth is not implemented yet. The desktop app is macOS-only today.</p>
           </details>
           <details>
             <summary>What license is it under?</summary>

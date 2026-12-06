@@ -22,7 +22,7 @@ usage description macOS requires:
 
 ```sh
 scripts/build-cli-app.sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
+target/HuaBridge.app/Contents/MacOS/huabridge-cli doctor
 ```
 
 ## Build the desktop app
@@ -34,7 +34,7 @@ scripts/relaunch-desktop.sh --build-only
 The desktop app is also available through Cargo and the UI's own scripts:
 
 ```sh
-cargo build -p huabridge-desktop
+cargo build -p huabridge
 (cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm test)
 ```
 

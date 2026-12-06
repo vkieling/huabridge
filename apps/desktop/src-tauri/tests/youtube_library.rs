@@ -18,17 +18,17 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use huabridge_desktop_lib::demo::DEMO_ACCOUNT;
-use huabridge_desktop_lib::dto::{MusicLibrary, MusicUploadResult, SyncRequest, SyncTrigger};
-use huabridge_desktop_lib::opener::{OpenerUpload, WatchOpener};
-use huabridge_desktop_lib::persist::persist_report;
-use huabridge_desktop_lib::providers::store::ProviderStore;
-use huabridge_desktop_lib::providers::youtube::library::{LibraryPaths, manifest, upload};
-use huabridge_desktop_lib::providers::youtube::{LibraryTrack, Youtube, YoutubeSourceKind};
-use huabridge_desktop_lib::queries;
-use huabridge_desktop_lib::state::AppState;
-use huabridge_desktop_lib::sync::{SyncObserver, start_sync};
 use huabridge_devices::DeviceProfile;
+use huabridge_lib::demo::DEMO_ACCOUNT;
+use huabridge_lib::dto::{MusicLibrary, MusicUploadResult, SyncRequest, SyncTrigger};
+use huabridge_lib::opener::{OpenerUpload, WatchOpener};
+use huabridge_lib::persist::persist_report;
+use huabridge_lib::providers::store::ProviderStore;
+use huabridge_lib::providers::youtube::library::{LibraryPaths, manifest, upload};
+use huabridge_lib::providers::youtube::{LibraryTrack, Youtube, YoutubeSourceKind};
+use huabridge_lib::queries;
+use huabridge_lib::state::AppState;
+use huabridge_lib::sync::{SyncObserver, start_sync};
 use huabridge_proto::policy::{Area, Intent};
 use huabridge_session::account::Account;
 use huabridge_session::clock::SystemClock;
@@ -52,9 +52,9 @@ const TRACK_ID: &str = "synthetic01";
 struct Quiet;
 
 impl SyncObserver for Quiet {
-    fn sync_progress(&self, _progress: &huabridge_desktop_lib::dto::SyncProgress) {}
-    fn connection(&self, _snapshot: &huabridge_desktop_lib::dto::ConnectionSnapshot) {}
-    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
+    fn sync_progress(&self, _progress: &huabridge_lib::dto::SyncProgress) {}
+    fn connection(&self, _snapshot: &huabridge_lib::dto::ConnectionSnapshot) {}
+    fn trace(&self, _event: &huabridge_lib::dto::TraceEvent) {}
 }
 
 /// The service the command builds from the demo workspace's data directory.

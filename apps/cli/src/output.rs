@@ -101,20 +101,20 @@ pub fn usage() -> String {
 HuaBridge — an unofficial desktop and CLI companion for Huawei watches
 
 Usage:
-  huabridge-fit account status [--json]
-  huabridge-fit credentials status [--device address] [--json]
-  huabridge-fit diagnose --device <address> [--report] [--json]
-  huabridge-fit diagnose --device <address> --evidence <dir> [--keep-raw] [--since date] [--until date] [--json]
-  huabridge-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
+  huabridge-cli account status [--json]
+  huabridge-cli credentials status [--device address] [--json]
+  huabridge-cli diagnose --device <address> [--report] [--json]
+  huabridge-cli diagnose --device <address> --evidence <dir> [--keep-raw] [--since date] [--until date] [--json]
+  huabridge-cli fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
          areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
-  huabridge-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
-  huabridge-fit doctor
-  huabridge-fit devices [--json]
-  huabridge-fit scan [--timeout seconds] [--json]
-  huabridge-fit services --device <address> [--timeout seconds] [--json]
-  huabridge-fit probe --device <address> [--timeout seconds] [--capture path] [--json]
-  huabridge-fit music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
-  huabridge-fit music delete --device <address> --track-id <id> [--track-id <id>] [--playlist-id <id>] [--yes] [--json]
+  huabridge-cli pair --device <address> --confirm-same-account-pair [--timeout seconds]
+  huabridge-cli doctor
+  huabridge-cli devices [--json]
+  huabridge-cli scan [--timeout seconds] [--json]
+  huabridge-cli services --device <address> [--timeout seconds] [--json]
+  huabridge-cli probe --device <address> [--timeout seconds] [--capture path] [--json]
+  huabridge-cli music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
+  huabridge-cli music delete --device <address> --track-id <id> [--track-id <id>] [--playlist-id <id>] [--yes] [--json]
 
 Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)

@@ -1,7 +1,7 @@
 //! Tauri build script.
 //!
 //! Besides generating the Tauri context, it makes sure `../ui/dist` exists so
-//! `cargo build -p huabridge-desktop` works in a clean checkout where the UI has not been built
+//! `cargo build -p huabridge` works in a clean checkout where the UI has not been built
 //! yet. `npm run build` replaces the placeholder with the real bundle.
 
 use std::fs;

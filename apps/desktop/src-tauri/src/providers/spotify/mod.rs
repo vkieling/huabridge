@@ -817,7 +817,7 @@ fn trace_download(items: &[types::SpotifyDownloadItem], started: Instant) {
         .map(|track: &LibraryTrack| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huabridge_desktop_lib::providers",
+        target: "huabridge_lib::providers",
         ok,
         failed = items.len() - ok,
         bytes,

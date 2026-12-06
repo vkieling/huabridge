@@ -23,7 +23,7 @@ crates/
   huabridge-sim/           virtual Fit 4: auth peers, area responders, dataset, engine
   huabridge-test-fixtures/ dev-only loader for fixtures/*.json
 apps/
-  cli/                     `huabridge-fit` command-line front end, plus `--sim`
+  cli/                     `huabridge-cli` command-line front end, plus `--sim`
   desktop/src-tauri/       Tauri 2 commands and events over session + store
   desktop/ui/              React + TypeScript + Vite + Tailwind
 macos/                     macOS Bluetooth helper: HuaBridgeMacBT (IOBluetooth transport) and

@@ -77,7 +77,7 @@ pub fn write_bundle(
         write_file(
             &raw.join(RAW_MARKER_FILE),
             b"PRIVATE HEALTH DATA - NEVER COMMIT OR SHARE.\n\
-              These are verbatim watch files downloaded by huabridge-fit diagnose --evidence\n\
+              These are verbatim watch files downloaded by huabridge-cli diagnose --evidence\n\
               --keep-raw. Delete this directory after the evidence bundle has been reviewed.\n\
               The evidence.json and summary.txt beside it are the shareable, redacted artifacts.\n",
         )?;

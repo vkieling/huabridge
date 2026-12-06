@@ -1,5 +1,5 @@
 [package]
-name = "huabridge-fit"
+name = "huabridge-cli"
 description = "Command-line interface for Huawei watches"
 version.workspace = true
 edition.workspace = true
@@ -8,13 +8,13 @@ repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 publish = false
-default-run = "huabridge-fit"
+default-run = "huabridge-cli"
 
 [lints]
 workspace = true
 
 [[bin]]
-name = "huabridge-fit"
+name = "huabridge-cli"
 path = "src/main.rs"
 
 [dependencies]

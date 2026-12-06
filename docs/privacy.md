@@ -27,7 +27,7 @@ The Huawei account ID, watch credentials and the remembered watch live in `~/.co
 data tree (SQLite store, raw files, downloads and the music library) lives under the platform data
 directory. Nothing in that local tree is uploaded.
 
-Read the account ID with `huabridge-fit account status`; it prints a masked value. Never print or
+Read the account ID with `huabridge-cli account status`; it prints a masked value. Never print or
 commit `credentials.json` or `account.json`.
 
 ## Connect at launch

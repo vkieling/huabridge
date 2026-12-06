@@ -23,7 +23,7 @@ Bluetooth usage description macOS requires):
 ```sh
 scripts/build-cli-app.sh
 
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose \
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose \
   --device AA:BB:CC:DD:EE:FF \
   --evidence "$HOME/Library/Application Support/huabridge/evidence-$(date +%Y%m%d-%H%M%S)" \
   --keep-raw

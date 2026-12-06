@@ -14,13 +14,13 @@
 #
 # Products, both under dist/ at the repository root:
 #   dist/HuaBridge_<version>_amd64.AppImage
-#   dist/huabridge-fit_<version>_linux-x86_64.zip
-# The zip holds huabridge-fit_<version>_linux-x86_64/{huabridge-fit, LICENSE, NOTICE.md,
+#   dist/huabridge-cli_<version>_linux-x86_64.zip
+# The zip holds huabridge-cli_<version>_linux-x86_64/{huabridge-cli, LICENSE, NOTICE.md,
 # THIRD_PARTY_NOTICES.md, LICENSES/} and keeps the binary's executable bit.
 #
 # Linux releases are x86_64 only. Local packaging on another architecture is allowed for testing
 # with HUABRIDGE_PACKAGE_ANY_ARCH=1; the files then carry the real architecture
-# (HuaBridge_<version>_aarch64.AppImage, huabridge-fit_<version>_linux-aarch64.zip) and must not be
+# (HuaBridge_<version>_aarch64.AppImage, huabridge-cli_<version>_linux-aarch64.zip) and must not be
 # published. Containers without FUSE need nothing extra: the script sets APPIMAGE_EXTRACT_AND_RUN
 # unless the caller already did.
 set -eu
@@ -125,8 +125,8 @@ if [ ! -f "$APPIMAGE" ]; then
     exit 1
 fi
 
-step "cargo build --release -p huabridge-fit"
-cargo build --release -p huabridge-fit --locked
+step "cargo build --release -p huabridge-cli"
+cargo build --release -p huabridge-cli --locked
 
 mkdir -p "$DIST"
 APPIMAGE_NAME=${APPIMAGE##*/}
@@ -135,12 +135,12 @@ chmod 755 "$DIST/$APPIMAGE_NAME"
 
 # Stage the CLI payload under its archive directory, then zip it from there so the members are
 # prefixed with that directory and keep their modes.
-ARCHIVE_NAME="huabridge-fit_${VERSION}_linux-${RUST_ARCH}"
+ARCHIVE_NAME="huabridge-cli_${VERSION}_linux-${RUST_ARCH}"
 STAGE="$TARGET/package/linux-cli"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/$ARCHIVE_NAME"
-cp "$TARGET/release/huabridge-fit" "$STAGE/$ARCHIVE_NAME/huabridge-fit"
-chmod 755 "$STAGE/$ARCHIVE_NAME/huabridge-fit"
+cp "$TARGET/release/huabridge-cli" "$STAGE/$ARCHIVE_NAME/huabridge-cli"
+chmod 755 "$STAGE/$ARCHIVE_NAME/huabridge-cli"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE.md" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/$ARCHIVE_NAME/"
 cp -R "$ROOT/LICENSES" "$STAGE/$ARCHIVE_NAME/LICENSES"
 

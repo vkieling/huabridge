@@ -18,7 +18,7 @@
 ## Bindings and contracts
 
 - [ ] If a `#[tauri::command]`, DTO or event changed, `apps/desktop/ui/src/bindings.ts` was regenerated with
-      `cargo run -p huabridge-desktop --example export-bindings`.
+      `cargo run -p huabridge --example export-bindings`.
 - [ ] If a data area, contract type or device row changed, the matching `docs/` page was updated.
 - [ ] No shared `Cargo.toml`, `lib.rs`/`mod.rs` module list or contract type was edited without agreement.
 
