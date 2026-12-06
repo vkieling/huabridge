@@ -25,33 +25,30 @@ fn stdout_of(home: &TempHome, args: &[&str]) -> String {
 }
 
 #[test]
-fn version_names_the_license_the_source_and_no_affiliation() {
-    let home = TempHome::new("about-version");
-    let text = stdout_of(&home, &["--version"]);
+fn version_and_help_name_the_license_the_source_and_no_affiliation() {
+    let version_home = TempHome::new("about-version");
+    let version = stdout_of(&version_home, &["--version"]);
 
-    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-    assert!(text.contains("License: AGPL-3.0-or-later"), "{text}");
+    assert!(version.contains(env!("CARGO_PKG_VERSION")), "{version}");
+    assert!(version.contains("License: AGPL-3.0-or-later"), "{version}");
     assert!(
-        text.contains(
+        version.contains(
             "Unofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts."
         ),
-        "{text}"
+        "{version}"
     );
     assert!(
-        text.contains("Source code: https://github.com/vkieling/huabridge"),
-        "{text}"
+        version.contains("Source code: https://github.com/vkieling/huabridge"),
+        "{version}"
     );
-}
 
-#[test]
-fn help_names_the_license_the_source_and_no_affiliation() {
-    let home = TempHome::new("about-help");
-    let text = stdout_of(&home, &["--help"]);
+    let help_home = TempHome::new("about-help");
+    let help = stdout_of(&help_home, &["--help"]);
 
-    assert!(text.contains("License: AGPL-3.0-or-later"), "{text}");
-    assert!(text.contains("not affiliated with Huawei"), "{text}");
+    assert!(help.contains("License: AGPL-3.0-or-later"), "{help}");
+    assert!(help.contains("not affiliated with Huawei"), "{help}");
     assert!(
-        text.contains("Source code: https://github.com/vkieling/huabridge"),
-        "{text}"
+        help.contains("Source code: https://github.com/vkieling/huabridge"),
+        "{help}"
     );
 }

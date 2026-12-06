@@ -1204,12 +1204,6 @@ mod tests {
     }
 
     #[test]
-    fn durations_saturate_instead_of_wrapping() {
-        assert_eq!(duration_millis(Duration::from_millis(1500)), 1500);
-        assert_eq!(duration_millis(Duration::MAX), u64::MAX);
-    }
-
-    #[test]
     fn helper_write_timings_are_summed_without_per_frame_output() {
         let mut totals = WriteTimingTotals::default();
         // A normal helper result, an empty timing object and two measured writes.

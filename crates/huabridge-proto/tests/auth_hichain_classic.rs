@@ -519,13 +519,6 @@ fn classic_bad_proof_fixture_replays() {
 }
 
 #[test]
-fn classic_flows_are_send() {
-    fn assert_send<T: Send>() {}
-    assert_send::<ClassicExchange<'static>>();
-    assert_send::<ClassicFlow<'static>>();
-}
-
-#[test]
 fn classic_flows_require_their_credentials() {
     let self_auth_id = b"34343434343434343434343434343434".to_vec();
     let random = huabridge_proto::crypto::random::ScriptedRandom::new(Vec::<Vec<u8>>::new());

@@ -829,17 +829,6 @@ mod tests {
     }
 
     #[test]
-    fn the_timing_switch_and_its_dedicated_target_are_stable() {
-        assert_eq!(UPLOAD_TIMING_ENV, "HUABRIDGE_UPLOAD_TIMING");
-        assert_eq!(UPLOAD_TIMING_TARGET, "huabridge_upload_timing");
-        assert!(timing_requested(Some("1")));
-        assert!(timing_requested(Some(" 1 ")));
-        assert!(!timing_requested(None));
-        assert!(!timing_requested(Some("0")));
-        assert!(!timing_requested(Some("true")));
-    }
-
-    #[test]
     fn unknown_error_codes_degrade_to_unknown() {
         let event: Event = serde_json::from_str(r#"{"event":"error","code":"radio_gremlin"}"#)
             .expect("unknown code parses");

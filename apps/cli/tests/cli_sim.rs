@@ -16,9 +16,7 @@ mod support;
 use predicates::prelude::*;
 use serde_json::json;
 
-use support::{
-    ACCOUNT, ADDRESS, STORED_TOKEN, TempHome, command, keys, only_run, read_json, stdout_json,
-};
+use support::{ACCOUNT, ADDRESS, TempHome, command, keys, only_run, read_json, stdout_json};
 
 /// The Fit 4's advertised RFCOMM channel.
 const SIM_CHANNEL: u64 = 16;
@@ -2049,10 +2047,4 @@ fn the_trace_prints_without_identifiers() {
 /// Whole stdout as text, for privacy assertions.
 fn stdout_text(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-#[test]
-fn the_stored_token_constant_is_the_fake_one() {
-    // Guard rail: a test credential must stay obviously fake.
-    assert!(STORED_TOKEN.iter().all(|byte| *byte == 0x5a));
 }

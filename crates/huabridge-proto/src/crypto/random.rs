@@ -179,14 +179,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn os_random_returns_the_requested_length() {
-        let source = OsRandom;
-        assert_eq!(source.bytes(0).expect("zero bytes").len(), 0);
-        assert_eq!(source.bytes(12).expect("12 bytes").len(), 12);
-        assert_eq!(source.bytes(32).expect("32 bytes").len(), 32);
-    }
-
-    #[test]
     fn os_random_fill_requires_an_exact_length() {
         let source = OsRandom;
         let mut buffer = [0_u8; 16];

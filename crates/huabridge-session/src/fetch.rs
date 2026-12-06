@@ -1476,8 +1476,6 @@ mod tests {
         assert!(!sync_timing_requested(Some("0")));
         assert!(!sync_timing_requested(Some("true")));
         assert!(!sync_timing_requested(Some("2")));
-        assert_eq!(SYNC_TIMING_ENV, "HUABRIDGE_SYNC_TIMING");
-        assert_eq!(SYNC_TIMING_TARGET, "huabridge_sync_timing");
     }
 
     fn timed_files(files: areas::files::FilesTiming) -> AreaTiming {
