@@ -39,7 +39,7 @@ function renderDialog({
   error = null as string | null,
   operation = "delete" as const,
   experimental = false,
-  modelName = "HUAWEI WATCH FIT 4",
+  modelName = "Huawei Watch Fit 4",
   onOpenChange = vi.fn<(open: boolean) => void>(),
   onConfirm = vi.fn<() => void>(),
 } = {}) {

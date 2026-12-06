@@ -2345,7 +2345,7 @@ const CONNECTION: ConnectionSnapshot = {
   },
   model: {
     id: "watch-fit-4",
-    displayName: "HUAWEI WATCH FIT 4",
+    displayName: "Huawei Watch Fit 4",
     verified: true,
     support: "verified",
     family: "harmonyFit",
@@ -2390,7 +2390,7 @@ let demoModel = demoFromUrl ?? "watch-fit-4";
 const FIT_FAMILY_MODELS = {
   fit3: {
     id: "huawei-watch-fit-3",
-    displayName: "HUAWEI WATCH FIT 3",
+    displayName: "Huawei Watch Fit 3",
     productModel: "Watch Fit 3 SIM",
     firmware: "SIM-1.0.0.3",
     hardware: "SIM-HW-FIT3",
@@ -2400,7 +2400,7 @@ const FIT_FAMILY_MODELS = {
   },
   fit4pro: {
     id: "huawei-watch-fit-4-pro",
-    displayName: "HUAWEI WATCH FIT 4 Pro",
+    displayName: "Huawei Watch Fit 4 Pro",
     productModel: "Watch Fit 4 Pro SIM",
     firmware: "SIM-1.0.0.4",
     hardware: "SIM-HW-FIT4P",
@@ -2410,7 +2410,7 @@ const FIT_FAMILY_MODELS = {
   },
   fit5: {
     id: "huawei-watch-fit-5",
-    displayName: "HUAWEI WATCH FIT 5",
+    displayName: "Huawei Watch Fit 5",
     productModel: "Watch Fit 5 SIM",
     firmware: "SIM-1.0.0.5",
     hardware: "SIM-HW-FIT5",
@@ -2420,7 +2420,7 @@ const FIT_FAMILY_MODELS = {
   },
   fit5pro: {
     id: "huawei-watch-fit-5-pro",
-    displayName: "HUAWEI WATCH FIT 5 Pro",
+    displayName: "Huawei Watch Fit 5 Pro",
     productModel: "Watch Fit 5 Pro SIM",
     firmware: "SIM-1.0.0.6",
     hardware: "SIM-HW-FIT5P",

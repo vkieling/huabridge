@@ -38,27 +38,27 @@ export interface WatchArtwork {
 export const WATCH_ARTWORK: Record<WatchModelKey, WatchArtwork> = {
   "watch-fit-3": {
     key: "watch-fit-3",
-    label: "Illustration of a HUAWEI WATCH FIT 3",
+    label: "Illustration of a Huawei Watch Fit 3",
     illustrated: true,
   },
   "watch-fit-4": {
     key: "watch-fit-4",
-    label: "Illustration of a HUAWEI WATCH FIT 4",
+    label: "Illustration of a Huawei Watch Fit 4",
     illustrated: true,
   },
   "watch-fit-4-pro": {
     key: "watch-fit-4-pro",
-    label: "Illustration of a HUAWEI WATCH FIT 4 Pro",
+    label: "Illustration of a Huawei Watch Fit 4 Pro",
     illustrated: true,
   },
   "watch-fit-5": {
     key: "watch-fit-5",
-    label: "Illustration of a HUAWEI WATCH FIT 5",
+    label: "Illustration of a Huawei Watch Fit 5",
     illustrated: true,
   },
   "watch-fit-5-pro": {
     key: "watch-fit-5-pro",
-    label: "Illustration of a HUAWEI WATCH FIT 5 Pro",
+    label: "Illustration of a Huawei Watch Fit 5 Pro",
     illustrated: true,
   },
   "fit-family": {
@@ -76,9 +76,9 @@ export const WATCH_ARTWORK: Record<WatchModelKey, WatchArtwork> = {
 /**
  * The friendly product name for each illustrated model.
  *
- * The registry and the watch's own product info spell the model in capitals
- * (`HUAWEI WATCH FIT 4`); the shell's subtitle reads better as the product name. The family and
- * generic marks have no row here: those fall back to the name the snapshot carries.
+ * The registry and the watch's own product info carry a full model name
+ * (`Huawei Watch Fit 4`); the shell's subtitle reads better as the short product name. The family
+ * and generic marks have no row here: those fall back to the name the snapshot carries.
  */
 const MODEL_NAMES: Partial<Record<WatchModelKey, string>> = {
   "watch-fit-3": "Watch Fit 3",
@@ -115,7 +115,7 @@ function normalized(name: string | null | undefined): string {
  * The catalog key for a recognized model name.
  *
  * A name is matched against the displayed identities this build can receive: the advertised
- * Bluetooth name (`HUAWEI WATCH FIT 3-EXAMPLE`), the registry label (`HUAWEI WATCH FIT 4`), the
+ * Bluetooth name (`HUAWEI WATCH FIT 3-EXAMPLE`), the registry label (`Huawei Watch Fit 4`), the
  * demo name (`SIM Fit 4 (demo)`) and the documented product model alias (`SYA-B19`, the Fit 4).
  * A Fit family name without its own entry keeps the family outline; every other watch keeps the
  * generic mark.

@@ -1,6 +1,6 @@
 # Watch Fit 4 connection flow
 
-Observed on a HUAWEI WATCH FIT 4 from macOS in November 2026, with the exchange sequence of the reference client's Bluetooth-Classic Huawei path as the cross-check.
+Observed on a Huawei Watch Fit 4 from macOS in November 2026, with the exchange sequence of the reference client's Bluetooth-Classic Huawei path as the cross-check.
 
 ## Transport
 

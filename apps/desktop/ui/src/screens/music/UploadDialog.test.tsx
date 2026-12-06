@@ -64,7 +64,7 @@ function renderDialog({
   demoOn = false,
   syncBusy = false,
   experimental = false,
-  modelName = "HUAWEI WATCH FIT 4",
+  modelName = "Huawei Watch Fit 4",
   blockedReason = null,
   onOpenChange = vi.fn<(open: boolean) => void>(),
   onConfirm = vi.fn<() => void>(),

@@ -338,7 +338,7 @@ export default function AppShell() {
   useEffect(() => {
     setMusicUploadRate(model?.uploadRateBytesPerSecond ?? null);
   }, [model?.uploadRateBytesPerSecond]);
-  // The registry spells models in capitals; the brand subtitle reads the friendly product name
+  // The registry carries the full model name; the brand subtitle reads the friendly product name
   // and falls back to whatever name the snapshot carries for an unknown model.
   const brandScope = watchFriendlyName(link);
   // The device/store scope is part of every watch-data query key that opts in. A different watch

@@ -226,7 +226,7 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
     let registry = Registry::new();
     let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
     assert_eq!(fit4.profile.id, "watch-fit-4");
-    assert_eq!(fit4.profile.display_name, "HUAWEI WATCH FIT 4");
+    assert_eq!(fit4.profile.display_name, "Huawei Watch Fit 4");
     assert_eq!(fit4.profile.family, ModelFamily::HarmonyFit);
     assert_eq!(fit4.profile.transport, TransportKind::Classic);
     assert_eq!(fit4.profile.auth_hint, AuthHint::HiChainClassic);

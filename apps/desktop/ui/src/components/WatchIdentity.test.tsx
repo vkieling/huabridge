@@ -58,7 +58,7 @@ describe("WatchIdentity", () => {
     expect(markup).toContain("HUAWEI WATCH FIT 4-EXAMPLE");
     expect(markup).toContain('data-model="watch-fit-4"');
     expect(markup).toContain('data-illustration="watch-fit-4"');
-    expect(markup).toContain("Illustration of a HUAWEI WATCH FIT 4");
+    expect(markup).toContain("Illustration of a Huawei Watch Fit 4");
     expect(markup).toContain("Paired · idle");
     expect(markup).toContain("synced");
     // The saved sync is already in the link line; no second line repeats it.

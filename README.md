@@ -101,7 +101,7 @@ cargo run -p huabridge-cli -- fetch all --sim default --json
 
 | Watch tier | Models | Reads | Writes |
 |---|---|---|---|
-| **Verified** | HUAWEI WATCH FIT 4 | Yes | Yes |
+| **Verified** | Huawei Watch Fit 4 | Yes | Yes |
 | **Experimental** | Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro | Yes | With `--experimental-ok`, or the desktop warning |
 | **Unverified** | Everything else in the registry | Yes | Refused |
 

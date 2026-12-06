@@ -269,7 +269,7 @@ impl DeviceProfile {
     pub fn watch_fit_4() -> DeviceProfile {
         DeviceProfile {
             id: "watch-fit-4".to_owned(),
-            display_name: "HUAWEI WATCH FIT 4".to_owned(),
+            display_name: "Huawei Watch Fit 4".to_owned(),
             name_patterns: vec!["huawei watch fit 4-".to_owned()],
             family: ModelFamily::HarmonyFit,
             transport: TransportKind::Classic,

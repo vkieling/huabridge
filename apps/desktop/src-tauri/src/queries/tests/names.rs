@@ -35,25 +35,25 @@ fn a_product_model_resolves_to_its_registry_label_instead_of_an_address() {
     // The device document's `deviceName` is the product model; it must not become the name.
     assert_eq!(
         device_name(None, Some("SYA-B19"), Some("SYA-B19"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     assert_eq!(
         device_name(None, None, Some("SYA-B19"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     // The registry's own display name and id are safe model labels too.
     assert_eq!(
         device_name(None, None, Some("HUAWEI WATCH FIT 4"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     assert_eq!(
         device_name(None, None, Some("huawei-watch-fit-3"), DEVICE),
         "Huawei Watch Fit 3"
     );
-    assert_eq!(model_name("SYA-B19"), "HUAWEI WATCH FIT 4");
+    assert_eq!(model_name("SYA-B19"), "Huawei Watch Fit 4");
     assert_eq!(
         model_name("HUAWEI WATCH FIT 4-EXAMPLE"),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     assert_eq!(model_name("AA:BB:CC:xx:xx:xx"), "Unknown");
 }
@@ -103,15 +103,15 @@ fn raw_and_masked_addresses_are_never_names() {
     // Both legacy address-like names fall through to the recognized model label.
     assert_eq!(
         device_name(None, Some("AA:BB:CC:DD:EE:FF"), Some("SYA-B19"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     assert_eq!(
         device_name(None, Some("AA:BB:CC:xx:xx:xx"), Some("SYA-B19"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
     assert_eq!(
         device_name(Some("FF:FF:FF:xx:xx:xx"), None, Some("SYA-B19"), DEVICE),
-        "HUAWEI WATCH FIT 4"
+        "Huawei Watch Fit 4"
     );
 }
 

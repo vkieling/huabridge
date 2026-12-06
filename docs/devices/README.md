@@ -167,7 +167,7 @@ Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract 
 
 | Model | id | Transport | SDP | Source file | Status |
 |---|---|---|---|---|---|
-| HUAWEI WATCH FIT 4 | `watch-fit-4` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
+| Huawei Watch Fit 4 | `watch-fit-4` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
 | Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |
 | Huawei Watch 3 (Pro) | `huawei-watch-3` | Classic | Huawei | `devices/huawei/huaweiwatch3/HuaweiWatch3Coordinator.java` | untested |
 | Huawei Watch 4 (Pro) | `huawei-watch-4` | Classic | Huawei | `devices/huawei/huaweiwatch4pro/HuaweiWatch4ProCoordinator.java` | untested |

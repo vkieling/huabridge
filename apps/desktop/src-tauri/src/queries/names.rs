@@ -175,7 +175,7 @@ pub fn is_address_like(value: &str) -> bool {
 ///
 /// The model inputs the store and the pairing flow hold are not always advertised names:
 ///
-/// - a pair records the profile's display name (`HUAWEI WATCH FIT 4`);
+/// - a pair records the profile's display name (`Huawei Watch Fit 4`);
 /// - the device document records the hardware product model (`SYA-B19`);
 /// - the registry id itself is a valid stored value (`watch-fit-4`).
 ///
