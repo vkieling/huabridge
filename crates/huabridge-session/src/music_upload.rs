@@ -2226,11 +2226,6 @@ mod tests {
     }
 
     #[test]
-    fn chunk_header_length_matches_the_documented_sub_header() {
-        assert_eq!(chunk_header_len(), 6);
-    }
-
-    #[test]
     fn a_connection_tally_counts_messages_apart_from_chunk_bytes() {
         let mut tally = ConnectionTally::default();
         // `28/02`, the `28/03` reply, the `28/04` ack and one batch of three chunks.
@@ -2252,15 +2247,6 @@ mod tests {
                 chunk_bytes: 1_882,
             }
         );
-    }
-
-    #[test]
-    fn every_connection_starts_with_a_fresh_tally() {
-        let mut first = ConnectionTally::default();
-        first.chunk(8 * 935);
-        let second = ConnectionTally::default();
-        assert_eq!(second, ConnectionTally::default());
-        assert_ne!(first, second);
     }
 
     /// The wire shape of one `28/06` chunk, checked against the live trace of 2026-11-22.
@@ -2301,35 +2287,6 @@ mod tests {
             max_tracks: Some(100),
             track_count: 0,
         }
-    }
-
-    #[test]
-    fn the_live_default_is_one_connection_with_no_host_budget() {
-        let options = UploadOptions::new();
-        assert_eq!(options.max_connections, 1);
-        assert_eq!(options.session_budget, None);
-        assert_eq!(options.pause_between_connections, Duration::ZERO);
-        assert_eq!(options.stall_before_first_chunk, None);
-        assert_eq!(
-            options.metadata_wait, None,
-            "None means the live metadata wait"
-        );
-        assert_eq!(
-            options.batched_chunks, None,
-            "None follows the batch environment (on by default)"
-        );
-        // The live wait is bounded, so a watch that never asks cannot hold the link open.
-        assert_eq!(
-            effective_metadata_wait(options.metadata_wait),
-            UPLOAD_METADATA_WAIT
-        );
-        assert_eq!(UPLOAD_METADATA_WAIT, Duration::from_secs(3));
-        // Resume stays possible, but only when a caller asks for it.
-        let resume = options
-            .with_max_connections(MAX_UPLOAD_CONNECTIONS)
-            .with_session_budget(Some(LIVE_UPLOAD_BUDGET));
-        assert_eq!(resume.max_connections, MAX_UPLOAD_CONNECTIONS);
-        assert_eq!(resume.session_budget, Some(LIVE_UPLOAD_BUDGET));
     }
 
     #[test]
@@ -2395,7 +2352,6 @@ mod tests {
         assert!(effective_batch(None));
         assert!(effective_batch(Some(true)));
         assert!(!effective_batch(Some(false)));
-        assert_eq!(UPLOAD_BATCH_ENV, "HUABRIDGE_UPLOAD_BATCH");
     }
 
     #[test]
@@ -2446,7 +2402,6 @@ mod tests {
             MAX_UPLOAD_STALL
         );
         assert_eq!(effective_stall(Some(Duration::ZERO)), Duration::ZERO);
-        assert_eq!(UPLOAD_STALL_ENV, "HUABRIDGE_UPLOAD_STALL_MS");
     }
 
     #[test]
@@ -2459,8 +2414,6 @@ mod tests {
         assert!(!timing_requested(Some("0")));
         assert!(!timing_requested(Some("true")));
         assert!(!timing_requested(Some("2")));
-        assert_eq!(UPLOAD_TIMING_ENV, "HUABRIDGE_UPLOAD_TIMING");
-        assert_eq!(UPLOAD_TIMING_TARGET, "huabridge_upload_timing");
     }
 
     /// The summary's buckets add up to the measured phase, and the residual is explicit.

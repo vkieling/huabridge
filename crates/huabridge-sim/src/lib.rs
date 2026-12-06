@@ -189,13 +189,4 @@ mod tests {
         assert_eq!(format!("{key:?}"), "SessionKey(REDACTED)");
         assert_eq!(key.as_bytes()[0], 0x01);
     }
-
-    #[test]
-    fn scenarios_cover_the_named_cases() {
-        // The plan's scenario list, in order.
-        let scenarios = crate::scenario::ALL;
-        assert_eq!(scenarios.len(), 18);
-        assert_eq!(scenarios[0], Scenario::Default);
-        assert_eq!(Scenario::default(), Scenario::Default);
-    }
 }

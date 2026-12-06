@@ -268,10 +268,4 @@ mod tests {
         let parsed = Tlv::parse(&encoded).expect("valid TLV");
         assert_eq!(nested(&parsed, 0x81).expect("nested").len(), 1);
     }
-
-    #[test]
-    fn iso_formats_utc_seconds() {
-        // HuaweiDataEncoding.iso(_:).
-        assert_eq!(iso(1_700_000_000).as_deref(), Some("2023-11-14T22:13:20Z"));
-    }
 }

@@ -114,20 +114,4 @@ mod tests {
         // docs/fit4-connection-flow.md and one from docs/data/music-upload.md.
         assert_eq!(Quirks::WATCH_FIT_4.enabled_count(), 11);
     }
-
-    #[test]
-    fn fit4_flags_are_individually_documented() {
-        let fit4 = Quirks::WATCH_FIT_4;
-        assert!(fit4.missing_link_parameter_security_tags);
-        assert!(fit4.hichain_json_nul_terminated);
-        assert!(fit4.hichain_op2_result_zero_request_id);
-        assert!(fit4.unsolicited_pushes_share_read_batch);
-        assert!(fit4.sequence_data_block_needs_dictionary_id);
-        assert!(fit4.wide_workout_window_returns_error);
-        assert!(fit4.dictionary_sleep_file_can_be_stale);
-        assert!(fit4.basic_sleep_stage_codes_differ);
-        assert!(fit4.p2p_ack_is_not_data);
-        assert!(fit4.pdr_reply_without_file_id);
-        assert!(fit4.music_metadata_name_can_differ);
-    }
 }

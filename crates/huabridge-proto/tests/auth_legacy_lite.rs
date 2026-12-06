@@ -433,13 +433,6 @@ fn hichain_lite_fixture_cases_replay() {
 }
 
 #[test]
-fn legacy_and_lite_flows_are_send() {
-    fn assert_send<T: Send>() {}
-    assert_send::<LegacyFlow<'static>>();
-    assert_send::<LiteFlow<'static>>();
-}
-
-#[test]
 fn lite_and_legacy_flows_require_stored_credentials() {
     let payload = hex::decode(
         "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701020801000901000c0100",

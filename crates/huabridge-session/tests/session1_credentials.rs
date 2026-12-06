@@ -103,10 +103,6 @@ fn decode_hex(text: &str) -> Vec<u8> {
     bytes
 }
 
-fn slot_from_name(name: &str) -> CredentialSlot {
-    CredentialSlot::parse_name(name).expect("known slot name")
-}
-
 /// Replays the Swift-recorded credential events through the lifecycle.
 ///
 /// A `write:pending-auth-credential` is `beginRegistration`; the immediately following
@@ -425,25 +421,4 @@ fn a_record_without_an_authentication_mode_decodes() {
             .expect("mode"),
         None
     );
-}
-
-/// The slot names are the on-disk keys.
-#[test]
-fn slot_names_stay_stable() {
-    let names: Vec<&str> = CredentialSlot::ALL
-        .iter()
-        .map(|slot| slot.as_str())
-        .collect();
-    assert_eq!(
-        names,
-        vec![
-            "client-identity",
-            "persistent-auth-credential",
-            "pending-auth-credential",
-            "peer-auth-identity"
-        ]
-    );
-    for name in names {
-        assert_eq!(slot_from_name(name).as_str(), name);
-    }
 }

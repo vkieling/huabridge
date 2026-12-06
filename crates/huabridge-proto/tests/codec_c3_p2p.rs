@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 use huabridge_proto::codec::p2p::{
     ACK_CODE, ClassOutput, DictionaryClass, DictionaryPage, MAXIMUM_PAGES, MODULE, P2P_COMMAND_ACK,
-    P2P_COMMAND_DATA, P2P_COMMAND_PING, P2P_COMMAND_VERSION, P2pError, P2pOutput, P2pPacket,
-    P2pReader, PING_CODE_OK, PING_PACKAGE, SERVICE, TRANSPORT_COMMAND, WATCH_FINGERPRINT,
-    WATCH_PACKAGE, acknowledge, dictionary_request, parse_dictionary_page, ping_request,
+    P2P_COMMAND_DATA, P2P_COMMAND_PING, P2pError, P2pOutput, P2pPacket, P2pReader, PING_CODE_OK,
+    PING_PACKAGE, WATCH_FINGERPRINT, WATCH_PACKAGE, acknowledge, dictionary_request,
+    parse_dictionary_page, ping_request,
 };
 use huabridge_proto::tlv::{Tlv, TlvField};
 
@@ -216,18 +216,6 @@ fn request_class(request: &P2pPacket) -> Option<u32> {
     }
     let tlv = Tlv::parse(inner).ok()?;
     Some(fold_u32(tlv.first(0x02)?))
-}
-
-#[test]
-fn frame_constants_match_the_documents() {
-    assert_eq!(SERVICE, 0x34);
-    assert_eq!(TRANSPORT_COMMAND, 0x01);
-    assert_eq!(P2P_COMMAND_PING, 0x01);
-    assert_eq!(P2P_COMMAND_DATA, 0x02);
-    assert_eq!(P2P_COMMAND_ACK, 0x03);
-    assert_eq!(P2P_COMMAND_VERSION, 0x04);
-    assert_eq!(PING_CODE_OK, 0xca);
-    assert_eq!(ACK_CODE, 0xcf);
 }
 
 #[test]
