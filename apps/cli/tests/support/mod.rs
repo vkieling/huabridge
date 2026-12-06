@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use huabridge_config::env::{HUABRIDGE_CREDENTIALS_FILE, HUABRIDGE_TRACE, HUABRIDGE_USER_ID};
 use huabridge_session::{CredentialSlot, CredentialStore};
 use huabridge_store::credential_file::{
     AuthCredentialRecord, FileCredentialStore, StoredAuthenticationMode, account_fingerprint,
@@ -130,9 +131,9 @@ pub fn command(home: &TempHome) -> assert_cmd::Command {
         .env("HOME", home.path())
         // `directories` resolves the home from USERPROFILE on Windows, not HOME.
         .env("USERPROFILE", home.path())
-        .env("HUABRIDGE_CREDENTIALS_FILE", home.credentials_path())
-        .env("HUABRIDGE_USER_ID", ACCOUNT)
-        .env_remove("HUABRIDGE_TRACE");
+        .env(HUABRIDGE_CREDENTIALS_FILE, home.credentials_path())
+        .env(HUABRIDGE_USER_ID, ACCOUNT)
+        .env_remove(HUABRIDGE_TRACE);
     command
 }
 

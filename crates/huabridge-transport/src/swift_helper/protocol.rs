@@ -25,7 +25,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 ///
 /// Read once when a helper transport opens and once per upload. It does not change the protocol,
 /// the write deadline or any command; it only makes both sides record durations and counts.
-pub const UPLOAD_TIMING_ENV: &str = "HUABRIDGE_UPLOAD_TIMING";
+pub const UPLOAD_TIMING_ENV: &str = huabridge_config::env::HUABRIDGE_UPLOAD_TIMING;
 
 /// Dedicated tracing target for the timing summaries.
 ///

@@ -16,6 +16,11 @@ mod support;
 use predicates::prelude::*;
 use serde_json::json;
 
+use huabridge_config::env::{
+    HUABRIDGE_ACCOUNT_FILE, HUABRIDGE_SYNC_TIMING, HUABRIDGE_TRACE, HUABRIDGE_UPLOAD_TIMING,
+    HUABRIDGE_USER_ID,
+};
+
 use support::{ACCOUNT, ADDRESS, TempHome, command, keys, only_run, read_json, stdout_json};
 
 /// The Fit 4's advertised RFCOMM channel.
@@ -1054,9 +1059,9 @@ fn sync_timing_is_opt_in_and_visible_without_the_wire_trace() {
     let timed_home = TempHome::new("sync-timing-on");
     timed_home.seed_credential();
     let timed = command(&timed_home)
-        .env("HUABRIDGE_SYNC_TIMING", "1")
-        .env_remove("HUABRIDGE_TRACE")
-        .env_remove("HUABRIDGE_UPLOAD_TIMING")
+        .env(HUABRIDGE_SYNC_TIMING, "1")
+        .env_remove(HUABRIDGE_TRACE)
+        .env_remove(HUABRIDGE_UPLOAD_TIMING)
         .args([
             "fetch",
             "files",
@@ -1103,9 +1108,9 @@ fn sync_timing_is_opt_in_and_visible_without_the_wire_trace() {
     let plain_home = TempHome::new("sync-timing-off");
     plain_home.seed_credential();
     let plain = command(&plain_home)
-        .env_remove("HUABRIDGE_SYNC_TIMING")
-        .env_remove("HUABRIDGE_TRACE")
-        .env_remove("HUABRIDGE_UPLOAD_TIMING")
+        .env_remove(HUABRIDGE_SYNC_TIMING)
+        .env_remove(HUABRIDGE_TRACE)
+        .env_remove(HUABRIDGE_UPLOAD_TIMING)
         .args([
             "fetch",
             "files",
@@ -1135,8 +1140,8 @@ fn sync_timing_and_the_wire_trace_can_be_combined() {
     let home = TempHome::new("sync-timing-trace");
     home.seed_credential();
     let output = command(&home)
-        .env("HUABRIDGE_SYNC_TIMING", "1")
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_SYNC_TIMING, "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "fetch",
             "files",
@@ -1231,8 +1236,8 @@ fn account_status_masks_the_configured_id() {
 fn account_status_reports_a_missing_value_without_failing() {
     let home = TempHome::new("account-missing");
     let output = command(&home)
-        .env_remove("HUABRIDGE_USER_ID")
-        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .env_remove(HUABRIDGE_USER_ID)
+        .env_remove(HUABRIDGE_ACCOUNT_FILE)
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status");
@@ -1268,7 +1273,7 @@ fn assert_printed_path(printed: &str, expected: &std::path::Path) {
 fn account_status_with_an_existing_dotenv_is_byte_identical() {
     let home = TempHome::new("account-dotenv");
     let env_file = home.path().join(".env");
-    std::fs::write(&env_file, format!("HUABRIDGE_USER_ID={ACCOUNT}\n")).expect("write .env");
+    std::fs::write(&env_file, format!("{HUABRIDGE_USER_ID}={ACCOUNT}\n")).expect("write .env");
     // A config file is present but must not win in the CLI: `HUABRIDGE_USER_ID` and `.env` keep
     // their historical precedence, and the app setting is only the last fallback.
     let config = home.path().join(".config").join("huabridge");
@@ -1280,8 +1285,8 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
     .expect("write config");
 
     let output = command(&home)
-        .env_remove("HUABRIDGE_USER_ID")
-        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .env_remove(HUABRIDGE_USER_ID)
+        .env_remove(HUABRIDGE_ACCOUNT_FILE)
         .args(["account", "status"])
         .output()
         .expect("run account status");
@@ -1295,8 +1300,8 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
     assert_printed_path(printed, &env_file);
 
     let json = command(&home)
-        .env_remove("HUABRIDGE_USER_ID")
-        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .env_remove(HUABRIDGE_USER_ID)
+        .env_remove(HUABRIDGE_ACCOUNT_FILE)
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status json");
@@ -1320,8 +1325,8 @@ fn account_status_falls_back_to_the_app_setting_and_names_it() {
     .expect("write config");
 
     let output = command(&home)
-        .env_remove("HUABRIDGE_USER_ID")
-        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .env_remove(HUABRIDGE_USER_ID)
+        .env_remove(HUABRIDGE_ACCOUNT_FILE)
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status");
@@ -1441,7 +1446,7 @@ fn music_delete_without_yes_lists_the_ids_and_never_connects() {
     // No credential is seeded: a session would fail before printing this result.
     let home = TempHome::new("music-delete-dry-run");
     let output = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "music",
             "delete",
@@ -1525,7 +1530,7 @@ fn music_delete_sends_the_playlist_operation_to_the_virtual_watch() {
     let home = TempHome::new("music-delete");
     home.seed_credential();
     let output = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "music",
             "delete",
@@ -1692,7 +1697,7 @@ fn music_upload_completes_with_pushes_around_the_capability_read() {
     // The live 2026-11-29 shape: an unrelated `34/01` and a DataSync `37/02` arrive while the
     // pre-upload `25/04`/`25/05` reads run on the upload connection.
     let pushed = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "music",
             "upload",
@@ -1826,7 +1831,7 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
 
     let output = command(&home)
-        .env("HUABRIDGE_UPLOAD_TIMING", "1")
+        .env(HUABRIDGE_UPLOAD_TIMING, "1")
         .args([
             "music",
             "upload",
@@ -1895,8 +1900,8 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     );
     // The summary is gated: the same upload without the switch has no such line.
     let plain = command(&home)
-        .env_remove("HUABRIDGE_UPLOAD_TIMING")
-        .env_remove("HUABRIDGE_TRACE")
+        .env_remove(HUABRIDGE_UPLOAD_TIMING)
+        .env_remove(HUABRIDGE_TRACE)
         .args([
             "music",
             "upload",
@@ -1929,7 +1934,7 @@ fn music_upload_reads_capabilities_on_the_upload_connection() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
 
     let output = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "music",
             "upload",
@@ -1993,7 +1998,7 @@ fn music_upload_traces_every_frame_without_identifiers() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(512)).expect("fixture");
 
     let output = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "music",
             "upload",
@@ -2024,7 +2029,7 @@ fn the_trace_prints_without_identifiers() {
     let home = TempHome::new("trace");
     home.seed_credential();
     let output = command(&home)
-        .env("HUABRIDGE_TRACE", "1")
+        .env(HUABRIDGE_TRACE, "1")
         .args([
             "fetch",
             "capabilities",

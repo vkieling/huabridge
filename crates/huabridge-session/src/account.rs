@@ -24,11 +24,11 @@ use huabridge_proto::codec::account::{is_valid_account_id, masked_account_id};
 
 /// Environment variable that carries the account id.
 ///
-pub const ACCOUNT_ENV: &str = "HUABRIDGE_USER_ID";
+pub const ACCOUNT_ENV: &str = huabridge_config::env::HUABRIDGE_USER_ID;
 
 /// Environment variable that overrides the account setting file location, for tests and advanced
 /// setups. Mirrors `HUABRIDGE_CREDENTIALS_FILE`.
-pub const ACCOUNT_FILE_ENV: &str = "HUABRIDGE_ACCOUNT_FILE";
+pub const ACCOUNT_FILE_ENV: &str = huabridge_config::env::HUABRIDGE_ACCOUNT_FILE;
 
 /// Counter that keeps concurrent atomic writes from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -171,12 +171,12 @@ impl ResolvedAccount {
 pub enum AccountError {
     /// None of the sources (app setting, environment or any `.env`) has a value.
     #[error(
-        "No Huawei user ID found. Set it in App settings, or set HUABRIDGE_USER_ID in the environment or in a .env file in the current directory (or a parent)."
+        "No Huawei user ID found. Set it in App settings, or set {ACCOUNT_ENV} in the environment or in a .env file in the current directory (or a parent)."
     )]
     NotConfigured,
     /// A value was found but is not 1–64 ASCII decimal digits.
     #[error(
-        "HUABRIDGE_USER_ID from {origin} is not 1–64 ASCII decimal digits; no watch command was sent."
+        "{ACCOUNT_ENV} from {origin} is not 1–64 ASCII decimal digits; no watch command was sent."
     )]
     InvalidValue {
         /// Where the value came from: `"environment"`, `"caller"` or a `.env` path.
@@ -662,24 +662,27 @@ mod tests {
     fn reads_the_key_and_ignores_comment_and_bare_lines() {
         // AccountSourceTests.testReadsKeyAndIgnoresCommentAndBareLines.
         let contents =
-            "HUABRIDGE_USER_ID=1234567890123\n\n# userId:\"9999999999999\"\n9999999999999\n";
-        assert_eq!(value_in(contents), Some("1234567890123".to_owned()));
+            format!("{ACCOUNT_ENV}=1234567890123\n\n# userId:\"9999999999999\"\n9999999999999\n");
+        assert_eq!(value_in(&contents), Some("1234567890123".to_owned()));
     }
 
     #[test]
     fn quotes_export_and_trailing_comment() {
         // AccountSourceTests.testQuotesExportAndTrailingComment.
         assert_eq!(
-            value_in("export HUABRIDGE_USER_ID=\"42\""),
+            value_in(&format!("export {ACCOUNT_ENV}=\"42\"")),
             Some("42".to_owned())
         );
-        assert_eq!(value_in("HUABRIDGE_USER_ID='42'"), Some("42".to_owned()));
         assert_eq!(
-            value_in("HUABRIDGE_USER_ID = 42 # mine"),
+            value_in(&format!("{ACCOUNT_ENV}='42'")),
             Some("42".to_owned())
         );
-        assert_eq!(value_in("OTHER=1\n# HUABRIDGE_USER_ID=42"), None);
-        assert_eq!(value_in("HUABRIDGE_USER_ID="), Some(String::new()));
+        assert_eq!(
+            value_in(&format!("{ACCOUNT_ENV} = 42 # mine")),
+            Some("42".to_owned())
+        );
+        assert_eq!(value_in(&format!("OTHER=1\n# {ACCOUNT_ENV}=42")), None);
+        assert_eq!(value_in(&format!("{ACCOUNT_ENV}=")), Some(String::new()));
     }
 
     #[test]
@@ -706,7 +709,7 @@ mod tests {
         let root = temp_dir("dotenv");
         let child = root.join("a/b");
         fs::create_dir_all(&child).expect("child dir");
-        fs::write(root.join(".env"), "HUABRIDGE_USER_ID=555\n").expect("write .env");
+        fs::write(root.join(".env"), format!("{ACCOUNT_ENV}=555\n")).expect("write .env");
         let resolved = resolve_from(&[], &child).expect("dotenv value");
         assert_eq!(resolved.account.id(), "555");
         assert_eq!(resolved.source.kind(), AccountSourceKind::DotEnv);
@@ -721,7 +724,7 @@ mod tests {
         fs::create_dir_all(&start).expect("start dir");
         let file = root.join("account.json");
         save_account_to(&file, &Account::new("1111111111111").expect("valid")).expect("save");
-        fs::write(root.join(".env"), "HUABRIDGE_USER_ID=3333333333333\n").expect(".env");
+        fs::write(root.join(".env"), format!("{ACCOUNT_ENV}=3333333333333\n")).expect(".env");
         let environment = vec![(ACCOUNT_ENV.to_owned(), "2222222222222".to_owned())];
 
         let app = resolve_desktop_from(&environment, &start, Some(&file)).expect("app value");
@@ -746,7 +749,7 @@ mod tests {
         fs::create_dir_all(&start).expect("start dir");
         let file = root.join("account.json");
         save_account_to(&file, &Account::new("1111111111111").expect("valid")).expect("save");
-        fs::write(root.join(".env"), "HUABRIDGE_USER_ID=3333333333333\n").expect(".env");
+        fs::write(root.join(".env"), format!("{ACCOUNT_ENV}=3333333333333\n")).expect(".env");
         let environment = vec![(ACCOUNT_ENV.to_owned(), "2222222222222".to_owned())];
 
         let env = resolve_cli_from(&environment, &start, Some(&file)).expect("env value");

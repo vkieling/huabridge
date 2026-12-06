@@ -32,7 +32,7 @@ use super::super::youtube::tools::{ToolOverrides, YoutubeTools};
 use super::isolation::{self, PrivateEnvironment};
 
 /// Test-only override for the `spotdl` executable. When set, it is the only candidate.
-pub const SPOTDL_OVERRIDE_ENV: &str = "HUABRIDGE_SPOTDL_OVERRIDE";
+pub const SPOTDL_OVERRIDE_ENV: &str = huabridge_config::env::HUABRIDGE_SPOTDL_OVERRIDE;
 
 /// How long a version probe may take before the tool is reported as found with a problem.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);

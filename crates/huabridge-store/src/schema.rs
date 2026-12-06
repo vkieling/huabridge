@@ -18,7 +18,7 @@ use rusqlite_migration::{M, Migrations};
 use thiserror::Error;
 
 /// Environment variable that overrides the platform data directory.
-pub const DATA_DIR_ENV: &str = "HUABRIDGE_DATA_DIR";
+pub const DATA_DIR_ENV: &str = huabridge_config::env::HUABRIDGE_DATA_DIR;
 
 /// Database file name inside the data directory.
 pub const DB_FILE_NAME: &str = "store.sqlite3";

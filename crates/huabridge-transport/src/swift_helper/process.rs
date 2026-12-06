@@ -32,7 +32,7 @@ use crate::{DeviceKind, DeviceRef, Discovery, ServiceRecord, Transport, Transpor
 pub const HELPER_BINARY: &str = "huabridge-bt-helper";
 
 /// Environment variable that overrides helper discovery.
-pub const HELPER_ENV: &str = "HUABRIDGE_BT_HELPER";
+pub const HELPER_ENV: &str = huabridge_config::env::HUABRIDGE_BT_HELPER;
 
 /// Default time the helper gets to print its `hello` event.
 pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(10);

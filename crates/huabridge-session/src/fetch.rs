@@ -51,7 +51,7 @@ pub const DEFAULT_MAX_RECORDS: usize = 2_000;
 /// Diagnostic only: read once per run and only the literal value `1` turns it on. It changes no
 /// command, window, deadline, pause, retry or byte; it only records durations, counts and byte
 /// sizes for the per-area and Files sub-read lines.
-pub const SYNC_TIMING_ENV: &str = "HUABRIDGE_SYNC_TIMING";
+pub const SYNC_TIMING_ENV: &str = huabridge_config::env::HUABRIDGE_SYNC_TIMING;
 
 /// Dedicated tracing target for the sync timing summary.
 ///

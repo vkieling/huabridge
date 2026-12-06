@@ -1809,6 +1809,7 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
+ "huabridge-config",
  "huabridge-devices",
  "huabridge-proto",
  "huabridge-session",
