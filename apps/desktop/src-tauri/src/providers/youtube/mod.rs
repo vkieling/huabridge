@@ -542,7 +542,7 @@ fn trace_download(items: &[YoutubeDownloadItem], started: Instant) {
         .map(|track| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huabridge_desktop_lib::providers",
+        target: "huabridge_lib::providers",
         ok,
         failed,
         bytes,

@@ -14,18 +14,16 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use huabridge_desktop_lib::cache::AreaCache;
-use huabridge_desktop_lib::demo::DemoWorkspace;
-use huabridge_desktop_lib::dto::{
-    ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection,
-};
-use huabridge_desktop_lib::opener::{SessionSetup, WatchOpener};
-use huabridge_desktop_lib::pair::{PairObserver, pair};
-use huabridge_desktop_lib::persist::persist_report;
-use huabridge_desktop_lib::queries;
-use huabridge_desktop_lib::state::AppState;
-use huabridge_desktop_lib::sync::{SyncObserver, seed_demo, start_sync};
 use huabridge_devices::DeviceProfile;
+use huabridge_lib::cache::AreaCache;
+use huabridge_lib::demo::DemoWorkspace;
+use huabridge_lib::dto::{ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection};
+use huabridge_lib::opener::{SessionSetup, WatchOpener};
+use huabridge_lib::pair::{PairObserver, pair};
+use huabridge_lib::persist::persist_report;
+use huabridge_lib::queries;
+use huabridge_lib::state::AppState;
+use huabridge_lib::sync::{SyncObserver, seed_demo, start_sync};
 use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
 use huabridge_proto::crypto::primitives::AuthToken;
 use huabridge_proto::policy::{Area, Intent};
@@ -50,14 +48,14 @@ use huabridge_store::schema::Database;
 struct Quiet;
 
 impl SyncObserver for Quiet {
-    fn sync_progress(&self, _progress: &huabridge_desktop_lib::dto::SyncProgress) {}
-    fn connection(&self, _snapshot: &huabridge_desktop_lib::dto::ConnectionSnapshot) {}
-    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
+    fn sync_progress(&self, _progress: &huabridge_lib::dto::SyncProgress) {}
+    fn connection(&self, _snapshot: &huabridge_lib::dto::ConnectionSnapshot) {}
+    fn trace(&self, _event: &huabridge_lib::dto::TraceEvent) {}
 }
 
 impl PairObserver for Quiet {
-    fn pair_progress(&self, _progress: &huabridge_desktop_lib::dto::PairProgress) {}
-    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
+    fn pair_progress(&self, _progress: &huabridge_lib::dto::PairProgress) {}
+    fn trace(&self, _event: &huabridge_lib::dto::TraceEvent) {}
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -73,7 +71,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(
         run.areas
             .iter()
-            .all(|area| area.state != huabridge_desktop_lib::dto::AreaState::Failed),
+            .all(|area| area.state != huabridge_lib::dto::AreaState::Failed),
         "{:?}",
         run.areas
     );
@@ -107,7 +105,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(capabilities.expanded_bits.iter().any(|bit| bit.set));
 
     // Activity and sleep are typed rows, aggregated by the day query.
-    let today = huabridge_desktop_lib::time::local_date(chrono::Utc::now().timestamp());
+    let today = huabridge_lib::time::local_date(chrono::Utc::now().timestamp());
     let day = state
         .with_database(|database| queries::day_summary(database, &cache, &address, &today))
         .expect("day summary");
@@ -158,7 +156,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
                 database,
                 &cache,
                 &address,
-                &huabridge_desktop_lib::time::shift_day(&today, -6).expect("date"),
+                &huabridge_lib::time::shift_day(&today, -6).expect("date"),
                 &today,
             )
         })
@@ -204,16 +202,10 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         .expect("source statuses");
     assert_eq!(sources.len(), 3);
     assert_eq!(sources[0].source, "sleep-basic");
-    assert_eq!(
-        sources[0].state,
-        huabridge_desktop_lib::dto::SourceState::Ok
-    );
+    assert_eq!(sources[0].state, huabridge_lib::dto::SourceState::Ok);
     assert_eq!(sources[0].origin.as_deref(), Some("07/0D"));
     assert_eq!(sources[1].source, "files-sleep");
-    assert_eq!(
-        sources[1].state,
-        huabridge_desktop_lib::dto::SourceState::Stale
-    );
+    assert_eq!(sources[1].state, huabridge_lib::dto::SourceState::Stale);
     assert_eq!(sources[1].origin.as_deref(), Some("TruSleep dictionary"));
     assert!(
         sources[1].last_success_at.is_none(),
@@ -222,7 +214,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert_eq!(sources[2].source, "stress");
     assert_eq!(
         sources[2].state,
-        huabridge_desktop_lib::dto::SourceState::Unrecognized
+        huabridge_lib::dto::SourceState::Unrecognized
     );
     assert!(
         sources[2].last_success_at.is_none(),
@@ -498,7 +490,7 @@ async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
     assert!(!library.incomplete);
     assert_eq!(
         library.read_at,
-        huabridge_desktop_lib::time::local_iso_millis(snapshot_millis)
+        huabridge_lib::time::local_iso_millis(snapshot_millis)
     );
 }
 
@@ -560,7 +552,7 @@ async fn the_standard_sync_reads_music_into_the_view_model() {
         .iter()
         .find(|area| area.area == Area::Music.name())
         .expect("the standard sync requests music");
-    assert_eq!(music.state, huabridge_desktop_lib::dto::AreaState::Done);
+    assert_eq!(music.state, huabridge_lib::dto::AreaState::Done);
 
     let (address, _) = state.current_device();
     let cache = state.cache(&address).expect("cache");

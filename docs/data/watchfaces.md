@@ -434,8 +434,8 @@ Code and UI:
   resultCode, activeAfter, faces, names }`; failures are typed (`FactoryProtected`,
   `CurrentFaceProtected`, `AlreadyActive`, `UnknownFace`, `AmbiguousFace`, `NotApplied { code,
   read }`, `RereadFailed`, …). `NotApplied` still carries the list the watch really has.
-- CLI: `huabridge-fit watchfaces activate <name|filename>` and
-  `huabridge-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
+- CLI: `huabridge-cli watchfaces activate <name|filename>` and
+  `huabridge-cli watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
   `--confirm`; nothing is retried.
 - Desktop: the Watchfaces screen has "Set as active" on every non-current face and "Delete" only
   on non-current, non-factory faces. "Set as active" starts immediately with the row showing

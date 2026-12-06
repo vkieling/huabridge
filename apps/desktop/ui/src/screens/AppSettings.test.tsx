@@ -26,7 +26,7 @@ const ACCOUNT: AccountStatus = {
 const DEMO: DemoStatus = {
   enabled: true,
   label: "Simulator · demo data",
-  directory: "/tmp/huabridge-desktop-demo-example",
+  directory: "/tmp/huabridge-demo-example",
 };
 const STARTUP: StartupStatus = {
   knownWatch: true,
@@ -96,7 +96,7 @@ describe("App settings data source", () => {
     const { markup } = render(DEMO);
 
     expect(markup).toContain("Simulator · demo data");
-    expect(markup).toContain("/tmp/huabridge-desktop-demo-example");
+    expect(markup).toContain("/tmp/huabridge-demo-example");
     expect(markup).toContain('aria-checked="true"');
   });
 

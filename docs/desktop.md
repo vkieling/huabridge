@@ -120,7 +120,7 @@ Packaged-app smoke test (demo mode, fake public-shaped links, no Bluetooth, acco
 
 ```sh
 ./scripts/relaunch-desktop.sh --build-only
-HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge-desktop"
+HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge"
 ```
 
 Confirm `SIM Fit 4 (demo)` first. Write fixtures under `target/` (git-ignored), for example a small

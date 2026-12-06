@@ -266,7 +266,7 @@ summary() {
 ab() {
     out=${1:-"$ROOT/target/music-verification/fixtures"}
     address=${2:-"AA:BB:CC:DD:EE:FF"}
-    cli="target/HuaBridge.app/Contents/MacOS/huabridge-fit"
+    cli="target/HuaBridge.app/Contents/MacOS/huabridge-cli"
 
     cat <<EOF
 # One-connection A/B measurement. Nothing below runs from this script.

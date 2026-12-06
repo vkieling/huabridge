@@ -61,7 +61,7 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: "`huabridge-fit diagnose --report` output"
+      label: "`huabridge-cli diagnose --report` output"
       description: |
         This is the evidence the registry needs. It contains the model, support tier and stage
         results, and is designed to be shared; redact anything that looks personal before

@@ -196,7 +196,7 @@ mod tests {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "huabridge-fit-test-{}-{id}-{name}",
+                "huabridge-cli-test-{}-{id}-{name}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);

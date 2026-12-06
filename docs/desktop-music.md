@@ -249,7 +249,7 @@ validated public cover URL or `null`.
 A read-only developer probe reads the saved token and prints only counts:
 
 ```sh
-HUABRIDGE_TRACE=1 cargo run -p huabridge-desktop --example pocketcasts-probe
+HUABRIDGE_TRACE=1 cargo run -p huabridge --example pocketcasts-probe
 ```
 
 It needs `~/.config/huabridge/providers/pocketcasts.json` (`HUABRIDGE_PROVIDERS_DIR` overrides the
@@ -554,7 +554,7 @@ persists a changed row and never opens a connection; an unsynced area leaves row
 ### Commands, notice and limits
 
 All eight commands are in `specta_builder`, exported to `apps/desktop/ui/src/bindings.ts` by
-`cargo run -p huabridge-desktop --example export-bindings`; DTOs live in
+`cargo run -p huabridge --example export-bindings`; DTOs live in
 `providers/youtube/types.rs`.
 
 | Command | Arguments | Returns | Notes |
@@ -984,7 +984,7 @@ a credential path or a log into a report.
 ```sh
 scripts/music-verify.sh fixture
 HUABRIDGE_UPLOAD_TIMING=1 \
-  "$BENCH/HuaBridge-event-driven.app/Contents/MacOS/huabridge-fit" music upload \
+  "$BENCH/HuaBridge-event-driven.app/Contents/MacOS/huabridge-cli" music upload \
   "$BENCH/fixtures/fit4-time-a.mp3" --title "Timing sample" --artist "Synthetic" \
   --device AA:BB:CC:DD:EE:FF --confirm-upload --json > "$RUNS/event-driven.json"
 # repeat with the polling bundle and fit4-time-b.mp3
@@ -1073,7 +1073,7 @@ disabled for timing, re-enable it and ask the user to confirm Huawei Health reco
 Offline validation performed: `scripts/music-verify.sh selftest` passes (fake address/token/account
 fields omitted, malformed values rejected, unknown fields counted only); the fixture pair is 880,640
 bytes with one SHA-256; simulator uploads of both names produced one complete timing line each and
-validated plumbing only; `cargo test -p huabridge-fit --test cli_sim
+validated plumbing only; `cargo test -p huabridge-cli --test cli_sim
 music_upload_prints_a_bounded_timing_summary` passes; helper `3ba9029` builds and both bundles pass
 `codesign --verify --deep --strict` and answer `hello` with protocol version 1. No successful live
 timing pair or provider smoke is recorded here; outcomes belong in the coordinator's report.

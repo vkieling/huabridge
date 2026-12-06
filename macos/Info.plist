@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>huabridge-fit</string>
+	<string>huabridge-cli</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.vkieling.huabridge.bthelper</string>
 	<key>CFBundleInfoDictionaryVersion</key>

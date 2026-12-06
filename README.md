@@ -35,16 +35,16 @@ for. The protocol is implemented in Rust; the Watch Fit 4 is the verified model.
 | | | |
 |---|---|---|
 | **Local-first.** Health data stays on your machine. No telemetry, account sync or background service. | **Health data.** Activity, sleep, workouts, heart rate, SpO₂, HRV and VO₂max where the watch exposes them. | **Music on the watch.** Browse the watch's storage and upload tracks from the desktop app or CLI. |
-| **Watch faces.** Inspect installed faces, activate one or delete a face you added. | **Simulator included.** A full virtual watch lets you try the CLI and the desktop demo mode without hardware. | **Desktop app and CLI.** A native macOS app and a `huabridge-fit` CLI that builds on every supported host. |
+| **Watch faces.** Inspect installed faces, activate one or delete a face you added. | **Simulator included.** A full virtual watch lets you try the CLI and the desktop demo mode without hardware. | **Desktop app and CLI.** A native macOS app and a `huabridge-cli` CLI that builds on every supported host. |
 
 ## Install
 
 Download the latest build from [GitHub Releases](https://github.com/vkieling/huabridge/releases).
 Builds are unsigned; the macOS app is not notarized.
 
-- **macOS** — `huabridge-desktop-macos-unsigned.zip` for the app, or `huabridge-cli-macos-unsigned.zip` for the CLI bundle.
-- **Linux** — `huabridge-fit-linux-x86_64` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware; see [`docs/linux.md`](docs/linux.md).
-- **Windows** — `huabridge-fit-windows-x86_64.exe` for the CLI. The simulator works, but there is no Bluetooth transport.
+- **macOS** — `huabridge-macos-unsigned.zip` for the app, or `huabridge-cli-macos-unsigned.zip` for the CLI bundle.
+- **Linux** — `huabridge-cli-linux-x86_64` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware; see [`docs/linux.md`](docs/linux.md).
+- **Windows** — `huabridge-cli-windows-x86_64.exe` for the CLI. The simulator works, but there is no Bluetooth transport.
 
 After moving `HuaBridge.app` to `/Applications`, open it once with right-click (or Control-click) →
 **Open**, then confirm. Alternatively remove the quarantine attribute:
@@ -59,7 +59,7 @@ Or build from a checkout:
 git clone https://github.com/vkieling/huabridge
 cd huabridge
 scripts/build-cli-app.sh                 # macOS CLI bundle
-cargo build --release -p huabridge-fit   # CLI on any host
+cargo build --release -p huabridge-cli   # CLI on any host
 ```
 
 Host tools, the desktop bundle and the offline gate are in [`CONTRIBUTING.md`](CONTRIBUTING.md) and
@@ -68,19 +68,19 @@ Host tools, the desktop bundle and the offline gate are in [`CONTRIBUTING.md`](C
 ## Quick start
 
 On macOS, run live commands from the bundle: `cargo run` lacks the Bluetooth usage description. The
-commands below use `huabridge-fit` for brevity; prefix it with `target/HuaBridge.app/Contents/MacOS/`
+commands below use `huabridge-cli` for brevity; prefix it with `target/HuaBridge.app/Contents/MacOS/`
 when running from a local build.
 
 1. **Pair the watch.** Accept the on-watch confirmation and decline any reset, restore or phone-transfer prompt.
 
    ```sh
-   huabridge-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
+   huabridge-cli pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
    ```
 
 2. **Fetch your data.** Each run writes `samples/<timestamp>/`; `--json` prints full values.
 
    ```sh
-   huabridge-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+   huabridge-cli fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
    ```
 
 3. **Open the desktop app.** `HuaBridge.app` reads its local store and can sync the watch from its own shell; the CLI and app share the connection and credential code.
@@ -93,8 +93,8 @@ reference are in [`docs/cli.md`](docs/cli.md).
 ```sh
 export HUABRIDGE_USER_ID=12345678901234567890
 export HUABRIDGE_CREDENTIALS_FILE="$(mktemp -d)/credentials.json"
-cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch all --sim default --json
+cargo run -p huabridge-cli -- pair --sim first-bind --confirm-same-account-pair
+cargo run -p huabridge-cli -- fetch all --sim default --json
 ```
 
 ## Compatibility

@@ -775,7 +775,7 @@ fn demo_progress(video_id: &str, size_bytes: u64) -> [YoutubeDownloadProgress; 4
 fn trace_page(status: u16, bytes: usize) {
     if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huabridge_desktop_lib::providers",
+            target: "huabridge_lib::providers",
             status,
             bytes,
             "music apple music page"
@@ -797,7 +797,7 @@ fn trace_resolve(result: &AppleMusicResolveResult, started: Instant) {
         })
         .count();
     tracing::debug!(
-        target: "huabridge_desktop_lib::providers",
+        target: "huabridge_lib::providers",
         tracks = result.items.len(),
         matched = result.items.len() - result.unmatched_count as usize,
         low,
@@ -818,7 +818,7 @@ fn trace_download(items: &[AppleMusicDownloadItem], started: Instant) {
         .map(|track: &LibraryTrack| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huabridge_desktop_lib::providers",
+        target: "huabridge_lib::providers",
         ok,
         failed = items.len() - ok,
         bytes,

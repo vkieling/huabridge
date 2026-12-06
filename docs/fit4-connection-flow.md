@@ -100,7 +100,7 @@ unverified peer was cut by the watch about 26 s after the connection opened.
 
   ```sh
   HUABRIDGE_TRACE=1 \
-    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
+    target/HuaBridge.app/Contents/MacOS/huabridge-cli music upload <file> --confirm-upload
   ```
 
   The line is `account step=1a/05 ok=true code=None` (or `code=Some(…)` with the watch's `7f`

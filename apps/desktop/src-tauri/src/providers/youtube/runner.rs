@@ -180,7 +180,7 @@ async fn resolve_playlist_with(
 
     if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huabridge_desktop_lib::providers",
+            target: "huabridge_lib::providers",
             items = playlist.items.len(),
             unavailable = playlist.unavailable_count,
             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -230,7 +230,7 @@ async fn resolve_video_with(
 
     if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huabridge_desktop_lib::providers",
+            target: "huabridge_lib::providers",
             elapsed_ms = started.elapsed().as_millis() as u64,
             "music youtube video read"
         );

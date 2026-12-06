@@ -3,7 +3,7 @@
 # is involved; the CLI half uses the simulator.
 #
 #   scripts/smoke-appimage.sh dist/HuaBridge_0.1.0_amd64.AppImage \
-#       dist/huabridge-fit_0.1.0_linux-x86_64.zip
+#       dist/huabridge-cli_0.1.0_linux-x86_64.zip
 #
 # Needs Docker and network access (the container apt-installs its runtime libraries). The container
 # architecture must match the AppImage; an x86_64 release smoked on an arm64 machine needs
@@ -13,7 +13,7 @@
 #   1. the AppImage starts under Xvfb, is still alive after HUABRIDGE_SMOKE_SECONDS (default 15)
 #      and logged no panic;
 #   2. a screenshot of its window is saved, when the X tools can capture one;
-#   3. the CLI zip keeps `huabridge-fit` executable and `--sim default --json probe` exits zero.
+#   3. the CLI zip keeps `huabridge-cli` executable and `--sim default --json probe` exits zero.
 #
 # Artifacts land in HUABRIDGE_SMOKE_OUTPUT (default target/smoke-appimage): appimage.log,
 # appimage.png, cli-probe.json and cli-probe.log. The image is HUABRIDGE_SMOKE_IMAGE
@@ -158,15 +158,15 @@ printf '==> AppImage alive after %s s, no panic\n' "$SMOKE_SECONDS"
 printf '==> unpacking the CLI zip\n'
 mkdir -p /tmp/cli
 unzip -q /smoke/cli.zip -d /tmp/cli
-CLI=$(find /tmp/cli -type f -name huabridge-fit | head -n 1)
-[ -n "$CLI" ] || fail "the CLI zip has no huabridge-fit"
-[ -x "$CLI" ] || fail "huabridge-fit lost its executable bit in the zip"
+CLI=$(find /tmp/cli -type f -name huabridge-cli | head -n 1)
+[ -n "$CLI" ] || fail "the CLI zip has no huabridge-cli"
+[ -x "$CLI" ] || fail "huabridge-cli lost its executable bit in the zip"
 
 # --sim needs no Bluetooth, adapter or credentials, and no watch is involved.
 "$CLI" --sim default --json probe >/out/cli-probe.json 2>/out/cli-probe.log \
     || {
         cat /out/cli-probe.log >&2
-        fail "huabridge-fit --sim default --json probe failed"
+        fail "huabridge-cli --sim default --json probe failed"
     }
 printf '==> CLI probe succeeded: %s\n' "$(head -c 120 /out/cli-probe.json)"
 CONTAINER

@@ -1756,7 +1756,7 @@ mod tests {
     #[test]
     fn capture_refuses_to_overwrite() {
         let root =
-            std::env::temp_dir().join(format!("huabridge-fit-capture-{}", std::process::id()));
+            std::env::temp_dir().join(format!("huabridge-cli-capture-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("scratch");
         let path = root.join("probe.bin");

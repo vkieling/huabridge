@@ -19,7 +19,7 @@ fn stdout_of(home: &TempHome, args: &[&str]) -> String {
     let output = support::command(home)
         .args(args)
         .output()
-        .expect("run huabridge-fit");
+        .expect("run huabridge-cli");
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).expect("stdout is UTF-8")
 }

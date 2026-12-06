@@ -293,7 +293,7 @@ async fn save_with(
 
     if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huabridge_desktop_lib::providers",
+            target: "huabridge_lib::providers",
             songs = collection.songs.len(),
             matched = collection
                 .songs

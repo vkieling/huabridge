@@ -48,10 +48,10 @@ Open the repository's **Releases** page and select the draft. The workflow uploa
 
 | Asset | Contents |
 |---|---|
-| `huabridge-desktop-macos-unsigned.zip` | The macOS desktop `.app` bundle. |
+| `huabridge-macos-unsigned.zip` | The macOS desktop `.app` bundle. |
 | `huabridge-cli-macos-unsigned.zip` | `target/HuaBridge.app`, the CLI bundle with the Bluetooth helper. |
-| `huabridge-fit-linux-x86_64` | The Linux CLI binary. |
-| `huabridge-fit-windows-x86_64.exe` | The Windows CLI binary. |
+| `huabridge-cli-linux-x86_64` | The Linux CLI binary. |
+| `huabridge-cli-windows-x86_64.exe` | The Windows CLI binary. |
 | `SHA256SUMS` | SHA-256 checksums for every asset above. |
 
 Check the asset list and the generated notes, state that the builds are unsigned, and keep the
@@ -67,9 +67,9 @@ merge commit. Never move or re-create a tag that has already been published.
   same way CI's "macOS desktop bundle (unsigned)" job does, and `scripts/build-cli-app.sh` builds the
   CLI bundle with the Swift Bluetooth helper. Both are zipped with `ditto` so modes and symlinks
   survive.
-- **Linux.** `cargo build --release -p huabridge-fit` with the BlueZ D-Bus development headers. The
+- **Linux.** `cargo build --release -p huabridge-cli` with the BlueZ D-Bus development headers. The
   resulting binary has the same unverified BlueZ/RFCOMM live transport as a local build.
-- **Windows.** `cargo build --release -p huabridge-fit`. The Windows build has no Bluetooth
+- **Windows.** `cargo build --release -p huabridge-cli`. The Windows build has no Bluetooth
   transport; the CLI and simulator are the deliverables.
 
 ## What the bundles carry

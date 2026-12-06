@@ -1,26 +1,26 @@
 # Command line
 
-`apps/cli` builds the `huabridge-fit` binary; [`building.md`](building.md) covers the wrapper and
+`apps/cli` builds the `huabridge-cli` binary; [`building.md`](building.md) covers the wrapper and
 the desktop app. Live commands must run from the app wrapper because the bundle carries the
 Bluetooth usage description macOS requires:
 
 ```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
+target/HuaBridge.app/Contents/MacOS/huabridge-cli doctor
 ```
 
 The same binary runs from Cargo for simulator work:
 
 ```sh
-cargo run -p huabridge-fit -- account status
-cargo run -p huabridge-fit -- devices
-cargo run -p huabridge-fit -- scan --timeout 15
-cargo run -p huabridge-fit -- services --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
-cargo run -p huabridge-fit -- diagnose --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
-cargo run -p huabridge-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
-cargo run -p huabridge-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+cargo run -p huabridge-cli -- account status
+cargo run -p huabridge-cli -- devices
+cargo run -p huabridge-cli -- scan --timeout 15
+cargo run -p huabridge-cli -- services --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-cli -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
+cargo run -p huabridge-cli -- diagnose --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-cli -- pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
+cargo run -p huabridge-cli -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+cargo run -p huabridge-cli -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+cargo run -p huabridge-cli -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
 ## Commands
@@ -76,8 +76,8 @@ The simulator only needs an obviously fake account id and no watch credential of
 ```sh
 export HUABRIDGE_USER_ID=12345678901234567890
 export HUABRIDGE_CREDENTIALS_FILE="$(mktemp -d)/credentials.json"
-cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch all --sim default --json
+cargo run -p huabridge-cli -- pair --sim first-bind --confirm-same-account-pair
+cargo run -p huabridge-cli -- fetch all --sim default --json
 ```
 
 `pair` writes the simulator credential to `HUABRIDGE_CREDENTIALS_FILE` when it is set, and to

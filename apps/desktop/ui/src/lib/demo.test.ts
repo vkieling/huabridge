@@ -11,7 +11,7 @@ const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
 const DEMO: DemoStatus = {
   enabled: true,
   label: "Simulator · demo data",
-  directory: "/tmp/huabridge-desktop-demo-example",
+  directory: "/tmp/huabridge-demo-example",
 };
 
 function watch(model: string): DeviceSummary {

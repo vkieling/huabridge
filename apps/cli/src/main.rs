@@ -1,4 +1,4 @@
-//! `huabridge-fit` command-line interface.
+//! `huabridge-cli` command-line interface.
 //!
 //! Commands, options, output shapes and safety prompts follow the documented CLI contract;
 //! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
@@ -35,7 +35,7 @@ use huabridge_sim::transport::SIM_ADDRESS;
 /// Top-level command line.
 #[derive(Debug, Parser)]
 #[command(
-    name = "huabridge-fit",
+    name = "huabridge-cli",
     version,
     long_version = concat!(
         env!("CARGO_PKG_VERSION"),
@@ -689,22 +689,22 @@ mod tests {
     #[test]
     fn every_command_is_declared() {
         for arguments in [
-            vec!["huabridge-fit", "doctor"],
-            vec!["huabridge-fit", "devices"],
-            vec!["huabridge-fit", "scan"],
-            vec!["huabridge-fit", "services", "--device", "AA:BB:CC:DD:EE:FF"],
-            vec!["huabridge-fit", "probe", "--device", "AA:BB:CC:DD:EE:FF"],
-            vec!["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-cli", "doctor"],
+            vec!["huabridge-cli", "devices"],
+            vec!["huabridge-cli", "scan"],
+            vec!["huabridge-cli", "services", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-cli", "probe", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-cli", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"],
             vec![
-                "huabridge-fit",
+                "huabridge-cli",
                 "pair",
                 "--device",
                 "AA:BB:CC:DD:EE:FF",
                 "--confirm-same-account-pair",
             ],
-            vec!["huabridge-fit", "fetch", "activity", "--since", "7d"],
-            vec!["huabridge-fit", "credentials", "status"],
-            vec!["huabridge-fit", "account", "status"],
+            vec!["huabridge-cli", "fetch", "activity", "--since", "7d"],
+            vec!["huabridge-cli", "credentials", "status"],
+            vec!["huabridge-cli", "account", "status"],
         ] {
             parse(&arguments).expect("command parses");
         }
@@ -713,7 +713,7 @@ mod tests {
     #[test]
     fn music_upload_takes_a_file_and_the_write_confirmation() {
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "music",
             "upload",
             "/tmp/glass_harbour.mp3",
@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn music_delete_takes_repeatable_ids_and_the_yes_flag() {
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "music",
             "delete",
             "--track-id",
@@ -784,15 +784,15 @@ mod tests {
             other => panic!("expected music delete, got {other:?}"),
         }
         // The dry run parses too; the command refuses an empty selection itself.
-        parse(&["huabridge-fit", "music", "delete"]).expect("empty selection parses");
+        parse(&["huabridge-cli", "music", "delete"]).expect("empty selection parses");
         // A music id is a u16.
-        assert!(parse(&["huabridge-fit", "music", "delete", "--track-id", "70000"]).is_err());
+        assert!(parse(&["huabridge-cli", "music", "delete", "--track-id", "70000"]).is_err());
     }
 
     #[test]
     fn watchfaces_take_a_name_and_delete_needs_its_confirmation() {
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "watchfaces",
             "activate",
             "face002",
@@ -810,7 +810,7 @@ mod tests {
             other => panic!("expected watchfaces activate, got {other:?}"),
         }
 
-        let cli = parse(&["huabridge-fit", "watchfaces", "delete", "face002"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "watchfaces", "delete", "face002"]).expect("parses");
         match cli.command {
             Command::Watchfaces {
                 command: WatchfacesCommand::Delete { name, confirm, .. },
@@ -822,7 +822,7 @@ mod tests {
         }
 
         parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "watchfaces",
             "delete",
             "face002",
@@ -835,28 +835,28 @@ mod tests {
     fn every_watch_write_takes_the_experimental_acknowledgement() {
         let cases = [
             vec![
-                "huabridge-fit",
+                "huabridge-cli",
                 "music",
                 "upload",
                 "track.mp3",
                 "--experimental-ok",
             ],
             vec![
-                "huabridge-fit",
+                "huabridge-cli",
                 "music",
                 "delete",
                 "--yes",
                 "--experimental-ok",
             ],
             vec![
-                "huabridge-fit",
+                "huabridge-cli",
                 "watchfaces",
                 "activate",
                 "face002",
                 "--experimental-ok",
             ],
             vec![
-                "huabridge-fit",
+                "huabridge-cli",
                 "watchfaces",
                 "delete",
                 "face002",
@@ -899,12 +899,12 @@ mod tests {
     #[test]
     fn fetch_accepts_every_area_name_and_the_documented_switches() {
         for area in huabridge_proto::policy::Area::ALL {
-            let cli = parse(&["huabridge-fit", "fetch", area.name()]).expect("area parses");
+            let cli = parse(&["huabridge-cli", "fetch", area.name()]).expect("area parses");
             assert!(matches!(cli.command, Command::Fetch { .. }));
         }
-        parse(&["huabridge-fit", "fetch", "all"]).expect("all parses");
+        parse(&["huabridge-cli", "fetch", "all"]).expect("all parses");
         parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "fetch",
             "all",
             "--since",
@@ -924,10 +924,10 @@ mod tests {
 
     #[test]
     fn max_records_is_bounded() {
-        assert!(parse(&["huabridge-fit", "fetch", "activity", "--max-records", "0"]).is_err());
+        assert!(parse(&["huabridge-cli", "fetch", "activity", "--max-records", "0"]).is_err());
         assert!(
             parse(&[
-                "huabridge-fit",
+                "huabridge-cli",
                 "fetch",
                 "activity",
                 "--max-records",
@@ -939,22 +939,22 @@ mod tests {
 
     #[test]
     fn sim_takes_an_optional_scenario_and_sim_files_implies_the_simulator() {
-        let cli = parse(&["huabridge-fit", "doctor", "--sim"]).expect("bare --sim");
+        let cli = parse(&["huabridge-cli", "doctor", "--sim"]).expect("bare --sim");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.sim, Some(Scenario::Default));
 
-        let cli = parse(&["huabridge-fit", "doctor", "--sim", "first-bind"]).expect("scenario");
+        let cli = parse(&["huabridge-cli", "doctor", "--sim", "first-bind"]).expect("scenario");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.sim, Some(Scenario::FirstBind));
 
-        let cli = parse(&["huabridge-fit", "doctor", "--sim", "nope"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor", "--sim", "nope"]).expect("parses");
         assert!(run_options(&cli).is_err());
     }
 
     #[test]
     fn the_simulator_can_run_every_command_without_a_device_option() {
         for command in ["doctor", "devices", "scan"] {
-            let cli = parse(&["huabridge-fit", command, "--sim", "default"]).expect("parses");
+            let cli = parse(&["huabridge-cli", command, "--sim", "default"]).expect("parses");
             let options = run_options(&cli).expect("options");
             options
                 .backend(command, None, false)
@@ -963,7 +963,7 @@ mod tests {
         // Without --sim the same commands do not need an address either. On a platform without a
         // live transport the only error left is that live Bluetooth is unsupported, never a missing
         // --device.
-        let cli = parse(&["huabridge-fit", "doctor"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor"]).expect("parses");
         let options = run_options(&cli).expect("options");
         if let Err(error) = options.backend("doctor", None, false) {
             assert!(
@@ -981,11 +981,11 @@ mod tests {
         assert!(parse_sim_push("34/").is_err());
         assert!(parse_sim_push("zz/01").is_err());
 
-        let cli = parse(&["huabridge-fit", "doctor", "--sim-push", "34/01"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor", "--sim-push", "34/01"]).expect("parses");
         assert!(run_options(&cli).is_err(), "the switch needs --sim");
 
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "doctor",
             "--sim",
             "--sim-push",
@@ -1002,24 +1002,24 @@ mod tests {
 
     #[test]
     fn timeout_is_validated() {
-        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "0"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor", "--timeout", "0"]).expect("parses");
         assert!(run_options(&cli).is_err());
-        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "121"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor", "--timeout", "121"]).expect("parses");
         assert!(run_options(&cli).is_err());
-        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "35"]).expect("parses");
+        let cli = parse(&["huabridge-cli", "doctor", "--timeout", "35"]).expect("parses");
         assert_eq!(run_options(&cli).expect("options").timeout.as_secs(), 35);
     }
 
     #[test]
     fn the_account_submission_switch_is_explicit_and_per_invocation() {
-        let cli = parse(&["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
+        let cli = parse(&["huabridge-cli", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
             .expect("plain diagnose parses");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.switches, ConnectSwitches::default());
         assert!(options.switches.submit_account, "the default stays on");
 
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "diagnose",
             "--device",
             "AA:BB:CC:DD:EE:FF",
@@ -1080,7 +1080,7 @@ mod tests {
     #[test]
     fn the_live_music_upload_accepts_the_documented_device_placeholder() {
         let cli = parse(&[
-            "huabridge-fit",
+            "huabridge-cli",
             "music",
             "upload",
             "track.mp3",

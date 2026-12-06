@@ -76,7 +76,7 @@ jobs:
       - name: Tests (workspace, desktop shell included)
         run: cargo test --workspace --no-fail-fast
       - name: Simulator smoke run
-        run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
+        run: cargo run --quiet -p huabridge-cli -- --sim default --json probe
 
   windows:
     name: Windows Rust gates
@@ -93,11 +93,11 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
       - name: "Clippy (desktop shell excluded: Windows has no desktop target)"
-        run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude huabridge --all-targets -- -D warnings
       - name: "Tests (desktop shell excluded: Windows has no desktop target)"
-        run: cargo test --workspace --exclude huabridge-desktop --no-fail-fast
+        run: cargo test --workspace --exclude huabridge --no-fail-fast
       - name: Simulator smoke run
-        run: cargo run --quiet -p huabridge-fit -- --sim default --json probe
+        run: cargo run --quiet -p huabridge-cli -- --sim default --json probe
 
   macos-bundle:
     name: macOS desktop bundle (unsigned)
@@ -125,7 +125,7 @@ jobs:
       - name: Upload the bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: huabridge-desktop-macos-unsigned
+          name: huabridge-macos-unsigned
           path: target/HuaBridge.app.zip
           if-no-files-found: error
           retention-days: 7

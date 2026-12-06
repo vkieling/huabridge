@@ -218,7 +218,7 @@ fn trace_filter(trace: bool, sync_timing: bool) -> Option<String> {
             "huabridge_proto::trace=debug,huabridge_session::channel=debug,\
              huabridge_session::connect=debug,huabridge_session::music_upload=debug,\
              huabridge_session::music_manage=debug,huabridge_transport::swift_helper=debug,\
-             huabridge_desktop_lib::providers=debug"
+             huabridge_lib::providers=debug"
                 .to_owned(),
         );
     }
@@ -766,7 +766,7 @@ mod tests {
         assert!(!sync.contains("huabridge_proto::trace"));
         assert!(!sync.contains("huabridge_session::channel"));
         assert!(!sync.contains("huabridge_transport::swift_helper"));
-        assert!(!sync.contains("huabridge_desktop_lib::providers"));
+        assert!(!sync.contains("huabridge_lib::providers"));
     }
 
     fn watchface_read(active: &str) -> huabridge_proto::codec::watchface::WatchfacesRead {
@@ -877,7 +877,7 @@ mod tests {
             "huabridge_session::music_upload=debug",
             "huabridge_session::music_manage=debug",
             "huabridge_transport::swift_helper=debug",
-            "huabridge_desktop_lib::providers=debug",
+            "huabridge_lib::providers=debug",
         ] {
             assert!(trace.contains(directive), "missing {directive}: {trace}");
         }
@@ -892,7 +892,7 @@ mod tests {
             "huabridge_session::music_upload=debug",
             "huabridge_session::music_manage=debug",
             "huabridge_transport::swift_helper=debug",
-            "huabridge_desktop_lib::providers=debug",
+            "huabridge_lib::providers=debug",
         ] {
             assert!(both.contains(directive), "missing {directive}: {both}");
         }

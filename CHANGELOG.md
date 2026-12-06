@@ -22,7 +22,7 @@ explicit acknowledgement before any write.
 - A SQLite store (`huabridge-store`) with JSON export and the Swift-compatible credential file.
 - A virtual Watch Fit 4 and Honor MagicWatch 2 simulator (`huabridge-sim`) for offline development
   and tests, with replayable scenarios.
-- The `huabridge-fit` CLI: `doctor`, `account`, `credentials`, `devices`, `scan`, `services`,
+- The `huabridge-cli` CLI: `doctor`, `account`, `credentials`, `devices`, `scan`, `services`,
   `probe`, `diagnose`, `pair`, `fetch`, `music upload|delete` and `watchfaces activate|delete`,
   with a `--sim` switch and a non-zero or partial-failure exit status for scripted use.
 - Read-only data areas: capabilities, device information, activity, sleep, workouts (including
@@ -41,7 +41,7 @@ explicit acknowledgement before any write.
   user's own `spotdl`, and YouTube/YouTube Music through the user's own `yt-dlp` and `ffmpeg`.
 - A macOS Bluetooth Classic helper (`HuaBridgeMacBT` and the `HuaBridgeBTHelper` NDJSON process),
   bundled with the CLI and desktop app so macOS grants Bluetooth access.
-- An About screen and `huabridge-fit --version` with the licence, source location and
+- An About screen and `huabridge-cli --version` with the licence, source location and
   non-affiliation notice; `NOTICE.md`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` ship in both
   bundles.
 - Contributor, security and conduct documents, issue and pull-request templates, Dependabot,
@@ -49,7 +49,7 @@ explicit acknowledgement before any write.
 
 ### Changed
 
-- The project is named HuaBridge (`huabridge-*` crates, the `huabridge-fit` CLI,
+- The project is named HuaBridge (`huabridge-*` crates, the `huabridge-cli` CLI,
   `~/.config/huabridge`, `HUABRIDGE_*` environment variables). Data and settings from the
   pre-rename locations and variable names are copied over once on first run; the originals are
   left in place.

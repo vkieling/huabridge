@@ -40,10 +40,10 @@ authorization for the class of operation in this conversation, and run each step
   - transport and SDP UUID (`docs/devices/README.md`, "Transport and the SDP service");
   - the recorded source file for the row (the `source` field in the registry);
   - `transactions_encrypted` and the authentication hint.
-- The account is configured: `huabridge-fit account status` prints the masked id and its source.
+- The account is configured: `huabridge-cli account status` prints the masked id and its source.
   Do not print `~/.config/huabridge/account.json` or `credentials.json`.
 - Build the live wrapper once: `scripts/build-cli-app.sh`. Every live example below uses
-  `target/HuaBridge.app/Contents/MacOS/huabridge-fit`. `cargo run` is not representative: the bundle
+  `target/HuaBridge.app/Contents/MacOS/huabridge-cli`. `cargo run` is not representative: the bundle
   carries the Bluetooth usage description macOS requires.
 - `samples/` stays git-ignored. Traces, PacketLogger captures, `.env` and raw protocol dumps never
   enter a commit, a PR or an issue.
@@ -59,9 +59,9 @@ live run is one attempt per change.
 ## 2. Radio-free checks and SDP
 
 ```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF
-target/HuaBridge.app/Contents/MacOS/huabridge-fit services --device AA:BB:CC:DD:EE:FF --json
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-cli services --device AA:BB:CC:DD:EE:FF --json
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 `diagnose` reads only state macOS already holds: the TCC grant, IOBluetooth's paired/connected
@@ -89,7 +89,7 @@ bond.
 ## 3. One pairing attempt
 
 ```sh
-HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
+HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-cli \
   pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json \
   2> "$TMPDIR/huawei-verify-honor-magicwatch-2-pair.log"
 ```
@@ -123,7 +123,7 @@ auth type, HiChain request id). It never prints values.
 ## 5. Report after pairing
 
 ```sh
-target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-cli diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 With the stored credential this opens **one read-only `fetch device` session** and reports:
@@ -162,19 +162,19 @@ transport timeout is not. Use a fresh sample root so this run is distinguishable
 
 ```sh
 OUT=samples/$(date +%F)-honor-magicwatch-2
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch device      --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch activity    --device AA:BB:CC:DD:EE:FF --since 7d --max-records 2000 --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch sleep       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch workouts    --device AA:BB:CC:DD:EE:FF --since 30d --no-workout-samples --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch alarms      --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch watchfaces  --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch apps        --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch music       --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch contacts    --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch p2p         --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch capabilities --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch device      --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch activity    --device AA:BB:CC:DD:EE:FF --since 7d --max-records 2000 --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch sleep       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch workouts    --device AA:BB:CC:DD:EE:FF --since 30d --no-workout-samples --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch alarms      --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch watchfaces  --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch apps        --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch music       --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch contacts    --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch p2p         --device AA:BB:CC:DD:EE:FF --out "$OUT"
 # Files last: it is the longest area and needs a link the phone is not holding.
-target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch files       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-cli fetch files       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
 ```
 
 - `--since`/`--until` accept `YYYY-MM-DD`, ISO 8601 or a day offset; the default window is the last

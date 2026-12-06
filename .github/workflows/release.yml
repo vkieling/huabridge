@@ -44,7 +44,7 @@ jobs:
       - name: Package the bundles
         run: |
           ditto -c -k --keepParent target/release/bundle/macos/HuaBridge.app \
-            target/huabridge-desktop-macos-unsigned.zip
+            target/huabridge-macos-unsigned.zip
           ditto -c -k --keepParent target/HuaBridge.app \
             target/huabridge-cli-macos-unsigned.zip
       - name: Upload the bundles
@@ -52,7 +52,7 @@ jobs:
         with:
           name: macos
           path: |
-            target/huabridge-desktop-macos-unsigned.zip
+            target/huabridge-macos-unsigned.zip
             target/huabridge-cli-macos-unsigned.zip
           if-no-files-found: error
           retention-days: 7
@@ -74,16 +74,16 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build the CLI
-        run: cargo build --release -p huabridge-fit
+        run: cargo build --release -p huabridge-cli
       - name: Package the CLI
         run: |
           mkdir -p dist
-          cp target/release/huabridge-fit dist/huabridge-fit-linux-x86_64
+          cp target/release/huabridge-cli dist/huabridge-cli-linux-x86_64
       - name: Upload the CLI
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux
-          path: dist/huabridge-fit-linux-x86_64
+          path: dist/huabridge-cli-linux-x86_64
           if-no-files-found: error
           retention-days: 7
 
@@ -99,17 +99,17 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build the CLI
-        run: cargo build --release -p huabridge-fit
+        run: cargo build --release -p huabridge-cli
       - name: Package the CLI
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/huabridge-fit.exe dist/huabridge-fit-windows-x86_64.exe
+          Copy-Item target/release/huabridge-cli.exe dist/huabridge-cli-windows-x86_64.exe
       - name: Upload the CLI
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
-          path: dist/huabridge-fit-windows-x86_64.exe
+          path: dist/huabridge-cli-windows-x86_64.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -130,10 +130,10 @@ jobs:
         working-directory: dist
         run: |
           sha256sum \
-            huabridge-desktop-macos-unsigned.zip \
+            huabridge-macos-unsigned.zip \
             huabridge-cli-macos-unsigned.zip \
-            huabridge-fit-linux-x86_64 \
-            huabridge-fit-windows-x86_64.exe > SHA256SUMS
+            huabridge-cli-linux-x86_64 \
+            huabridge-cli-windows-x86_64.exe > SHA256SUMS
           cat SHA256SUMS
       - name: Create the draft release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

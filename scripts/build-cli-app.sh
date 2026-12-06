@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the Rust CLI and the Swift Bluetooth helper (both release) and assembles
-# target/HuaBridge.app/Contents/MacOS/{huabridge-fit,huabridge-bt-helper} with an Info.plist that
+# target/HuaBridge.app/Contents/MacOS/{huabridge-cli,huabridge-bt-helper} with an Info.plist that
 # carries NSBluetoothAlwaysUsageDescription, the licence and notice resources the desktop bundle
 # also ships, and an ad-hoc signature.
 #
@@ -22,7 +22,7 @@ if [ -d /opt/homebrew/opt/rustup/bin ]; then
     export PATH
 fi
 
-cargo build -p huabridge-fit --release
+cargo build -p huabridge-cli --release
 
 # The helper lane builds the Swift binary; the script prints its absolute path last.
 HELPER=$(macos/scripts/build-helper.sh | tail -n 1)
@@ -44,7 +44,7 @@ RESOURCES="$CONTENTS/Resources"
 
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
-cp "$TARGET/release/huabridge-fit" "$MACOS/huabridge-fit"
+cp "$TARGET/release/huabridge-cli" "$MACOS/huabridge-cli"
 cp "$HELPER" "$MACOS/huabridge-bt-helper"
 cp "$ROOT/apps/cli/Info.plist" "$CONTENTS/Info.plist"
 
@@ -61,7 +61,7 @@ cat <<EOF
 Built $APP
 The bundle carries NSBluetoothAlwaysUsageDescription, which macOS requires for Bluetooth access.
 Run its CLI directly to keep output in this terminal:
-  "$MACOS/huabridge-fit" doctor
+  "$MACOS/huabridge-cli" doctor
 Offline commands need no bundle:
-  cargo run -p huabridge-fit -- fetch capabilities --sim default
+  cargo run -p huabridge-cli -- fetch capabilities --sim default
 EOF

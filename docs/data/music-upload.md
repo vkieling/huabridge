@@ -468,7 +468,7 @@ Run it with the bundled CLI (the `--device` address is still required for a live
 
 ```sh
 HUABRIDGE_UPLOAD_TIMING=1 \
-  target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> \
+  target/HuaBridge.app/Contents/MacOS/huabridge-cli music upload <file> \
   --device <ADDRESS> --confirm-upload
 ```
 
@@ -647,7 +647,7 @@ These are gaps in the sources, not guessed behaviour:
   `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent` and `watch_file_name`), the
   size-scaled deadline (`overall_upload_timeout`) and the round batch (`channel.send_batch`,
   `UploadOptions::with_batched_chunks`, `UPLOAD_BATCH_ENV`).
-- `apps/cli/src/commands.rs`: `huabridge-fit music upload <file> --confirm-upload`, which reads the
+- `apps/cli/src/commands.rs`: `huabridge-cli music upload <file> --confirm-upload`, which reads the
   `25/04`/`25/05` check on the upload connection itself, applies the shared check and prints step,
   bytes and KB/s.
 - `crates/huabridge-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in

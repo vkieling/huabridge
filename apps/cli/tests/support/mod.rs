@@ -32,7 +32,7 @@ impl TempHome {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "huabridge-fit-cli-{}-{id}-{name}",
+            "huabridge-cli-test-{}-{id}-{name}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&path);
@@ -124,7 +124,7 @@ pub fn seed_credential_token_at(path: &Path, token: &[u8]) {
 /// A CLI command with this test's environment.
 pub fn command(home: &TempHome) -> assert_cmd::Command {
     let mut command =
-        assert_cmd::Command::cargo_bin("huabridge-fit").expect("the CLI binary builds");
+        assert_cmd::Command::cargo_bin("huabridge-cli").expect("the CLI binary builds");
     command
         .current_dir(home.path())
         .env("HOME", home.path())

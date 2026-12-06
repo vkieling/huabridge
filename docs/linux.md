@@ -122,9 +122,9 @@ The transport reports only the class.
 ```sh
 sudo apt install libdbus-1-dev pkg-config bluez
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"   # only when rustup is not on PATH
-cargo check --target x86_64-unknown-linux-gnu -p huabridge-transport -p huabridge-fit
+cargo check --target x86_64-unknown-linux-gnu -p huabridge-transport -p huabridge-cli
 cargo test -p huabridge-transport --lib
-cargo clippy -p huabridge-transport -p huabridge-fit --all-targets -- -D warnings
+cargo clippy -p huabridge-transport -p huabridge-cli --all-targets -- -D warnings
 ```
 
 On macOS, the same Linux checks can run in an arm64 `rust:1.100.0-bookworm` container with the
@@ -140,13 +140,13 @@ docker run -d --name huabridge-linux-dev \
 docker exec huabridge-linux-dev sh -c \
   'apt-get update && apt-get install -y libdbus-1-dev pkg-config'
 docker exec huabridge-linux-dev sh -c \
-  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo check -p huabridge-transport -p huabridge-fit'
+  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo check -p huabridge-transport -p huabridge-cli'
 docker exec huabridge-linux-dev sh -c \
   'cd /work && CARGO_TARGET_DIR=/tmp/target cargo test -p huabridge-transport --lib'
 docker exec huabridge-linux-dev sh -c \
-  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo test -p huabridge-fit'
+  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo test -p huabridge-cli'
 docker exec huabridge-linux-dev sh -c \
-  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo clippy -p huabridge-transport -p huabridge-fit --all-targets -- -D warnings'
+  'cd /work && CARGO_TARGET_DIR=/tmp/target cargo clippy -p huabridge-transport -p huabridge-cli --all-targets -- -D warnings'
 ```
 
 The macOS-host `cargo check --target x86_64-unknown-linux-gnu -p huabridge-transport` stops at
@@ -159,10 +159,10 @@ Run these in order, one attempt per change, and record the evidence in
 [`devices/verification.md`](devices/verification.md). Stop on an on-watch reset, restore or
 phone-transfer prompt, and confirm Huawei Health still reconnects after the run.
 
-1. **Adapter and discovery** — `huabridge-fit doctor`, `devices` and `scan` on a Linux host with
+1. **Adapter and discovery** — `huabridge-cli doctor`, `devices` and `scan` on a Linux host with
    `bluetoothd` running. The paired Watch Fit 4 must appear with its advertised name. A scan must
    not need a watch address.
-2. **SDP view** — `huabridge-fit services --device <address>` must list the Huawei UUID
+2. **SDP view** — `huabridge-cli services --device <address>` must list the Huawei UUID
    `82FF3820-8411-400C-B85A-55BDB32CF060`. Its channel is expected to be absent because BlueZ does
    not expose it over D-Bus; confirm the SDP profile path still opens the channel.
 3. **Probe** — `probe --device <address>` must send exactly one `01/01` and receive the Fit 4 reply

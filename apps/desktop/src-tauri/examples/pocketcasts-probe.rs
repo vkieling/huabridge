@@ -6,7 +6,7 @@
 //! publisher URL. The opt-in trace line names only the endpoint, status and top-level key names.
 //!
 //! ```sh
-//! HUABRIDGE_TRACE=1 cargo run -p huabridge-desktop --example pocketcasts-probe
+//! HUABRIDGE_TRACE=1 cargo run -p huabridge --example pocketcasts-probe
 //! ```
 //!
 //! Run it from a checkout with an existing `~/.config/huabridge/providers/pocketcasts.json`
@@ -24,10 +24,8 @@
 // This example is a command-line report: printing the counts is the whole point.
 #![expect(clippy::print_stdout, reason = "the probe example prints its findings")]
 
-use huabridge_desktop_lib::providers::pocketcasts::{
-    API_BASE, PODCAST_API_BASE, PocketCastsClient,
-};
-use huabridge_desktop_lib::providers::store::ProviderStore;
+use huabridge_lib::providers::pocketcasts::{API_BASE, PODCAST_API_BASE, PocketCastsClient};
+use huabridge_lib::providers::store::ProviderStore;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

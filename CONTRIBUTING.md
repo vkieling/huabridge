@@ -62,7 +62,7 @@ apply to every contributor, not only to maintainers:
 - Install nothing as a side effect: write commands are explicit user commands, and experimental
   models need `--experimental-ok` (CLI) or the matching desktop warning.
 - Use the app wrapper (`scripts/build-cli-app.sh`, then
-  `target/HuaBridge.app/Contents/MacOS/huabridge-fit`) for live runs. The bundle carries the
+  `target/HuaBridge.app/Contents/MacOS/huabridge-cli`) for live runs. The bundle carries the
   Bluetooth usage description macOS requires; `cargo run` is not representative.
 - Ask the owner to re-enable phone Bluetooth and confirm Huawei Health still reconnects after a
   first file or music run.
@@ -100,7 +100,7 @@ After changing a `#[tauri::command]`, a DTO or an event, regenerate the checked-
 the repository root:
 
 ```sh
-cargo run -p huabridge-desktop --example export-bindings
+cargo run -p huabridge --example export-bindings
 ```
 
 Commit `apps/desktop/ui/src/bindings.ts`. Do not hand-edit it.
