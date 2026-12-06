@@ -98,25 +98,25 @@ describe("WorkoutDetail route tiles", () => {
   });
 });
 
-  function renderPanel(prefs: Prefs): string {
-    return renderToStaticMarkup(
-      <MemoryRouter>
-        <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
-      </MemoryRouter>,
-    );
-  }
+function renderPanel(prefs: Prefs): string {
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
+    </MemoryRouter>,
+  );
+}
 
-  const PREF_BASE: Prefs = {
-    mapTiles: true,
-    tileUrl: OSM_TILE_URL,
-    zoneMethod: "recorded",
-    maxHeartRateSource: "observed",
-    maxHeartRateAge: 30,
-    maxHeartRateManual: null,
-    restingHeartRateSource: "auto",
-    restingHeartRateManual: null,
-    zoneThresholds: { mhr: null, hrr: null, lthr: null },
-  };
+const PREF_BASE: Prefs = {
+  mapTiles: true,
+  tileUrl: OSM_TILE_URL,
+  zoneMethod: "recorded",
+  maxHeartRateSource: "observed",
+  maxHeartRateAge: 30,
+  maxHeartRateManual: null,
+  restingHeartRateSource: "auto",
+  restingHeartRateManual: null,
+  zoneThresholds: { mhr: null, hrr: null, lthr: null },
+};
 
 describe("WorkoutRoutePanel provider states", () => {
   it("gives an unusable stored URL a reset action and a Settings path", () => {
