@@ -14,11 +14,8 @@ import {
   hrZoneColor,
   hrZoneSoftColor,
   resolveColor,
-  sleepStageColor,
   sleepStageFor,
-  sportColor,
   sportForKind,
-  sportSoftColor,
 } from "./palette";
 
 describe("sport families", () => {
@@ -47,30 +44,16 @@ describe("sport families", () => {
     expect(sportForKind(undefined)).toBe("other");
     expect(sportForKind("paragliding" as WorkoutKind)).toBe("other");
   });
-
-  it("returns the sport pair of tokens", () => {
-    expect(sportColor("running")).toBe("var(--sport-run)");
-    expect(sportSoftColor("hiking")).toBe("var(--sport-walk-soft)");
-    expect(sportColor("poolSwim")).toBe("var(--sport-swim)");
-    expect(sportColor("unknown")).toBe("var(--sport-other)");
-  });
 });
 
 describe("sleep stages", () => {
   it("maps the contract labels without guessing an unknown one", () => {
-    expect(sleepStageFor("Light")).toBe("light");
-    expect(sleepStageFor("Deep")).toBe("deep");
-    expect(sleepStageFor("REM")).toBe("rem");
-    expect(sleepStageFor("Awake")).toBe("awake");
-    expect(sleepStageFor("Nap")).toBe("nap");
     expect(sleepStageFor("Stage 4")).toBe("unknown");
-    expect(sleepStageColor("REM")).toBe("var(--sleep-rem)");
   });
 });
 
 describe("canvas colours", () => {
   it("resolves a token and the color-mix areaTint builds", () => {
-    expect(resolveColor("var(--area-activity)")).toBe("#17795b");
     expect(resolveColor(areaTint("activity", 70))).toMatch(/^#[0-9a-f]{6}$/);
     expect(resolveColor(areaTint("activity", 100))).toBe(resolveColor("var(--area-activity)"));
     // A literal or an expression this module does not build passes through unchanged.

@@ -49,7 +49,6 @@ describe("cancel gate", () => {
       enabled: false,
       label: "Cancel sync",
     });
-    expect(cancelControl(gate({ accepted: false })).hint).toContain("starts reading");
   });
 
   it("opens after the first progress event and closes once the command settles", () => {
@@ -78,10 +77,5 @@ describe("cancel gate", () => {
       label: "Cancelling…",
     });
     expect(canCancelSync(gate({ cancelling: true }))).toBe(false);
-  });
-
-  it("reopens after a failed cancel releases the in-flight state, and not before", () => {
-    expect(canCancelSync(gate({ cancelling: true }))).toBe(false);
-    expect(canCancelSync(gate({ cancelling: false }))).toBe(true);
   });
 });

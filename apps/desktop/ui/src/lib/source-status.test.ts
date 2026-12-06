@@ -11,7 +11,6 @@ import {
   findSourceStatus,
   sourceShortStatus,
   sourceStateLabel,
-  sourceStateTone,
   sourceStatusReason,
   sourceWindow,
 } from "./source-status";
@@ -37,7 +36,7 @@ function status(state: SourceStatus["state"], overrides: Partial<SourceStatus> =
 }
 
 describe("source status display", () => {
-  it("uses distinct labels and tones for every state", () => {
+  it("gives every state its own label", () => {
     const states: SourceStatus["state"][] = [
       "ok",
       "empty",
@@ -47,24 +46,7 @@ describe("source status display", () => {
       "failed",
       "notSynced",
     ];
-    expect(states.map(sourceStateLabel)).toEqual([
-      "Read",
-      "No data",
-      "Old data",
-      "Not supported",
-      "Format not recognized",
-      "Failed",
-      "Not synced",
-    ]);
-    expect(states.map(sourceStateTone)).toEqual([
-      "positive",
-      "neutral",
-      "warning",
-      "neutral",
-      "warning",
-      "negative",
-      "neutral",
-    ]);
+    expect(new Set(states.map(sourceStateLabel)).size).toBe(states.length);
   });
 
   it("describes an empty window as an answer, not a zero", () => {

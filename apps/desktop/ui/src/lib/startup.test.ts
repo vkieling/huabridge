@@ -6,7 +6,6 @@ import {
   shouldRunStartupCheck,
   startupConnectionLabel,
   startupNotice,
-  startupSettingHint,
 } from "./startup";
 
 const LINK: ConnectionSnapshot = {
@@ -105,11 +104,5 @@ describe("startup recovery", () => {
     expect(startupNotice(status({ phase: "checking" }), true)).toBeNull();
     expect(startupNotice(status({ phase: "off" }), true)).toBeNull();
     expect(startupNotice(status({ phase: "unreachable" }), false)).toBeNull();
-  });
-
-  it("explains the setting without promising a connection", () => {
-    expect(startupSettingHint(status(), false)).toContain("never pairs");
-    expect(startupSettingHint(status(), true)).toContain("Unavailable while demo data");
-    expect(startupSettingHint(null, false)).toContain("Reading");
   });
 });

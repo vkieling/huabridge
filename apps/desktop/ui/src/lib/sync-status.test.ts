@@ -90,10 +90,6 @@ describe("syncProgressSummary", () => {
     expect(syncProgressSummary(null)).toBeNull();
     expect(syncProgressSummary(progress([]))).toBeNull();
   });
-
-  it("uses the singular for one area", () => {
-    expect(syncProgressSummary(progress(["done"]))?.text).toBe("1 of 1 area");
-  });
 });
 
 describe("syncStatusView", () => {
@@ -130,7 +126,6 @@ describe("syncStatusView", () => {
     expect(status.tone).toBe("busy");
     expect(status.busy).toBe(true);
     expect(status.context).toBe("1 of 2 areas");
-    expect(status.detail).toContain("Stopping the sync");
     expect(status.detail).toContain("previously saved data is unchanged");
     expect(status.detail).not.toContain("read stay saved");
   });

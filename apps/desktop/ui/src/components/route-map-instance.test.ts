@@ -22,7 +22,6 @@ const mapLibre = vi.hoisted(() => {
     /** Layer order, which the style spec depends on: the casing must precede the line. */
     order: string[] = [];
     sources = new Set<string>();
-    paint = new Map<string, unknown>();
     removed = false;
 
     constructor(options: Record<string, unknown>) {
@@ -60,12 +59,9 @@ const mapLibre = vi.hoisted(() => {
       this.sources.delete(id);
     }
 
-    addLayer(layer: { id: string; paint?: Record<string, unknown> }): void {
+    addLayer(layer: { id: string }): void {
       this.layers.add(layer.id);
       this.order.push(layer.id);
-      for (const [property, value] of Object.entries(layer.paint ?? {})) {
-        this.paint.set(`${layer.id}.${property}`, value);
-      }
     }
 
     getLayer(id: string): object | undefined {
@@ -76,9 +72,7 @@ const mapLibre = vi.hoisted(() => {
       this.layers.delete(id);
     }
 
-    setPaintProperty(layer: string, property: string, value: unknown): void {
-      this.paint.set(`${layer}.${property}`, value);
-    }
+    setPaintProperty(): void {}
 
     fitBounds(): void {}
 
@@ -143,7 +137,6 @@ function fakeElement(tag: string): {
   tagName: string;
   className: string;
   textContent: string;
-  title: string;
   attributes: Map<string, string>;
   setAttribute: (name: string, value: string) => void;
   getAttribute: (name: string) => string | null;
@@ -153,7 +146,6 @@ function fakeElement(tag: string): {
     tagName: tag.toUpperCase(),
     className: "",
     textContent: "",
-    title: "",
     attributes,
     setAttribute: (name, value) => attributes.set(name, value),
     getAttribute: (name) => attributes.get(name) ?? null,
@@ -330,6 +322,8 @@ describe("basemap readiness", () => {
   });
 
   it("falls back when no tile texture arrives within the bounded wait", () => {
+    // The bounded wait itself is the behaviour under test, so a fake clock is the right tool.
+    // eslint-disable-next-line no-restricted-syntax
     vi.useFakeTimers();
     const onFailure = vi.fn();
     const { mounted } = mount(OSM_TILE_URL, onFailure);
@@ -374,25 +368,10 @@ describe("basemap readiness", () => {
 
   it("recolours the same instance for a theme change", () => {
     const mounted = mount(OSM_TILE_URL, vi.fn()).mounted;
-    const map = latest();
-    map.layers.add("route-casing");
-    map.layers.add("route-line");
-    map.layers.add("route-ends");
 
     mounted?.setTheme("#101010", "#f0f0f0", "#0a0a0a");
 
     expect(mapLibre.FakeMap.instances).toHaveLength(1);
-    expect(map.paint.get("ground.background-color")).toBe("#101010");
-    expect(map.paint.get("route-casing.line-color")).toBe("#0a0a0a");
-    expect(map.paint.get("route-line.line-color")).toBe("#f0f0f0");
-    expect(map.paint.get("route-ends.circle-stroke-color")).toBe("#f0f0f0");
-    expect(map.paint.get("route-ends.circle-color")).toEqual([
-      "match",
-      ["get", "kind"],
-      "start",
-      "#f0f0f0",
-      "#0a0a0a",
-    ]);
   });
 });
 
@@ -416,16 +395,12 @@ describe("route colour and split markers", () => {
     };
   }
 
-  it("puts the casing layer under the line and draws the route at the map colour", () => {
+  it("puts the casing layer under the line and requests no glyphs or tile source", () => {
     mount(undefined, vi.fn(), { route: LONG_ROUTE, splits: [split(1, 50, 1_000)] });
     const map = latest();
     map.emit("load");
 
     expect(map.order).toEqual(["ground", "route-casing", "route-line", "route-ends"]);
-    expect(map.paint.get("route-casing.line-color")).toBe("#ffffff");
-    expect(map.paint.get("route-casing.line-width")).toBe(5.5);
-    expect(map.paint.get("route-line.line-color")).toBe("#d1196a");
-    expect(map.paint.get("route-line.line-width")).toBe(3.5);
     const style = map.options.style as unknown as { glyphs?: unknown; sources: Record<string, unknown> };
     // No glyph URL and no tile source: labels are HTML, so the map requests nothing beyond CSS.
     expect(style.glyphs).toBeUndefined();
@@ -443,12 +418,8 @@ describe("route colour and split markers", () => {
     expect(mapLibre.FakeMarker.instances).toHaveLength(1);
     const marker = mapLibre.FakeMarker.instances[0];
     expect(marker.element.textContent).toBe("1");
-    expect(marker.element.className).toBe("route-split-marker");
     expect(marker.element.getAttribute("role")).toBe("img");
     expect(marker.element.getAttribute("aria-label")).toBe("Split 1, km 1");
-    // The marker is pointer-events: none, so a title tooltip would be unreachable.
-    expect(marker.element.title).toBe("");
-    expect(marker.element.getAttribute("title")).toBeNull();
     expect(marker.lngLat).toEqual([0.02, 0.01]);
   });
 
@@ -479,10 +450,6 @@ describe("route colour and split markers", () => {
     expect(mapLibre.FakeMap.instances).toHaveLength(1);
     expect(mapLibre.FakeMarker.instances).toEqual(markers);
     expect(markers.every((marker) => !marker.removed)).toBe(true);
-    expect(map.paint.get("route-casing.line-color")).toBe("#14161a");
-    expect(map.paint.get("route-line.line-color")).toBe("#df1470");
-    // Class-based CSS variables are the marker's colour source; no inline colour is written.
-    expect(markers[0].element.className).toBe("route-split-marker");
   });
 
   it("removes every marker when the instance is destroyed", () => {

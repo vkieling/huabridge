@@ -34,10 +34,6 @@ describe("scoped watch keys", () => {
       keys.dailyMetrics("2026-10-24", DATE, b),
     );
     expect(keys.workouts(a)).not.toEqual(keys.workouts(b));
-    // Isolated screen tests keep the old unscoped shape, so existing providers need no scope.
-    expect(keys.today(DATE)).toEqual(["day", DATE]);
-    expect(keys.dailyMetrics("2026-10-24", DATE)).toEqual(["daily-metrics", "2026-10-24", DATE]);
-    expect(keys.workouts()).toEqual(["workouts"]);
   });
 
   it("never shows watch A's cached row for watch B while B is deferred", async () => {

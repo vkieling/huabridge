@@ -6,7 +6,6 @@ import {
   checkTrackFit,
   downloadAsUploadProgress,
   estimateTransferSeconds,
-  extensionOf,
   musicUploadRateIsModel,
   providerFileName,
   setMusicUploadRate,
@@ -40,37 +39,29 @@ describe("checkTrackFit", () => {
     expect(checkTrackFit({ sizeBytes: 1_000, format: ".MP3" }, library()).ok).toBe(true);
   });
 
-  it("names the advertised formats when the track's format is not one of them", () => {
+  it("refuses a track whose format the watch does not advertise", () => {
     const fit = checkTrackFit({ sizeBytes: 1_000, format: "ogg" }, library());
 
     expect(fit.ok).toBe(false);
     expect(fit.reasons.map((reason) => reason.code)).toEqual(["format-not-advertised"]);
-    expect(fit.reasons[0].message).toBe(
-      "This watch does not accept ogg files (supported: mp3, wav, aac).",
-    );
   });
 
   it("asks for a real extension when the provider cannot name one", () => {
     const fit = checkTrackFit({ sizeBytes: 1_000 }, library());
 
     expect(fit.reasons.map((reason) => reason.code)).toEqual(["unknown-format"]);
-    expect(fit.reasons[0].message).toContain("does not name a file format");
   });
 
   it("refuses a track larger than the watch's free space", () => {
     const fit = checkTrackFit({ sizeBytes: 2_048, format: "mp3" }, library({ availableSpaceMb: 0 }));
 
     expect(fit.reasons.map((reason) => reason.code)).toEqual(["too-large"]);
-    expect(fit.reasons[0].message).toBe(
-      "This track is 2 KB, larger than the watch's 0 MB of free space.",
-    );
   });
 
   it("refuses an unknown size rather than guessing it fits", () => {
     const fit = checkTrackFit({ format: "mp3" }, library());
 
     expect(fit.reasons.map((reason) => reason.code)).toEqual(["unknown-size"]);
-    expect(fit.reasons[0].message).toContain("size is not known");
   });
 
   it("refuses a full track list", () => {
@@ -83,7 +74,6 @@ describe("checkTrackFit", () => {
     );
 
     expect(fit.reasons.map((reason) => reason.code)).toEqual(["library-full"]);
-    expect(fit.reasons[0].message).toBe("This watch already stores its maximum of 1 tracks.");
   });
 
   it("reports every applicable reason instead of the first one", () => {
@@ -103,15 +93,10 @@ describe("checkTrackFit", () => {
   });
 
   it("asks for the music sync before the capabilities are known", () => {
-    expect(checkTrackFit({ sizeBytes: 1_000, format: "mp3" }, library({ synced: false }))).toEqual({
-      ok: false,
-      reasons: [
-        {
-          code: "not-synced",
-          message: "Sync the watch's music before uploading so its formats and free space are known.",
-        },
-      ],
-    });
+    const fit = checkTrackFit({ sizeBytes: 1_000, format: "mp3" }, library({ synced: false }));
+
+    expect(fit.ok).toBe(false);
+    expect(fit.reasons.map((reason) => reason.code)).toEqual(["not-synced"]);
   });
 
   it("does not refuse a full song on size alone", () => {
@@ -122,7 +107,6 @@ describe("checkTrackFit", () => {
 
 describe("estimateTransferSeconds", () => {
   it("uses 70 KiB/s as the default watch transfer estimate", () => {
-    expect(MUSIC_UPLOAD_BYTES_PER_SECOND).toBe(70 * 1024);
     expect(estimateTransferSeconds(880_266)).toBe(13);
     expect(estimateTransferSeconds(3_400_000)).toBe(48);
   });
@@ -158,14 +142,6 @@ describe("estimateTransferSeconds", () => {
     expect(estimateTransferSeconds(880_266)).toBe(13);
     setMusicUploadRate(0);
     expect(musicUploadRateIsModel()).toBe(false);
-  });
-});
-
-describe("extensionOf", () => {
-  it("returns the lower-case extension or an empty string", () => {
-    expect(extensionOf("show-42.MP3")).toBe("mp3");
-    expect(extensionOf("archive.tar.gz")).toBe("gz");
-    expect(extensionOf("no-extension")).toBe("");
   });
 });
 

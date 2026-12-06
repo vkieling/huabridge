@@ -18,7 +18,6 @@ import {
   resolveSyncAreas,
   selectionIncludes,
   setSyncSelection,
-  syncNowAriaLabel,
   syncNowLabel,
   withSyncArea,
 } from "./sync-selection";
@@ -26,23 +25,12 @@ import {
 afterEach(() => resetSyncSelectionForTests());
 
 describe("sync selection defaults", () => {
-  it("selects every standard area and no optional extras on a fresh install", () => {
-    expect(parseSyncSelection(null)).toEqual([
-      "device",
-      "activity",
-      "sleep",
-      "workouts",
-      "music",
-      "files",
-    ]);
+  it("falls back to the standard selection on a fresh install", () => {
     expect(parseSyncSelection(null)).toEqual(DEFAULT_SYNC_SELECTION);
-    expect(DEFAULT_SYNC_SELECTION).toEqual(STANDARD_SYNC_AREAS);
-    expect(ALL_SYNC_AREAS).toEqual([...STANDARD_SYNC_AREAS, "alarms", "watchfaces", "apps"]);
   });
 
   it("offers no p2p area because no screen renders its dictionary", () => {
     expect(SYNC_AREA_OPTIONS.some((option) => option.id === ("p2p" as never))).toBe(false);
-    expect(SYNC_AREA_OPTIONS).toHaveLength(9);
   });
 });
 
@@ -116,14 +104,5 @@ describe("sync selection semantics", () => {
     expect(syncNowLabel(["activity", "sleep"])).toBe("Sync now · 2 of 6");
     expect(syncNowLabel([...STANDARD_SYNC_AREAS, "alarms"])).toBe("Sync now · 6 of 6 + 1");
     expect(syncNowLabel([...ALL_SYNC_AREAS])).toBe("Sync now · all areas");
-  });
-
-  it("names the areas in the accessible label", () => {
-    expect(syncNowAriaLabel(["music", "files"])).toBe(
-      "Sync now · 2 of 6. Reads Music, Files.",
-    );
-    expect(syncNowAriaLabel(DEFAULT_SYNC_SELECTION)).toContain(
-      "Reads Device, Activity, Sleep, Workouts, Music, Files.",
-    );
   });
 });

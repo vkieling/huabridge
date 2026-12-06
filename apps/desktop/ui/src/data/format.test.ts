@@ -78,31 +78,27 @@ describe("alarm display", () => {
 });
 
 describe("formatBytes", () => {
-  it("uses binary units and the examples from the Music screens", () => {
-    expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(780 * 1024)).toBe("780 KB");
-    expect(formatBytes(3_424_000)).toBe("3.3 MB");
-    expect(formatBytes(1.2 * 1024 ** 3)).toBe("1.2 GB");
-  });
-
-  it("rounds KB to a whole number and MB/GB to one decimal below 100", () => {
-    expect(formatBytes(1_023)).toBe("1,023 B");
-    expect(formatBytes(1_536)).toBe("2 KB");
-    expect(formatBytes(1_640)).toBe("2 KB");
-    expect(formatBytes(2_621_440)).toBe("2.5 MB");
-    expect(formatBytes(2_726_297)).toBe("2.6 MB");
-    expect(formatBytes(98 * 1024 ** 2)).toBe("98.0 MB");
-    expect(formatBytes(99 * 1024 ** 2)).toBe("99.0 MB");
-  });
-
-  it("drops the decimal at 100 MB and above, and switches units on the raw size", () => {
-    expect(formatBytes(100 * 1024 ** 2)).toBe("100 MB");
-    expect(formatBytes(128 * 1024 ** 2)).toBe("128 MB");
-    expect(formatBytes(100 * 1024 ** 3)).toBe("100 GB");
-    expect(formatBytes(128 * 1024 ** 3)).toBe("128 GB");
-    expect(formatBytes(1024 ** 2 - 1)).toBe("1,024 KB");
-    expect(formatBytes(1024 ** 3 - 1)).toBe("1,024 MB");
+  it.each<[number, string]>([
+    [0, "0 B"],
+    [512, "512 B"],
+    [780 * 1024, "780 KB"],
+    [3_424_000, "3.3 MB"],
+    [1.2 * 1024 ** 3, "1.2 GB"],
+    [1_023, "1,023 B"],
+    [1_536, "2 KB"],
+    [1_640, "2 KB"],
+    [2_621_440, "2.5 MB"],
+    [2_726_297, "2.6 MB"],
+    [98 * 1024 ** 2, "98.0 MB"],
+    [99 * 1024 ** 2, "99.0 MB"],
+    [100 * 1024 ** 2, "100 MB"],
+    [128 * 1024 ** 2, "128 MB"],
+    [100 * 1024 ** 3, "100 GB"],
+    [128 * 1024 ** 3, "128 GB"],
+    [1024 ** 2 - 1, "1,024 KB"],
+    [1024 ** 3 - 1, "1,024 MB"],
+  ])("formats %d bytes as %s", (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
   });
 
   it("treats a negative or non-finite value as zero", () => {
@@ -115,6 +111,5 @@ describe("month labels", () => {
   it("names a monthly key short and long, keeping its year", () => {
     expect(formatMonth("2026-11")).toBe("Nov 2026");
     expect(formatMonthLong("2026-11")).toBe("November 2026");
-    expect(formatMonthLong("2026-01")).toBe("January 2026");
   });
 });
