@@ -309,6 +309,7 @@ fn summary_fields(workout: &WorkoutTruth) -> Vec<TlvField> {
         TlvField::new(0x1c, workout.max_altitude_tenths.to_be_bytes()),
         TlvField::new(0x1d, workout.min_altitude_tenths.to_be_bytes()),
         TlvField::new(0x20, [workout.anaerobic_effect_tenths]),
+        TlvField::new(0x24, [workout.hr_zone_type]),
     ]
 }
 

@@ -10,13 +10,16 @@ import {
   buildSplits,
   buildZones,
   dayHasRecords,
+  hrZoneBounds,
   metricWindow,
+  resolveHrZoneReference,
   stageLabel,
   stageTotals,
   summarizeConsistency,
   syncFraction,
   weekdayAverage,
   type DayMetric,
+  type HrZoneConfig,
 } from "./derive";
 import { addDays, formatDistance, formatDuration, formatPace } from "./format";
 import type { AreaProgress, SleepNight, SleepStageRun, WorkoutSample } from "./types";
@@ -210,28 +213,123 @@ describe("weekdayAverage", () => {
   });
 });
 
-describe("buildZones", () => {
-  it("counts one second per sample inside the matching zone", () => {
-    const samples = Array.from({ length: 60 }, (_, index) => sample(index, { heartRate: 150 }));
-    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 1 });
-    expect(zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(60);
-    const fourth = zones.find((zone) => zone.zone === 4);
-    expect(fourth?.seconds).toBe(60);
-    expect(fourth?.minBpm).toBe(144);
-    expect(fourth?.maxBpm).toBe(162);
+describe("hr zones", () => {
+  function zoneConfig(overrides: Partial<HrZoneConfig> = {}): HrZoneConfig {
+    return {
+      method: "mhr",
+      recordedMethod: null,
+      maxSource: "observed",
+      age: 30,
+      manualMaxHeartRate: null,
+      observedMaxHeartRate: 200,
+      sessionMaxHeartRate: 195,
+      restingSource: "auto",
+      manualRestingHeartRate: null,
+      autoRestingHeartRate: 60,
+      customThresholds: null,
+      ...overrides,
+    };
+  }
+
+  it.each([
+    ["mhr", [100, 120, 140, 160, 180]],
+    ["hrr", [143, 164, 178, 183, 193]],
+    ["lthr", [120, 143, 159, 174, 183]],
+  ] as const)("uses the %s lower bounds at 200/60 bpm", (method, expected) => {
+    const zones = hrZoneBounds(method, 200, 60);
+
+    expect(zones.map((zone) => zone.minBpm)).toEqual(expected);
+    expect(zones.map((zone) => zone.maxBpm)).toEqual([...expected.slice(1), 220]);
   });
 
-  it("leaves samples below half the maximum out of every zone", () => {
-    const samples = [sample(0, { heartRate: 80 }), sample(1, { heartRate: 120 })];
-    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 1 });
-    expect(zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(1);
-    expect(zones.find((zone) => zone.zone === 2)?.seconds).toBe(1);
+  it.each([
+    ["mhr", [40, 55, 65, 75, 85], [80, 110, 130, 150, 170]],
+    ["hrr", [50, 60, 70, 80, 90], [130, 144, 158, 172, 186]],
+    ["lthr", [60, 70, 80, 90, 100], [107, 125, 143, 161, 179]],
+  ] as const)("honours custom %s thresholds", (method, custom, expected) => {
+    const zones = hrZoneBounds(method, 200, 60, {
+      [method]: custom,
+    });
+
+    expect(zones.map((zone) => zone.minBpm)).toEqual(expected);
   });
 
-  it("applies the sample interval to each reading", () => {
-    const samples = Array.from({ length: 10 }, (_, index) => sample(index * 5, { heartRate: 170 }));
-    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 5 });
-    expect(zones.find((zone) => zone.zone === 5)?.seconds).toBe(50);
+  it("ignores an incomplete or unordered custom threshold list", () => {
+    const zones = hrZoneBounds("mhr", 200, 60, { mhr: [40, 55, 65, 75] });
+
+    expect(zones.map((zone) => zone.minBpm)).toEqual([100, 120, 140, 160, 180]);
+  });
+
+  it.each([
+    ["recorded", "hrr", "hrr", "workout"],
+    ["recorded", null, "mhr", "fallback"],
+    ["lthr", "hrr", "lthr", "settings"],
+  ] as const)(
+    "resolves the %s preference with a %s recorded method to %s",
+    (method, recordedMethod, expectedMethod, expectedSource) => {
+      const reference = resolveHrZoneReference(
+        zoneConfig({ method, recordedMethod }),
+      );
+
+      expect(reference.method).toBe(expectedMethod);
+      expect(reference.methodSource).toBe(expectedSource);
+    },
+  );
+
+  it("counts each sample by the time to the next one and caps a pause", () => {
+    const samples = [
+      sample(0, { heartRate: 110 }),
+      sample(10, { heartRate: 170 }),
+      sample(70, { heartRate: 150 }),
+      sample(400, { heartRate: 110 }),
+    ];
+    const result = buildZones(samples, zoneConfig());
+    const seconds = Object.fromEntries(result.zones.map((zone) => [zone.zone, zone.seconds]));
+
+    expect(seconds).toEqual({ 1: 70, 2: 0, 3: 60, 4: 60, 5: 0 });
+    expect(result.zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(190);
+  });
+
+  it("leaves samples below Z1 out of every zone", () => {
+    const samples = [
+      sample(0, { heartRate: 80 }),
+      sample(1, { heartRate: 120 }),
+      sample(2, { heartRate: 150 }),
+    ];
+    const result = buildZones(samples, zoneConfig());
+
+    expect(result.zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(2);
+    expect(result.zones.find((zone) => zone.zone === 1)?.seconds).toBe(0);
+    expect(result.zones.find((zone) => zone.zone === 2)?.seconds).toBe(1);
+    expect(result.zones.find((zone) => zone.zone === 3)?.seconds).toBe(1);
+  });
+
+  it("returns the method and the references it used", () => {
+    const result = buildZones([sample(0, { heartRate: 150 })], zoneConfig({
+      maxSource: "age",
+      restingSource: "manual",
+      manualRestingHeartRate: 52,
+    }));
+
+    expect(result.hrZoneMethod).toBe("mhr");
+    expect(result.hrMaxSource).toBe("age");
+    expect(result.restingHrSource).toBe("manual");
+    expect(result.hrMaxReference).toBe(190);
+    expect(result.restingHrReference).toBe(52);
+  });
+
+  it("falls back to the observed references when a manual value is unusable", () => {
+    const result = buildZones([sample(0, { heartRate: 150 })], zoneConfig({
+      maxSource: "manual",
+      manualMaxHeartRate: null,
+      restingSource: "manual",
+      manualRestingHeartRate: null,
+    }));
+
+    expect(result.hrMaxSource).toBe("observed");
+    expect(result.hrMaxReference).toBe(200);
+    expect(result.restingHrSource).toBe("auto");
+    expect(result.restingHrReference).toBe(60);
   });
 });
 

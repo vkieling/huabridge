@@ -108,6 +108,35 @@ pub struct WorkoutNumbers {
     pub diving: bool,
 }
 
+/// Heart-rate zone calculation method from `17/08` tag `24` (`hrZoneType`).
+///
+/// Gadgetbridge calls the known codes `HUAWEI_CALCULATE_METHOD_MHR` (`0`), `HRR` (`1`) and
+/// `LTHR` (`3`); any other byte is kept as [`HrZoneMethod::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HrZoneMethod {
+    /// `0`: maximum heart rate.
+    Mhr,
+    /// `1`: heart-rate reserve.
+    Hrr,
+    /// `3`: lactate threshold heart rate.
+    Lthr,
+    /// A code outside the documented set; the raw byte is kept.
+    Unknown(u8),
+}
+
+impl HrZoneMethod {
+    /// Decodes tag `24`; `None` when the tag is absent.
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => Self::Mhr,
+            1 => Self::Hrr,
+            3 => Self::Lthr,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
 /// A `17/08` workout summary. Every field is optional because the watch omits unused tags.
 ///
 /// Keys match the Swift dictionary, including `startISO`, `endISO` and `maxMET`.
@@ -221,6 +250,12 @@ pub struct WorkoutSummary {
     /// Tag `66`: recovery heart rates, one byte per minute.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_heart_rates: Option<Vec<u16>>,
+    /// Tag `24`: heart-rate zone calculation method (`hrZoneType`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hr_zone_method: Option<HrZoneMethod>,
+    /// `e7` key `300010037`: posture type, `1` upright, `2` sitting, `3` swimming, `4` other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posture_type: Option<u8>,
     /// `e7 { 68 key, 69 string }`: additional summary values keyed by dictionary id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra: Option<BTreeMap<String, String>>,
@@ -447,6 +482,9 @@ pub enum SectionsReply {
     /// Decoded sections; may be empty when the page carried no recognised field.
     Sections(Vec<Section>),
 }
+
+/// `e7` key for the posture type (`postureType` in Gadgetbridge's `huaweiIdToKey`).
+const POSTURE_TYPE_KEY: &str = "300010037";
 
 /// Activity type names reported by `17/08` tag `14`.
 ///
@@ -714,6 +752,9 @@ pub fn parse_totals_container(container: &Tlv) -> WorkoutSummary {
     if let Some(value) = int(0x20) {
         summary.training_effect_anaerobic = Some(value as f64 / 10.0);
     }
+    if let Some(value) = int(0x24).and_then(|value| u8::try_from(value).ok()) {
+        summary.hr_zone_method = Some(HrZoneMethod::from_code(value));
+    }
     if let Some(value) = int(0x10) {
         summary.max_met = Some(value);
         summary.vo2_max_ml_kg_min = Some(value as f64 * 3.5 / 65_536.0);
@@ -767,6 +808,9 @@ pub fn parse_totals_container(container: &Tlv) -> WorkoutSummary {
         }
     }
     if !extra.is_empty() {
+        summary.posture_type = extra
+            .get(POSTURE_TYPE_KEY)
+            .and_then(|raw| raw.trim().parse::<u8>().ok());
         summary.extra = Some(extra);
     }
     summary
@@ -1319,6 +1363,65 @@ mod tests {
         assert_eq!(parse_supports_new_steps(&with), Ok(true));
         assert_eq!(parse_supports_new_steps(&without), Ok(false));
         assert_eq!(parse_supports_new_steps(&[]), Ok(false));
+    }
+
+    #[test]
+    fn summary_decodes_the_hr_zone_method_and_keeps_unknown_codes() {
+        let cases = [
+            (Some(0u8), Some(HrZoneMethod::Mhr)),
+            (Some(1), Some(HrZoneMethod::Hrr)),
+            (Some(3), Some(HrZoneMethod::Lthr)),
+            (Some(2), Some(HrZoneMethod::Unknown(2))),
+            (Some(255), Some(HrZoneMethod::Unknown(255))),
+            (None, None),
+        ];
+        for (code, expected) in cases {
+            let mut fields = vec![field(0x02, vec![0x00, 0x07])];
+            if let Some(code) = code {
+                fields.push(field(0x24, vec![code]));
+            }
+            let container = Tlv::encode(&fields);
+            let Ok(container) = Tlv::parse(&container) else {
+                panic!("valid container");
+            };
+            let summary = parse_totals_container(&container);
+            assert_eq!(summary.hr_zone_method, expected, "tag 24 = {code:?}");
+        }
+    }
+
+    #[test]
+    fn summary_decodes_posture_type_from_the_extra_values() {
+        for (raw, expected) in [
+            ("1", Some(1)),
+            ("2", Some(2)),
+            ("3", Some(3)),
+            ("4", Some(4)),
+            ("9", Some(9)),
+            ("", None),
+            ("upright", None),
+        ] {
+            let container = Tlv::encode(&[
+                field(0x02, vec![0x00, 0x07]),
+                field(
+                    0xe7,
+                    Tlv::encode(&[
+                        field(0x68, 300_010_037u32.to_be_bytes().to_vec()),
+                        field(0x69, raw.as_bytes().to_vec()),
+                    ]),
+                ),
+            ]);
+            let Ok(container) = Tlv::parse(&container) else {
+                panic!("valid container");
+            };
+            let summary = parse_totals_container(&container);
+            assert_eq!(summary.posture_type, expected, "postureType = {raw:?}");
+        }
+
+        let container = Tlv::encode(&[field(0x02, vec![0x00, 0x07])]);
+        let Ok(container) = Tlv::parse(&container) else {
+            panic!("valid container");
+        };
+        assert_eq!(parse_totals_container(&container).posture_type, None);
     }
 
     #[test]

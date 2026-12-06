@@ -37,6 +37,7 @@ Request: `81 { 02 number u16 }`. Response: `81 { … }` with:
 | `0D` | workout load | int |
 | `0E` | aerobic training effect | int ÷ 10 |
 | `20` | anaerobic training effect | u8 ÷ 10 |
+| `24` | hrZoneMethod | u8: `0` MHR, `1` HRR, `3` LTHR; other values kept raw |
 | `10` | **maxMET** | int; VO₂max = maxMET × 3.5 ÷ 65536 ml/kg/min |
 | `11` | recovery time | u16, minutes |
 | `14` | activity type | u8 (table below) |
@@ -46,6 +47,9 @@ Request: `81 { 02 number u16 }`. Response: `81 { … }` with:
 | `63` | training points | |
 | `66` | recovery heart rates | bytes |
 | `E7… { 68 key u32, 69 value str }` | extra values (water type, depth, posture) | |
+
+`E7` key `300010037` is `postureType`, an integer string: `1` upright, `2` sitting, `3` swimming,
+`4` other.
 
 **VO₂max:** the reference client derives it from each workout's `maxMET`. There is no standalone VO₂max
 request. The CLI also emits `maxMET`, so the raw value is visible. The value is shown as a

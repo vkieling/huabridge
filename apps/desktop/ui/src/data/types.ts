@@ -420,6 +420,13 @@ export interface WorkoutSummary {
   aerobicTe: number | null;
   anaerobicTe: number | null;
   hasRoute: boolean;
+  /**
+   * The zone method the watch recorded for this workout. Optional until the generated bindings
+   * carry it; a missing or null value means the workout did not report one.
+   */
+  hrZoneMethod?: HrZoneMethod | null;
+  /** The watch's own posture value from the summary extras; null when it did not report one. */
+  postureType?: number | null;
 }
 
 export interface WorkoutSample {
@@ -437,6 +444,24 @@ export interface GeoPoint {
   /** Seconds from the workout start. */
   t: number;
 }
+
+/** A heart-rate zone method: percent of maximum, reserve, or lactate threshold. */
+export type HrZoneMethod = "mhr" | "hrr" | "lthr";
+
+/** The method preference; `recorded` uses the workout's own method and falls back to `mhr`. */
+export type HrZoneMethodChoice = "recorded" | HrZoneMethod;
+
+/** Where the effective method came from. */
+export type HrZoneMethodSource = "workout" | "settings" | "fallback";
+
+/** Where the maximum heart rate used for the zone bounds came from. */
+export type HrMaxSource = "observed" | "age" | "manual";
+
+/** Where the resting heart rate used for the zone bounds came from. */
+export type RestingHrSource = "auto" | "manual";
+
+/** Five lower-bound percentages, one for each zone, in zone order. */
+export type HrZoneThresholds = [number, number, number, number, number];
 
 export interface HrZone {
   zone: 1 | 2 | 3 | 4 | 5;
@@ -488,8 +513,20 @@ export interface WorkoutDetail extends WorkoutSummary {
   elevation: { gainMeters: number; lossMeters: number; minMeters: number; maxMeters: number } | null;
   /** Median VO₂max of the same kind of session over the window, drawn beside this workout's value. */
   vo2MaxBaseline: number | null;
-  /** Highest heart rate seen in the last 30 days; the zones' percentage reference. */
+  /** Highest heart rate seen in the last 30 days; the zones' observed maximum. */
   hrMaxBaseline: number | null;
+  /** The method the zones were calculated with, after resolving the preference. */
+  hrZoneMethod: HrZoneMethod;
+  /** Whether that method came from the workout, the setting, or the recorded->MHR fallback. */
+  hrZoneMethodSource: HrZoneMethodSource;
+  /** The method the workout itself recorded, when it reported one. */
+  recordedHrZoneMethod: HrZoneMethod | null;
+  /** Where the max and resting references actually used came from. */
+  hrMaxSource: HrMaxSource;
+  restingHrSource: RestingHrSource;
+  /** The bpm values the zone bounds were computed from. */
+  hrMaxReference: number;
+  restingHrReference: number;
   /** Which local formats can represent this workout without inventing a value. */
   export: WorkoutExportAvailability;
   notes: string[];

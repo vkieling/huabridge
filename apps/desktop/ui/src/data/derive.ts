@@ -8,18 +8,25 @@
 import { addDays, formatMonth, isoMinutes, monthKey, weekdayIndex } from "./format";
 import type {
   AreaProgress,
+  HrMaxSource,
   HrZone,
+  HrZoneMethod,
+  HrZoneMethodChoice,
+  HrZoneMethodSource,
+  HrZoneThresholds,
   IsoDate,
   MetricId,
   MetricPoint,
   MetricSeries,
   RangeKey,
+  RestingHrSource,
   SleepConsistency,
   SleepNight,
   SleepStageRun,
   WorkoutSample,
   WorkoutSplit,
 } from "./types";
+import type { Prefs } from "../lib/prefs";
 
 /* ------------------------------------------------------------------ metrics */
 
@@ -300,41 +307,263 @@ export function weekdayAverage(series: MetricSeries, weekday: number, excludeDat
 
 /* -------------------------------------------------------------------- zones */
 
-const ZONE_BOUNDS = [
-  { zone: 1 as const, label: "Z1", low: 0.5, high: 0.6 },
-  { zone: 2 as const, label: "Z2", low: 0.6, high: 0.7 },
-  { zone: 3 as const, label: "Z3", low: 0.7, high: 0.8 },
-  { zone: 4 as const, label: "Z4", low: 0.8, high: 0.9 },
-  { zone: 5 as const, label: "Z5", low: 0.9, high: 1.0 },
-];
+/**
+ * Huawei / Gadgetbridge lower bounds for Z1..Z5, as percentages.
+ *
+ * MHR: percent of the maximum. HRR: percent of the reserve added to resting. LTHR: percent of the
+ * lactate-threshold estimate (resting + 85 % of the reserve).
+ */
+export const HR_ZONE_DEFAULT_THRESHOLDS: Record<HrZoneMethod, HrZoneThresholds> = {
+  mhr: [50, 60, 70, 80, 90],
+  hrr: [59, 74, 84, 88, 95],
+  lthr: [67, 80, 89, 97, 102],
+};
+
+/** A gap longer than this is a pause or a dropped sample, not extra time in a zone. */
+const MAX_SAMPLE_GAP_SECONDS = 60;
+
+/** Broad labels for a method, shared by App settings and the workout card. */
+export function hrZoneMethodLabel(method: HrZoneMethod): string {
+  switch (method) {
+    case "hrr":
+      return "Heart-rate reserve";
+    case "lthr":
+      return "Lactate threshold";
+    case "mhr":
+      return "Maximum heart rate";
+  }
+}
+
+/** How the maximum reference was chosen, for the settings preview and the workout card. */
+export const HR_MAX_SOURCE_LABEL: Record<HrMaxSource, string> = {
+  observed: "observed maximum",
+  age: "220 − age",
+  manual: "manual maximum",
+};
+
+/** How the resting reference was chosen. */
+export const HR_RESTING_SOURCE_LABEL: Record<RestingHrSource, string> = {
+  auto: "session minimum",
+  manual: "manual resting value",
+};
+
+function isHrZoneMethod(value: unknown): value is HrZoneMethod {
+  return value === "mhr" || value === "hrr" || value === "lthr";
+}
+
+/** Plausible bpm; anything else acts as "not set". */
+function validBpm(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** The five lower bounds, using the custom list only when it is complete and ascending. */
+function lowerBounds(method: HrZoneMethod, custom: readonly number[] | null | undefined): HrZoneThresholds {
+  if (
+    Array.isArray(custom) &&
+    custom.length === 5 &&
+    custom.every((part, index) => Number.isFinite(part) && part > 0 && (index === 0 || part > custom[index - 1]))
+  ) {
+    return custom as HrZoneThresholds;
+  }
+  return HR_ZONE_DEFAULT_THRESHOLDS[method];
+}
+
+function thresholdFor(
+  custom: HrZoneConfig["customThresholds"],
+  method: HrZoneMethod,
+): readonly number[] | null {
+  const value = custom?.[method];
+  return Array.isArray(value) && value.length === 5 ? value : null;
+}
 
 /**
- * Time in heart-rate zones as a share of the observed maximum, the way the watch's own summary
- * reports it. A sample below 50 % of the maximum is outside the zones and not counted.
+ * The bpm bounds for one method. Zone N spans [bound N, bound N+1); Z5 is open-ended and only
+ * capped for display/counting at 10 % above the reference maximum.
  */
-export function buildZones(
-  samples: WorkoutSample[],
-  options: { maxHeartRate: number; restingHeartRate: number; intervalSeconds?: number },
+export function hrZoneBounds(
+  method: HrZoneMethod,
+  maxHeartRate: number,
+  restingHeartRate: number,
+  custom?: HrZoneConfig["customThresholds"],
 ): HrZone[] {
-  const interval = options.intervalSeconds ?? 1;
-  const max = options.maxHeartRate;
-  const zones = ZONE_BOUNDS.map((bound) => ({
-    zone: bound.zone,
-    label: bound.label,
-    minBpm:
-      bound.zone === 1
-        ? Math.max(Math.round(max * bound.low), options.restingHeartRate + 1)
-        : Math.round(max * bound.low),
-    maxBpm: bound.zone === 5 ? max : Math.round(max * bound.high),
+  const max = validBpm(maxHeartRate) ? maxHeartRate : 0;
+  const resting = validBpm(restingHeartRate) ? restingHeartRate : 0;
+  const reserve = Math.max(0, max - resting);
+  const lactateThreshold = resting + reserve * 0.85;
+  const percentages = lowerBounds(method, thresholdFor(custom, method));
+  const lower = percentages.map((percent) => {
+    if (method === "mhr") return Math.round((max * percent) / 100);
+    if (method === "hrr") return Math.round(resting + (reserve * percent) / 100);
+    return Math.round((lactateThreshold * percent) / 100);
+  });
+  const cap = Math.max(Math.round(max * 1.1), lower[4] + 1);
+  return lower.map((minBpm, index) => ({
+    zone: (index + 1) as HrZone["zone"],
+    label: `Z${index + 1}`,
+    minBpm,
+    maxBpm: index === 4 ? cap : lower[index + 1],
     seconds: 0,
   }));
+}
 
-  for (const sample of samples) {
-    if (sample.heartRate === null) continue;
-    const match = zones.find((zone) => sample.heartRate !== null && sample.heartRate >= zone.minBpm && sample.heartRate <= zone.maxBpm);
-    if (match) match.seconds += interval;
+export interface HrZoneConfig {
+  /** The stored preference; `recorded` resolves against `recordedMethod`. */
+  method: HrZoneMethodChoice;
+  /** The method the workout's own summary carried, when it had one. */
+  recordedMethod?: HrZoneMethod | null;
+  maxSource: HrMaxSource;
+  age?: number | null;
+  manualMaxHeartRate?: number | null;
+  /** The 30-day observed baseline, when the store has one. */
+  observedMaxHeartRate?: number | null;
+  /** The session's own maximum, used when no 30-day baseline exists. */
+  sessionMaxHeartRate?: number | null;
+  restingSource: RestingHrSource;
+  manualRestingHeartRate?: number | null;
+  /** The session's minimum, which is how the app has always stood in for resting HR. */
+  autoRestingHeartRate?: number | null;
+  /** Custom Z1..Z5 lower-bound percentages per method; null keeps the defaults. */
+  customThresholds?: Partial<Record<HrZoneMethod, readonly number[] | null>> | null;
+}
+
+export interface HrZoneReference {
+  method: HrZoneMethod;
+  methodSource: HrZoneMethodSource;
+  recordedMethod: HrZoneMethod | null;
+  maxSource: HrMaxSource;
+  restingSource: RestingHrSource;
+  maxHeartRate: number;
+  restingHeartRate: number;
+}
+
+/** The method and the two bpm references every zone bound depends on. */
+export function resolveHrZoneReference(config: HrZoneConfig): HrZoneReference {
+  const recordedMethod = isHrZoneMethod(config.recordedMethod) ? config.recordedMethod : null;
+  const method = config.method === "recorded" ? (recordedMethod ?? "mhr") : config.method;
+  const methodSource: HrZoneMethodSource =
+    config.method !== "recorded" ? "settings" : recordedMethod ? "workout" : "fallback";
+
+  let maxSource = config.maxSource;
+  let maxHeartRate = 0;
+  if (maxSource === "manual" && validBpm(config.manualMaxHeartRate)) {
+    maxHeartRate = Math.round(config.manualMaxHeartRate);
+  } else if (maxSource === "age" && typeof config.age === "number" && Number.isFinite(config.age) && config.age > 0) {
+    maxHeartRate = Math.max(0, Math.round(220 - config.age));
+  } else {
+    maxSource = "observed";
+    maxHeartRate = validBpm(config.observedMaxHeartRate)
+      ? Math.round(config.observedMaxHeartRate)
+      : validBpm(config.sessionMaxHeartRate)
+        ? Math.round(config.sessionMaxHeartRate)
+        : 0;
   }
-  return zones;
+
+  let restingSource = config.restingSource;
+  let restingHeartRate = 0;
+  if (restingSource === "manual" && validBpm(config.manualRestingHeartRate)) {
+    restingHeartRate = Math.round(config.manualRestingHeartRate);
+  } else {
+    restingSource = "auto";
+    restingHeartRate = Math.round(config.autoRestingHeartRate ?? 0);
+  }
+  if (!validBpm(restingHeartRate)) restingHeartRate = 0;
+  // A resting value at or above the maximum would make the reserve zero or negative.
+  if (validBpm(maxHeartRate) && restingHeartRate >= maxHeartRate) {
+    restingHeartRate = Math.max(0, maxHeartRate - 1);
+  }
+
+  return {
+    method,
+    methodSource,
+    recordedMethod,
+    maxSource,
+    restingSource,
+    maxHeartRate: validBpm(maxHeartRate) ? maxHeartRate : 0,
+    restingHeartRate,
+  };
+}
+
+/** The app preferences as a zone config for one workout. */
+export function zoneConfigFromPrefs(
+  prefs: Prefs,
+  context: {
+    recordedMethod?: HrZoneMethod | null;
+    observedMaxHeartRate?: number | null;
+    sessionMaxHeartRate?: number | null;
+    autoRestingHeartRate?: number | null;
+  },
+): HrZoneConfig {
+  return {
+    method: prefs.zoneMethod,
+    recordedMethod: context.recordedMethod ?? null,
+    maxSource: prefs.maxHeartRateSource,
+    age: prefs.maxHeartRateAge,
+    manualMaxHeartRate: prefs.maxHeartRateManual,
+    observedMaxHeartRate: context.observedMaxHeartRate ?? null,
+    sessionMaxHeartRate: context.sessionMaxHeartRate ?? null,
+    restingSource: prefs.restingHeartRateSource,
+    manualRestingHeartRate: prefs.restingHeartRateManual,
+    autoRestingHeartRate: context.autoRestingHeartRate ?? null,
+    customThresholds: prefs.zoneThresholds,
+  };
+}
+
+export interface HrZoneResult {
+  zones: HrZone[];
+  hrZoneMethod: HrZoneMethod;
+  hrZoneMethodSource: HrZoneMethodSource;
+  recordedHrZoneMethod: HrZoneMethod | null;
+  hrMaxSource: HrMaxSource;
+  restingHrSource: RestingHrSource;
+  hrMaxReference: number;
+  restingHrReference: number;
+}
+
+/**
+ * Time in heart-rate zones, weighted by each sample's own time until the next one.
+ *
+ * A sample at 400 s after the previous reading is a pause, so its weight is capped at 60 s; the
+ * final sample keeps the previous gap. A sample below Z1, or above Z5's display cap, is not
+ * counted. The method and the max/resting references come back with the zones so the card can say
+ * how they were chosen.
+ */
+export function buildZones(samples: WorkoutSample[], config: HrZoneConfig): HrZoneResult {
+  const reference = resolveHrZoneReference(config);
+  const zones = hrZoneBounds(
+    reference.method,
+    reference.maxHeartRate,
+    reference.restingHeartRate,
+    config.customThresholds,
+  );
+
+  let previousGap = 1;
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = samples[index];
+    const next = samples[index + 1];
+    const gap = next ? Math.max(1, next.t - sample.t) : Math.max(1, previousGap);
+    const seconds = Math.min(gap, MAX_SAMPLE_GAP_SECONDS);
+    previousGap = seconds;
+    if (sample.heartRate === null) continue;
+    for (let zoneIndex = zones.length - 1; zoneIndex >= 0; zoneIndex -= 1) {
+      const zone = zones[zoneIndex];
+      if (sample.heartRate >= zone.minBpm && sample.heartRate <= zone.maxBpm) {
+        zone.seconds += seconds;
+        break;
+      }
+    }
+  }
+  for (const zone of zones) zone.seconds = Math.round(zone.seconds);
+
+  return {
+    zones,
+    hrZoneMethod: reference.method,
+    hrZoneMethodSource: reference.methodSource,
+    recordedHrZoneMethod: reference.recordedMethod,
+    hrMaxSource: reference.maxSource,
+    restingHrSource: reference.restingSource,
+    hrMaxReference: reference.maxHeartRate,
+    restingHrReference: reference.restingHeartRate,
+  };
 }
 
 /* ------------------------------------------------------------------- splits */

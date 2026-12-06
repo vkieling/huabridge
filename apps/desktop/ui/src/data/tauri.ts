@@ -31,6 +31,7 @@ import type {
   DeviceSummary,
   ExportFile,
   ExportFormat,
+  HrZoneMethod,
   IsoDate,
   IsoInstant,
   LibrarySummary,
@@ -81,10 +82,12 @@ import {
   buildSplits,
   buildZones,
   summarizeConsistency,
+  zoneConfigFromPrefs,
   type DayMetric,
 } from "./derive";
 import { DataSourceError, type DataSource } from "./source";
 import { addDays, isoDateOf } from "./format";
+import { getPrefs } from "../lib/prefs";
 
 /** The Rust side serializes the account source as a string; the screens use the closed union. */
 function toAccountStatus(status: Awaited<ReturnType<typeof commands.accountStatus>>): AccountStatus {
@@ -352,16 +355,31 @@ export const tauriSource: DataSource = {
       altitudeMeters: sample.altitudeMeters,
       cadence: sample.cadence,
     }));
-    const maxHeartRate = payload.hrMaxBaseline ?? payload.summary.maxHeartRate ?? 0;
-    const restingHeartRate = payload.summary.minHeartRate ?? 0;
+    // Read the recorded method through a narrow cast so this compiles against bindings from
+    // before and after the field was added.
+    const summary = payload.summary as typeof payload.summary & {
+      hrZoneMethod?: HrZoneMethod | null;
+    };
+    const zones = buildZones(
+      samples,
+      zoneConfigFromPrefs(getPrefs(), {
+        recordedMethod: summary.hrZoneMethod ?? null,
+        observedMaxHeartRate: payload.hrMaxBaseline,
+        sessionMaxHeartRate: payload.summary.maxHeartRate,
+        autoRestingHeartRate: payload.summary.minHeartRate,
+      }),
+    );
     return {
       ...payload.summary,
       splits: buildSplits(samples),
-      zones: buildZones(samples, {
-        maxHeartRate,
-        restingHeartRate,
-        intervalSeconds: 1,
-      }),
+      zones: zones.zones,
+      hrZoneMethod: zones.hrZoneMethod,
+      hrZoneMethodSource: zones.hrZoneMethodSource,
+      recordedHrZoneMethod: zones.recordedHrZoneMethod,
+      hrMaxSource: zones.hrMaxSource,
+      restingHrSource: zones.restingHrSource,
+      hrMaxReference: zones.hrMaxReference,
+      restingHrReference: zones.restingHrReference,
       samples,
       route: payload.route,
       sections: payload.sections,
