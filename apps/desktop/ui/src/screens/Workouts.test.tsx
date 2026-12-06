@@ -158,8 +158,10 @@ describe("Workouts sport symbols", () => {
     expect(markup).toContain('href="/workouts/older"');
     expect(markup).toContain("Trail run");
     expect(markup).toContain("Walking");
-    expect(markup.indexOf('data-sport="trail"')).toBeLessThan(markup.indexOf('data-sport="walk"'));
     const listStart = markup.indexOf('class="workout-cards"');
+    expect(markup.indexOf('data-sport="trail"', listStart)).toBeLessThan(
+      markup.indexOf('data-sport="walk"', listStart),
+    );
     expect(markup.indexOf("Trail run", listStart)).toBeLessThan(markup.indexOf("Walking", listStart));
   });
 });

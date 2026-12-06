@@ -46,6 +46,7 @@ import {
   sameWorkoutSport,
   sortedWorkouts,
   sportKeyColor,
+  sportKind,
   sportLabel,
   sportPeriodOverview,
   workoutDetailHref,
@@ -733,10 +734,9 @@ function SportOverviewPanel({
                 <tr key={row.sport}>
                   <td>
                     <span className="workout-kind">
-                      <span
-                        className="segmented-dot"
-                        style={{ background: sportKeyColor(row.sport) }}
-                        aria-hidden
+                      <WorkoutKindIcon
+                        kind={sportKind(row.sport)}
+                        color={sportKeyColor(row.sport)}
                       />
                       {sportLabel(row.sport)}
                     </span>

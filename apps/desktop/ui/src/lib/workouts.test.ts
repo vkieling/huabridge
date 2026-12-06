@@ -380,6 +380,19 @@ describe("sport overview", () => {
     expect(overview.total).toBeNull();
   });
 
+  it.each(["rowingMachine", "elliptical"] as const)(
+    "keeps %s in Other rather than Strength, in the filter and the overview row",
+    (kind) => {
+      const session = summary("session", kind, "2026-11-20T08:00:00+01:00");
+
+      expect(matchesWorkoutKind(session, "other")).toBe(true);
+      expect(matchesWorkoutKind(session, "strength")).toBe(false);
+      expect(sportPeriodOverview([session], WEEK, "2026-11-22").rows.map((row) => row.sport)).toEqual(
+        ["other"],
+      );
+    },
+  );
+
   it("includes a prior-only sport and keeps an out-of-history prior unknown", () => {
     const overview = sportPeriodOverview(
       [

@@ -150,9 +150,16 @@ export interface WorkoutComparison {
   rows: WorkoutComparisonRow[];
 }
 
-const STRENGTH_KINDS = new Set(["strengthTraining", "hiit", "yoga", "rowingMachine", "elliptical"]);
-
 const SPORT_ORDER: SportKey[] = ["run", "walk", "cycle", "strength", "swim", "other"];
+
+/** Each kind filter names one of the palette's sport families. */
+const FILTER_SPORT: Record<Exclude<WorkoutKindFilter, "all">, SportKey> = {
+  running: "run",
+  walking: "walk",
+  cycling: "cycle",
+  strength: "strength",
+  other: "other",
+};
 
 const SPORT_NAMES: Record<SportKey, string> = {
   run: "Running",
@@ -392,20 +399,15 @@ export function inWorkoutRange(workout: WorkoutSummary, from: IsoDate, to: IsoDa
   return date >= from && date <= to;
 }
 
-/** The list's kind filter. */
+/**
+ * The list's kind filter, which follows the same sport families as the palette.
+ *
+ * A family filter is the overview row it would produce, so the rowing machine and the elliptical
+ * are Other rather than Strength, and the swim kinds stay in Swimming.
+ */
 export function matchesWorkoutKind(workout: WorkoutSummary, filter: WorkoutKindFilter): boolean {
   if (filter === "all") return true;
-  if (filter === "running") {
-    return workout.kind === "running" || workout.kind === "trailRun" || workout.kind === "indoorRun";
-  }
-  if (filter === "walking") return workout.kind === "walking" || workout.kind === "hiking";
-  if (filter === "cycling") return workout.kind === "cycling" || workout.kind === "indoorCycle";
-  if (filter === "strength") return STRENGTH_KINDS.has(workout.kind);
-  return (
-    !["running", "trailRun", "indoorRun", "walking", "hiking", "cycling", "indoorCycle"].includes(
-      workout.kind,
-    ) && !STRENGTH_KINDS.has(workout.kind)
-  );
+  return sportForKind(workout.kind) === FILTER_SPORT[filter];
 }
 
 /** Newest, longest, distance or VO₂max ordering; a missing value sorts last. */
@@ -430,6 +432,11 @@ const SPORT_REPRESENTATIVE: Record<SportKey, WorkoutKind> = {
   swim: "poolSwim",
   other: "unknown",
 };
+
+/** The watch kind whose symbol and colour stand for a sport family. */
+export function sportKind(sport: SportKey): WorkoutKind {
+  return SPORT_REPRESENTATIVE[sport];
+}
 
 /** The sport family's palette hue, for a sport row's mark. */
 export function sportKeyColor(sport: SportKey): string {
