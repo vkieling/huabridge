@@ -199,31 +199,41 @@ private final class InquiryScanner: NSObject {
     private var inquiry: IOBluetoothDeviceInquiry?
     private var completed = false
     private var completionError: IOReturn = kIOReturnSuccess
+    private var found: [IOBluetoothDevice] = []
 
     public init(timeout: TimeInterval) {
         self.timeout = timeout
     }
 
+    /// Stops at `timeout` and returns every device reported so far. macOS keeps an inquiry alive
+    /// past its length while it resolves names, and may end it with an error after devices were
+    /// already found; neither may discard them.
     public func scan() throws -> (devices: [IOBluetoothDevice], timedOut: Bool) {
         guard let inquiry = IOBluetoothDeviceInquiry(delegate: self) else {
             throw BluetoothClientError.operation("Creating Bluetooth inquiry", kIOReturnError)
         }
         self.inquiry = inquiry
-        inquiry.inquiryLength = UInt8(max(1, min(255, Int(ceil(timeout / 1.28)))))
+        inquiry.inquiryLength = UInt8(max(1, min(255, Int(timeout / 1.28))))
         let startStatus = inquiry.start()
         guard startStatus == kIOReturnSuccess else {
             throw BluetoothClientError.operation("Bluetooth inquiry", startStatus)
         }
 
-        let finished = runUntil(timeout: timeout + 5) { self.completed }
+        let finished = runUntil(timeout: timeout) { self.completed }
         if !finished {
             _ = inquiry.stop()
-            _ = runUntil(timeout: 2) { self.completed }
+            _ = runUntil(timeout: 1) { self.completed }
         }
-        guard completionError == kIOReturnSuccess || !completed || !finished else {
+        let devices = Self.unique(found + ((inquiry.foundDevices() as? [IOBluetoothDevice]) ?? []))
+        if finished && completionError != kIOReturnSuccess && devices.isEmpty {
             throw BluetoothClientError.operation("Bluetooth inquiry", completionError)
         }
-        return ((inquiry.foundDevices() as? [IOBluetoothDevice]) ?? [], !finished)
+        return (devices, !finished)
+    }
+
+    private static func unique(_ devices: [IOBluetoothDevice]) -> [IOBluetoothDevice] {
+        var seen = Set<String>()
+        return devices.filter { seen.insert(BluetoothClient.canonicalAddress($0)).inserted }
     }
 
     @objc func deviceInquiryComplete(_ sender: IOBluetoothDeviceInquiry, error: IOReturn, aborted: Bool) {
@@ -231,7 +241,9 @@ private final class InquiryScanner: NSObject {
         completed = true
     }
 
-    @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {}
+    @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {
+        found.append(device)
+    }
 }
 
 /// Why an event-driven session stopped delivering bytes.

@@ -50,6 +50,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(12);
 /// The address `diagnose` uses when only the controller state is wanted; obviously fake.
 const CONTROLLER_PROBE_ADDRESS: &str = "00:00:00:00:00:00";
 
+/// How long to search nearby devices for the name of a watch macOS has not paired.
+const NAME_SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Per-invocation connection switches.
 ///
 /// These are diagnostics only and come from explicit CLI flags. Nothing here reads the environment,
@@ -254,26 +257,35 @@ impl Backend {
         Registry::global().lookup(&name).cloned()
     }
 
-    /// The paired name of the live device, or an error when the platform does not know the address.
+    /// The name of the live device: the paired name, else the name a nearby-device search
+    /// reports, so a watch macOS has not bonded with can still be identified and paired.
     async fn live_device_name(&self) -> Result<String, CliError> {
         let helper = LiveHelper::spawn_resolved()
             .await
             .map_err(|error| helper_error(&error))?;
-        let devices = helper
-            .discovery()
+        let discovery = helper.discovery();
+        let paired = discovery
             .paired_devices()
             .await
             .map_err(|error| helper_error(&error));
-        let name = devices.and_then(|devices| {
-            find_device(&devices, &self.address)
-                .and_then(|device| device.name.clone())
-                .ok_or_else(|| {
-                    CliError::failure(
-                        "No Bluetooth device object is available for this address. \
-                         Pair/discoverability may be required; this tool does not pair devices.",
-                    )
-                })
-        });
+        let name = match paired {
+            Err(error) => Err(error),
+            Ok(devices) => match named_device(&devices, &self.address) {
+                Some(name) => Ok(name),
+                None => discovery
+                    .scan(NAME_SCAN_TIMEOUT)
+                    .await
+                    .map_err(|error| helper_error(&error))
+                    .and_then(|nearby| {
+                        named_device(&nearby, &self.address).ok_or_else(|| {
+                            CliError::failure(
+                                "The watch is neither paired with this computer nor found nearby. \
+                                 Keep it awake and close, and turn the phone's Bluetooth off.",
+                            )
+                        })
+                    }),
+            },
+        };
         // Discovery needs no channel, so the helper is done and must not linger.
         helper.shutdown().await;
         name
@@ -1069,6 +1081,13 @@ pub fn find_device<'a>(devices: &'a [DeviceRef], address: &str) -> Option<&'a De
     devices
         .iter()
         .find(|device| address_digits(&device.address) == wanted)
+}
+
+/// The non-empty name of the device at `address`, if listed.
+fn named_device(devices: &[DeviceRef], address: &str) -> Option<String> {
+    find_device(devices, address)
+        .and_then(|device| device.name.clone())
+        .filter(|name| !name.trim().is_empty())
 }
 
 /// Upper-case hex digits of an address, so `aa-bb-…` and `AA:BB:…` compare equal.
