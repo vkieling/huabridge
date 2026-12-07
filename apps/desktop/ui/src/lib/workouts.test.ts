@@ -93,6 +93,7 @@ function detail(
     hrMaxSource: "observed",
     restingHrSource: "auto",
     hrMaxReference: 0,
+    hrMaxCorrection: 0,
     restingHrReference: 0,
     export: { gpx: true, tcx: true, tcxReason: null },
     notes: [],

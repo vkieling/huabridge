@@ -1,6 +1,6 @@
 use super::support::*;
 use crate::persist::{ensure_durable_documents, persist_report};
-use crate::queries::workouts::summary_from;
+use crate::queries::workouts::{baselines, summary_from};
 use crate::queries::*;
 use crate::time;
 
@@ -515,4 +515,65 @@ fn a_summary_elevation_gain_reaches_the_workout_row() {
 
     let missing = summary_from(&RawWorkoutSummary::default(), &[], false);
     assert_eq!(missing.elevation_gain_meters, None);
+}
+
+#[test]
+fn hr_max_baseline_is_the_robust_max_of_the_thirty_days_before_a_workout() {
+    const DAY: i64 = 24 * 60 * 60;
+    const VIEWED_START: i64 = 1_700_000_000;
+
+    fn workout(start: i64, max_heart_rate: Option<i64>) -> RawWorkoutSummary {
+        RawWorkoutSummary {
+            number: Some(1),
+            start: Some(start),
+            max_heart_rate,
+            ..RawWorkoutSummary::default()
+        }
+    }
+
+    // Each row: what it proves, its workouts as (start, max heart rate), and the expected baseline.
+    type Case = (&'static str, Vec<(i64, i64)>, Option<i64>);
+    let cases: Vec<Case> = vec![
+        (
+            "a single spike is dropped",
+            vec![
+                (VIEWED_START, 150),
+                (VIEWED_START - DAY, 200),
+                (VIEWED_START - 2 * DAY, 160),
+            ],
+            Some(160),
+        ),
+        (
+            "a workout older than 30 days is ignored",
+            vec![
+                (VIEWED_START, 170),
+                (VIEWED_START - 31 * DAY, 200),
+                (VIEWED_START - 20 * DAY, 180),
+            ],
+            Some(170),
+        ),
+        (
+            "a later workout is ignored",
+            vec![
+                (VIEWED_START, 150),
+                (VIEWED_START - DAY, 140),
+                (VIEWED_START + DAY, 200),
+            ],
+            Some(140),
+        ),
+        (
+            "one workout uses its own value",
+            vec![(VIEWED_START, 150)],
+            Some(150),
+        ),
+        ("no workout gives no baseline", vec![], None),
+    ];
+    for (name, values, expected) in &cases {
+        let summaries: Vec<RawWorkoutSummary> = values
+            .iter()
+            .map(|(start, max_heart_rate)| workout(*start, Some(*max_heart_rate)))
+            .collect();
+        let (_, hr) = baselines(&summaries, &workout(VIEWED_START, None));
+        assert_eq!(hr, *expected, "{name}");
+    }
 }

@@ -521,7 +521,10 @@ export interface WorkoutDetail extends WorkoutSummary {
   elevation: { gainMeters: number; lossMeters: number; minMeters: number; maxMeters: number } | null;
   /** Median VO₂max of the same kind of session over the window, drawn beside this workout's value. */
   vo2MaxBaseline: number | null;
-  /** Highest heart rate seen in the last 30 days; the zones' observed maximum. */
+  /**
+   * The second-highest workout maximum in the 30 days up to this workout, so one spike cannot
+   * raise the zones; the zones' observed maximum.
+   */
   hrMaxBaseline: number | null;
   /** The method the zones were calculated with, after resolving the preference. */
   hrZoneMethod: HrZoneMethod;
@@ -534,6 +537,8 @@ export interface WorkoutDetail extends WorkoutSummary {
   restingHrSource: RestingHrSource;
   /** The bpm values the zone bounds were computed from. */
   hrMaxReference: number;
+  /** Bpm the posture took off an age-based maximum; 0 when the reference needed no correction. */
+  hrMaxCorrection: number;
   restingHrReference: number;
   /** Which local formats can represent this workout without inventing a value. */
   export: WorkoutExportAvailability;

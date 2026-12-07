@@ -54,6 +54,7 @@ const DETAIL: WorkoutDetail = {
   hrMaxSource: "observed",
   restingHrSource: "auto",
   hrMaxReference: 180,
+  hrMaxCorrection: 0,
   restingHrReference: 60,
   export: { gpx: true, tcx: true, tcxReason: null },
   notes: [],
