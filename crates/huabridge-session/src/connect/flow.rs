@@ -8,7 +8,7 @@ use tokio::time::Instant;
 use huabridge_devices::profile::DeviceProfile;
 use huabridge_proto::auth::legacy::LegacyBondPolicy;
 use huabridge_proto::auth::path::{AuthPath, AuthenticationMode, PairingIntent, select};
-use huabridge_proto::codec::account;
+use huabridge_proto::codec::account::{self, AccountCommandError};
 use huabridge_proto::codec::link::{self as link_codec, LinkParameters};
 use huabridge_proto::codec::security::{self as security, SecurityError};
 use huabridge_proto::crypto::random::SecureRandom;
@@ -533,7 +533,20 @@ async fn submit_account(
     account: &Account,
     capabilities: &SessionCapabilities,
 ) -> Result<AccountSubmissionReport, ConnectError> {
-    let payload = account::request_payload(account.id(), &capabilities.capabilities)?;
+    let payload = match account::request_payload(account.id(), &capabilities.capabilities) {
+        Ok(payload) => payload,
+        // An older watch without the account service is paired without it, as the reference
+        // client's `SendExtendedAccountRequest` skips itself. The Fit 4 advertises both commands,
+        // so it always gets the account.
+        Err(AccountCommandError::UnsupportedCapabilities) => {
+            tracing::debug!(step = %"1a/05", "account not advertised; skipped");
+            return Ok(AccountSubmissionReport {
+                response: AccountResponse::NotAdvertised,
+                reply: None,
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
     let reply = channel
         .request(
             EncryptedRequest::new(account::SERVICE, account::COMMAND, &payload)

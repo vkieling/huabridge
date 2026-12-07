@@ -191,6 +191,10 @@ pub enum PromotionEvidence {
     ClassicHiChainBindProofsVerified,
     /// The HiChain Lite watch accepted the pending 16-byte credential in the `01/0e` bond.
     HiChainLiteBondAccepted,
+    /// The legacy `01/13` exchange verified the watch's digest, and the bond step, when the
+    /// policy asks for one, was accepted. A legacy watch such as the Honor MagicWatch 2 has no
+    /// other proof: the reference client's "normal mode" ends there for Classic devices.
+    LegacyAuthenticationVerified,
 }
 
 impl PromotionEvidence {
@@ -200,6 +204,7 @@ impl PromotionEvidence {
         match self {
             Self::ClassicHiChainBindProofsVerified => AuthPath::HiChain,
             Self::HiChainLiteBondAccepted => AuthPath::HiChainLite,
+            Self::LegacyAuthenticationVerified => AuthPath::Legacy,
         }
     }
 }
