@@ -272,6 +272,9 @@ fn display_name(report: &VerificationReport) -> &str {
 
 /// A proposed registry id: the lower-case, dash-separated display name.
 fn draft_id(report: &VerificationReport) -> String {
+    if report.model.id != huabridge_devices::registry::UNKNOWN_ID {
+        return report.model.id.clone();
+    }
     let Some(display) = report.model.display_name.as_deref() else {
         return "<model-id>".to_owned();
     };
