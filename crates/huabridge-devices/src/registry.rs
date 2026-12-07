@@ -808,3 +808,48 @@ pub fn lookup(name: &str) -> Option<&'static DeviceProfile> {
 pub fn resolve(name: &str) -> DeviceMatch<'static> {
     Registry::global().resolve(name)
 }
+
+/// Opening marker that fences the generated model table in `docs/devices/README.md`.
+pub const MODEL_TABLE_BEGIN: &str = "<!-- registry:begin -->";
+
+/// Closing marker that fences the generated model table in `docs/devices/README.md`.
+pub const MODEL_TABLE_END: &str = "<!-- registry:end -->";
+
+/// The `## Models` table on `docs/devices/README.md`, generated from [`Registry::global`].
+///
+/// The README keeps this text between [`MODEL_TABLE_BEGIN`] and [`MODEL_TABLE_END`]; a test
+/// fails when the two disagree. Regenerate the page with
+/// `scripts/cargo run -q -p huabridge-devices --example registry-docs`.
+#[must_use]
+pub fn markdown_table() -> String {
+    let mut table = String::from(
+        "| Model | id | Transport | SDP | Source file | Status |\n|---|---|---|---|---|---|",
+    );
+    for entry in Registry::global().entries() {
+        table.push('\n');
+        table.push_str(&markdown_row(entry));
+    }
+    table
+}
+
+/// One row of [`markdown_table`].
+fn markdown_row(entry: &RegistryEntry) -> String {
+    let transport = match entry.profile.transport {
+        TransportKind::Classic => "Classic",
+        TransportKind::Le => "LE",
+    };
+    let sdp = match entry.sdp {
+        SdpService::None => "—",
+        SdpService::Huawei => "Huawei",
+        SdpService::Honor => "Honor",
+    };
+    let status = match entry.profile.support {
+        Support::Verified => "verified",
+        Support::Experimental => "experimental",
+        Support::Unverified => "untested",
+    };
+    format!(
+        "| {} | `{}` | {} | {} | `{}` | {} |",
+        entry.profile.display_name, entry.profile.id, transport, sdp, entry.source, status
+    )
+}

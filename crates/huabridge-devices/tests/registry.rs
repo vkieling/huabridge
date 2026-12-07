@@ -531,55 +531,83 @@ fn global_table_and_free_functions_agree() -> Result<(), String> {
     Ok(())
 }
 
-/// The documented table in `docs/devices/README.md` must list every row with its transport, SDP
-/// service, source file and status, so the page cannot drift from the code.
+/// An experimental row may only borrow behaviour from a row real hardware has confirmed, so the
+/// page and the code never present an unverified profile as the source of a shipped one.
 #[test]
-fn docs_table_lists_every_entry() -> Result<(), String> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/devices/README.md");
-    let docs = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+fn experimental_rows_inherit_from_a_verified_row() -> Result<(), String> {
     let registry = Registry::new();
-
+    let mut experimental = 0;
     for entry in registry.entries() {
-        let row = table_row(entry);
+        if entry.profile.support != Support::Experimental {
+            continue;
+        }
+        experimental += 1;
+        let source_id = entry
+            .profile
+            .quirks_source
+            .inherited_from()
+            .ok_or_else(|| {
+                format!(
+                    "{} is experimental but its quirks are {:?}, not inherited",
+                    entry.profile.id, entry.profile.quirks_source
+                )
+            })?;
+        let source = registry
+            .entries()
+            .iter()
+            .find(|candidate| candidate.profile.id == source_id)
+            .ok_or_else(|| {
+                format!(
+                    "{} inherits its quirks from {source_id}, which is not a registry row",
+                    entry.profile.id
+                )
+            })?;
         assert!(
-            docs.contains(&row),
-            "docs/devices/README.md is missing or has a stale row:\n{row}"
+            source.profile.support.verified(),
+            "{} inherits its quirks from {source_id}, which is not verified",
+            entry.profile.id
         );
     }
-
-    let documented_rows = docs
-        .lines()
-        .filter(|line| {
-            line.ends_with("| untested |")
-                || line.ends_with("| experimental |")
-                || line.ends_with("| verified |")
-        })
-        .count();
-    assert_eq!(
-        documented_rows,
-        registry.entries().len(),
-        "docs/devices/README.md lists a different number of models than the registry"
+    assert!(
+        experimental > 0,
+        "no experimental row exercises the inherited-quirks rule"
     );
     Ok(())
 }
 
-fn table_row(entry: &RegistryEntry) -> String {
-    let transport = match entry.profile.transport {
-        TransportKind::Classic => "Classic",
-        TransportKind::Le => "LE",
-    };
-    let sdp = match entry.sdp {
-        SdpService::None => "—",
-        SdpService::Huawei => "Huawei",
-        SdpService::Honor => "Honor",
-    };
-    let status = match entry.profile.support {
-        Support::Verified => "verified",
-        Support::Experimental => "experimental",
-        Support::Unverified => "untested",
-    };
-    format!(
-        "| {} | `{}` | {} | {} | `{}` | {} |",
-        entry.profile.display_name, entry.profile.id, transport, sdp, entry.source, status
-    )
+/// The generated table on `docs/devices/README.md` must equal [`registry::markdown_table`], so the
+/// page cannot drift from the code.
+#[test]
+fn docs_model_table_matches_the_registry() -> Result<(), String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/devices/README.md");
+    let docs = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    let section = model_table_section(&docs)?;
+    assert_eq!(
+        section,
+        registry::markdown_table(),
+        "docs/devices/README.md is stale; regenerate it with \
+         `scripts/cargo run -q -p huabridge-devices --example registry-docs`"
+    );
+    Ok(())
+}
+
+/// The text between the registry markers, without the newlines that fence it.
+fn model_table_section(docs: &str) -> Result<&str, String> {
+    let start = docs.find(registry::MODEL_TABLE_BEGIN).ok_or_else(|| {
+        format!(
+            "docs/devices/README.md has no {} marker",
+            registry::MODEL_TABLE_BEGIN
+        )
+    })? + registry::MODEL_TABLE_BEGIN.len();
+    let rest = &docs[start..];
+    let end = rest.find(registry::MODEL_TABLE_END).ok_or_else(|| {
+        format!(
+            "docs/devices/README.md has no {} marker after the table",
+            registry::MODEL_TABLE_END
+        )
+    })?;
+    rest[..end]
+        .strip_prefix('\n')
+        .and_then(|section| section.strip_suffix('\n'))
+        .ok_or_else(|| "docs/devices/README.md markers must sit on their own lines".to_owned())
 }

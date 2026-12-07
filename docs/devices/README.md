@@ -165,10 +165,10 @@ Status is `verified` only for hardware with real traces, `experimental` for the 
 Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract profile id
 `watch-fit-4` (from `DeviceProfile::watch_fit_4()`); every other id is the kebab-case model name.
 
+<!-- registry:begin -->
 | Model | id | Transport | SDP | Source file | Status |
 |---|---|---|---|---|---|
 | Huawei Watch Fit 4 | `watch-fit-4` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
-| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |
 | Huawei Watch 3 (Pro) | `huawei-watch-3` | Classic | Huawei | `devices/huawei/huaweiwatch3/HuaweiWatch3Coordinator.java` | untested |
 | Huawei Watch 4 (Pro) | `huawei-watch-4` | Classic | Huawei | `devices/huawei/huaweiwatch4pro/HuaweiWatch4ProCoordinator.java` | untested |
 | Huawei Watch 5 | `huawei-watch-5` | Classic | Huawei | `devices/huawei/huaweiwatch5/HuaweiWatch5Coordinator.java` | untested |
@@ -176,6 +176,7 @@ Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract 
 | Huawei Watch 6 Pro | `huawei-watch-6-pro` | Classic | Huawei | `devices/huawei/huaweiwatch6/HuaweiWatch6ProCoordinator.java` | untested |
 | Huawei Watch D2 | `huawei-watch-d2` | Classic | Huawei | `devices/huawei/huaweiwatchd2/HuaweiWatchD2Coordinator.java` | untested |
 | Huawei Watch Fit 2 | `huawei-watch-fit-2` | Classic | Huawei | `devices/huawei/huaweiwatchfit2/HuaweiWatchFit2Coordinator.java` | untested |
+| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |
 | Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | experimental |
 | Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | experimental |
 | Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | experimental |
@@ -221,6 +222,7 @@ Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract 
 | Honor Band 7 | `honor-band-7` | LE | — | `devices/huawei/honorband7/HonorBand7Coordinator.java` | untested |
 | Honor Band 9 | `honor-band-9` | LE | — | `devices/huawei/honorband9/HonorBand9Coordinator.java` | untested |
 | Honor Band 10 | `honor-band-10` | LE | — | `devices/huawei/honorband10/HonorBand10Coordinator.java` | untested |
+<!-- registry:end -->
 
 Not supported by this table on purpose: `Huawei FreeBuds 5i`, `Huawei FreeBuds Pro`,
 `Huawei FreeBuds 6`, `Huawei FreeClip 2` and `Huawei FreeArc`, which are headphones
