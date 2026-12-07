@@ -308,6 +308,19 @@ impl Discovery for BluezDiscovery {
         records.sort_by(|left, right| left.uuid.cmp(&right.uuid));
         Ok(records)
     }
+
+    /// Explicit bond through BlueZ, before the RFCOMM profile opens.
+    ///
+    /// `Device1.Pair` runs the pairing and lets `bluetoothd`'s agent handle the confirmation; an
+    /// already-paired device is reported without touching the radio, as macOS does.
+    async fn bond(&self, address: &str) -> Result<bool, TransportError> {
+        let device = self.device(address).await?;
+        if device.is_paired().await.unwrap_or(false) {
+            return Ok(true);
+        }
+        device.pair().await.map_err(map_bluer_error)?;
+        Ok(false)
+    }
 }
 
 async fn power_on(adapter: &Adapter) -> Result<(), TransportError> {

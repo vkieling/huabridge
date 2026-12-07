@@ -133,6 +133,8 @@ pub struct MockDiscovery {
     pub scan: Result<Vec<DeviceRef>, TransportError>,
     /// Result of `services`.
     pub services: Result<Vec<ServiceRecord>, TransportError>,
+    /// Result of `bond`; `true` is "already paired".
+    pub bond: Result<bool, TransportError>,
 }
 
 impl MockDiscovery {
@@ -146,6 +148,8 @@ impl MockDiscovery {
             paired_devices,
             scan,
             services,
+            // A mock device is scripted as already bonded; a test that needs a failed bond sets it.
+            bond: Ok(true),
         }
     }
 
@@ -156,7 +160,10 @@ impl MockDiscovery {
 
     /// Builds a discovery peer that fails every call with `error`.
     pub fn failing(error: TransportError) -> Self {
-        Self::new(Err(error.clone()), Err(error.clone()), Err(error))
+        Self {
+            bond: Err(error.clone()),
+            ..Self::new(Err(error.clone()), Err(error.clone()), Err(error))
+        }
     }
 }
 
@@ -177,6 +184,10 @@ impl Discovery for MockDiscovery {
 
     async fn services(&self, _address: &str) -> Result<Vec<ServiceRecord>, TransportError> {
         self.services.clone()
+    }
+
+    async fn bond(&self, _address: &str) -> Result<bool, TransportError> {
+        self.bond.clone()
     }
 }
 

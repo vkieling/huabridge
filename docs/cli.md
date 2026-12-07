@@ -34,7 +34,7 @@ cargo run -p huabridge-cli -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d -
 | `services --device <addr>` | Queries SDP records without opening the data channel. |
 | `probe --device <addr> [--capture <path>]` | Sends one link-parameters query and prints the redacted reply; `--capture` writes the raw reply to a new file and never overwrites. |
 | `diagnose --device <addr>` | Shows local state and stored-credential status without a write. `--report` prints the verification report; `--draft` (only with `--report`) adds a draft registry row and the pre-filled [`devices/verification.md`](devices/verification.md) §9 results template; `--evidence <dir>` writes the diagnostic evidence bundle over one read-only connection, and `--keep-raw` adds verbatim files. |
-| `pair --device <addr> --confirm-same-account-pair` | Authenticates, binds or reconnects, and submits the account id. This changes the watch's trust state. |
+| `pair --device <addr> --confirm-same-account-pair` | Bonds with the watch over Bluetooth when macOS has not paired it yet (accept the confirmation on the watch), then authenticates, binds or reconnects, and submits the account id. This changes the watch's trust state. |
 | `fetch <area> --device <addr>` | Reads one data area. Options: `--since`, `--until`, `--out`, `--max-records`, `--no-workout-samples`, `--ecg-samples`. |
 | `credentials status --device <addr>` | Inspects stored watch credentials. |
 | `account status` | Prints the configured Huawei account id, masked. |

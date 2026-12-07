@@ -27,6 +27,8 @@ final class FakeBackend: BluetoothBackend {
     var pairedResult: [HelperDevice] = []
     var scanResult: [HelperDevice] = []
     var servicesResult: [HelperService] = []
+    /// `true` scripts "macOS already had it paired"; a failure models a failed bond.
+    var bondResult: Result<Bool, HelperBackendError> = .success(true)
     var openResult: Result<Int, HelperBackendError> = .success(244)
     /// Simulates IOBluetooth completing an open after the backend already reported a failure.
     var openFailureLeavesChannelOpen = false
@@ -43,6 +45,7 @@ final class FakeBackend: BluetoothBackend {
     private(set) var pairedCalls = 0
     private(set) var scanCalls: [TimeInterval] = []
     private(set) var servicesCalls: [(address: String, timeout: TimeInterval)] = []
+    private(set) var bondCalls: [(address: String, timeout: TimeInterval)] = []
     private(set) var diagnoseCalls: [String] = []
     private(set) var openCalls: [OpenCall] = []
     private(set) var startStreamingCalls = 0
@@ -72,6 +75,11 @@ final class FakeBackend: BluetoothBackend {
     func services(address: String, timeout: TimeInterval) throws -> [HelperService] {
         servicesCalls.append((address, timeout))
         return servicesResult
+    }
+
+    func bond(address: String, timeout: TimeInterval) throws -> Bool {
+        bondCalls.append((address, timeout))
+        return try bondResult.get()
     }
 
     func open(address: String, serviceUUIDBytes: [UInt8], channel: UInt8?, timeout: TimeInterval) throws -> Int {

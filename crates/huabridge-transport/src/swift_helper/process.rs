@@ -43,6 +43,11 @@ pub const DEFAULT_RESULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Extra time a scan/open request gets on top of the deadline it passes to the helper.
 const REQUEST_TIMEOUT_MARGIN: Duration = Duration::from_secs(5);
 
+/// Deadline the helper gets for an explicit bond, on top of [`REQUEST_TIMEOUT_MARGIN`].
+///
+/// The helper's own default is 30 s: bonding waits for the user to confirm on the watch.
+const BOND_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Time `close()` waits for the helper's `closed` event after the `result`.
 const CLOSE_EVENT_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -380,6 +385,7 @@ impl RequestKind {
             Self::PairedDevices => "paired_devices",
             Self::Scan { .. } => "scan",
             Self::Services { .. } => "services",
+            Self::Bond { .. } => "bond",
             Self::Open { .. } => "open",
             Self::Write { .. } => "write",
             Self::Close => "close",
@@ -416,6 +422,9 @@ fn map_helper_error(error: Option<&HelperError>) -> TransportError {
         Some(ErrorCode::OpenFailed) | Some(ErrorCode::Io) | Some(ErrorCode::BadRequest) => {
             TransportError::Failed(fallback())
         }
+        // No caller acts on a pairing failure differently from any other pre-session failure; the
+        // helper's message (with the IOReturn) is what the CLI shows the user.
+        Some(ErrorCode::PairingFailed) => TransportError::Failed(fallback()),
         Some(ErrorCode::Unknown) | None => TransportError::Failed(fallback()),
     }
 }
@@ -1024,6 +1033,23 @@ impl Discovery for SwiftHelperDiscovery {
             .map(service_records)
             .ok_or_else(|| TransportError::Failed("the helper returned no services".to_owned()))
     }
+
+    async fn bond(&self, address: &str) -> Result<bool, TransportError> {
+        let result = self
+            .client
+            .request(
+                RequestKind::Bond {
+                    address: address.to_owned(),
+                    // The helper's own default (30 s) is the deadline it passes to IOBluetooth.
+                    timeout_ms: None,
+                },
+                BOND_TIMEOUT.saturating_add(REQUEST_TIMEOUT_MARGIN),
+            )
+            .await?;
+        result
+            .already_paired
+            .ok_or_else(|| TransportError::Failed("the helper returned no bond result".to_owned()))
+    }
 }
 
 fn device_refs(devices: Vec<DeviceInfo>) -> Vec<DeviceRef> {
@@ -1201,6 +1227,22 @@ mod tests {
                 TransportError::Failed("detail".to_owned())
             );
         }
+    }
+
+    /// A failed bond keeps the helper's message: the IOReturn hex is the only diagnostic the user
+    /// can act on ("accept the confirmation on the watch"). Dropping it would leave a bare
+    /// "transport failed".
+    #[test]
+    fn a_pairing_failure_keeps_the_helper_message() {
+        let message = "macOS Bluetooth pairing failed with IOReturn 0x00000004.".to_owned();
+        let error = HelperError {
+            code: ErrorCode::PairingFailed,
+            message: Some(message.clone()),
+        };
+        assert_eq!(
+            map_helper_error(Some(&error)),
+            TransportError::Failed(message)
+        );
     }
 
     #[test]

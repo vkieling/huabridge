@@ -34,8 +34,9 @@ in order after it returns.
   `{"request":"open","id":3,"address":"AA:BB:CC:DD:EE:FF","timeout_ms":12000}`.
 - A line that can't be attributed (malformed JSON, missing or non-integer `id`) gets
   `{"event":"result","id":0,"ok":false,"error":{"code":"bad_request",…}}`.
-- Default `timeout_ms`: 12000 for `open`, `services` and `write`; 10000 for `scan`. Values are
-  capped at 120000. `close` is idempotent: always `ok`, then `closed` with reason `local`.
+- Default `timeout_ms`: 12000 for `open`, `services` and `write`; 10000 for `scan`; 30000 for
+  `bond`. Values are capped at 120000. `close` is idempotent: always `ok`, then `closed` with
+  reason `local`.
 
 - First event: `{"event":"hello","version":1,"platform":"macos"}`.
 - Requests carry an `id`; each gets exactly one `result` event:
@@ -49,6 +50,7 @@ in order after it returns.
 | `paired_devices` | — | `result` with `devices: [{address, name, kind}]` |
 | `scan` | `timeout_ms` | `result` with `devices` |
 | `services` | `address` | `result` with `services: [{uuid, name?, rfcomm_channel?}]` |
+| `bond` | `address`, `timeout_ms` | `result` with `bonded: true` and `alreadyPaired: <bool>`; radio traffic only when macOS does not already hold the device as paired. The host answers the numeric-comparison confirmation itself and never emits its value: the user confirms on the watch. A PIN or passkey request fails with `pairing_failed`. |
 | `open` | `address`, `uuid` (default Huawei UUID), `channel?`, `timeout_ms` | `result` with `mtu`; then `data` events |
 | `write` | `b64` | `result` |
 | `close` | — | `result`, then `closed` |
@@ -97,8 +99,8 @@ accepted, so it can time out before it is ever submitted; that result does not t
 
 ## Error codes
 
-`permission_denied`, `not_found`, `timeout`, `sdp_failed`, `open_failed`, `not_open`, `busy`,
-`io`, `bad_request`.
+`permission_denied`, `not_found`, `timeout`, `sdp_failed`, `open_failed`, `pairing_failed`,
+`not_open`, `busy`, `io`, `bad_request`.
 
 ## Privacy
 

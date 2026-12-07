@@ -187,4 +187,14 @@ pub trait Discovery: Send + Sync {
         &'a self,
         address: &'a str,
     ) -> impl Future<Output = Result<Vec<ServiceRecord>, TransportError>> + Send + 'a;
+
+    /// Bonds (pairs) the device through the OS, before any RFCOMM open.
+    ///
+    /// Opening RFCOMM on a device the OS has never paired makes the OS start its own pairing, which
+    /// nobody answers on the host side. `true` means the OS already had the device paired, so no
+    /// radio traffic was needed. Only `pair` calls this.
+    fn bond<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> impl Future<Output = Result<bool, TransportError>> + Send + 'a;
 }

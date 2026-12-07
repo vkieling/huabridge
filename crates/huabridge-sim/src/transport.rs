@@ -321,4 +321,12 @@ impl Discovery for SimDiscovery {
         };
         std::future::ready(Ok(records))
     }
+
+    /// The virtual watch is always bonded with the host, so nothing touches a radio.
+    fn bond<'a>(
+        &'a self,
+        _address: &'a str,
+    ) -> impl Future<Output = Result<bool, TransportError>> + Send + 'a {
+        std::future::ready(Ok(true))
+    }
 }

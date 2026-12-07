@@ -68,6 +68,20 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertNil(services[1]["rfcomm_channel"])
     }
 
+    /// A failed bond must reach the client as `pairing_failed`, not as a generic I/O failure: the
+    /// caller retries a different way for a pairing problem than for a broken channel.
+    func testABondFailureIsReportedAsPairingFailed() throws {
+        let harness = Harness()
+        harness.backend.bondResult = .failure(.pairingFailed(0x0000_0004))
+
+        harness.send("bond", id: 7, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        let result = try XCTUnwrap(resultEvent(harness.events, id: 7))
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.failure?.code, .pairingFailed)
+        XCTAssertEqual(harness.backend.bondCalls.count, 1)
+    }
+
     func testDiagnoseReturnsTheBackendFieldsWithoutOpeningAChannel() throws {
         let harness = Harness()
         harness.backend.diagnosis = [

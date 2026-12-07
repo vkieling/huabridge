@@ -154,6 +154,10 @@ mod imp {
         async fn services(&self, _address: &str) -> Result<Vec<ServiceRecord>, TransportError> {
             Err(unsupported())
         }
+
+        async fn bond(&self, _address: &str) -> Result<bool, TransportError> {
+            Err(unsupported())
+        }
     }
 
     fn unsupported() -> TransportError {

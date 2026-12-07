@@ -223,6 +223,16 @@ impl FakeHelper {
                 result.services = Some(fake_services());
                 self.emit(&Event::Result(result))
             }
+            RequestKind::Bond {
+                address: _,
+                timeout_ms: _,
+            } => {
+                // The fake helper owns no radio, so every device is already bonded here.
+                let mut result = ok_result(id);
+                result.bonded = Some(true);
+                result.already_paired = Some(true);
+                self.emit(&Event::Result(result))
+            }
             RequestKind::Open {
                 address: _,
                 uuid: _,
@@ -297,6 +307,8 @@ impl FakeHelper {
             devices: None,
             services: None,
             mtu: None,
+            bonded: None,
+            already_paired: None,
             timing: None,
         }))
     }
@@ -328,6 +340,8 @@ fn ok_result(id: u64) -> ResultEvent {
         devices: None,
         services: None,
         mtu: None,
+        bonded: None,
+        already_paired: None,
         timing: None,
     }
 }

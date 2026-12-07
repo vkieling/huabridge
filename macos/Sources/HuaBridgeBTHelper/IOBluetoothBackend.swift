@@ -62,6 +62,18 @@ final class IOBluetoothBackend: BluetoothBackend {
         }
     }
 
+    /// Bonds with the device through IOBluetooth before a pairing session opens RFCOMM.
+    ///
+    /// Returns `true` when macOS already had it paired. The user confirms on the watch; the Swift
+    /// core answers the host side of the numeric comparison.
+    func bond(address: String, timeout: TimeInterval) throws -> Bool {
+        do {
+            return try BluetoothClient.bond(address: address, timeout: timeout) == .alreadyPaired
+        } catch {
+            throw Self.backendError(for: error)
+        }
+    }
+
     /// Opens the RFCOMM channel and reports its MTU.
     ///
     /// A supplied
@@ -271,6 +283,10 @@ final class IOBluetoothBackend: BluetoothBackend {
             return operation == "RFCOMM connection" ? .openFailed : .io
         case .responseNotReceived, .tooManyUnmatchedMessages:
             return .io
+        case .pairingFailed(let code):
+            return .pairingFailed(code)
+        case .pairingNeedsPin:
+            return .pairingNeedsPin
         }
     }
 
