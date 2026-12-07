@@ -782,7 +782,7 @@ fn pair_first_bind_reports_the_swift_keys_and_stores_the_credential() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("Accept a pairing confirmation on the watch"),
+        stderr.contains("Accept the pairing confirmation on the watch"),
         "{stderr}"
     );
     assert!(

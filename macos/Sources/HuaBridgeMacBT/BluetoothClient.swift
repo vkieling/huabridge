@@ -14,13 +14,15 @@ public enum BluetoothClientError: Error, LocalizedError, Equatable {
     case channelClosed
     case responseNotReceived
     case tooManyUnmatchedMessages
+    case pairingNeedsPin
+    case pairingFailed(IOReturn)
 
     public var errorDescription: String? {
         switch self {
         case .bluetoothUnavailable:
             return "No powered-on Bluetooth controller is available. Check macOS Bluetooth settings."
         case .deviceNotFound(let address):
-            return "No macOS Bluetooth device object is available for \(address). Pair/discoverability may be required; this tool does not pair devices."
+            return "No macOS Bluetooth device object is available for \(address). Pair/discoverability may be required."
         case .timeout(let stage): return "Timed out while \(stage)."
         case .operation(let operation, let code):
             return String(format: "%@ failed with IOReturn 0x%08x.", operation, UInt32(bitPattern: code))
@@ -43,6 +45,14 @@ public enum BluetoothClientError: Error, LocalizedError, Equatable {
             return "No valid link-parameters response was received. No authentication was attempted."
         case .tooManyUnmatchedMessages:
             return "The watch sent too many unmatched Huawei messages; the session was stopped safely."
+        case .pairingNeedsPin:
+            // A PIN is entered on the host, and this helper has no UI to ask for one.
+            return "The watch asked for a PIN; this pairing mode is not supported"
+        case .pairingFailed(let code):
+            return String(
+                format: "macOS Bluetooth pairing failed with IOReturn 0x%08x. Accept the confirmation on the watch; if it still fails, the watch may only accept one bonded device.",
+                UInt32(bitPattern: code)
+            )
         }
     }
 }
@@ -60,6 +70,14 @@ public struct BluetoothDeviceInfo {
 public struct BluetoothScanResult {
     public let devices: [BluetoothDeviceInfo]
     public let timedOut: Bool
+}
+
+/// What an explicit bond actually did.
+public enum BondOutcome: Equatable {
+    /// macOS already held the device as paired; no radio traffic was needed.
+    case alreadyPaired
+    /// macOS bonded with the device during this call.
+    case paired
 }
 
 public enum BluetoothClient {
@@ -93,6 +111,22 @@ public enum BluetoothClient {
             },
             timedOut: result.timedOut
         )
+    }
+
+    /// Bonds with the device through IOBluetooth, before any RFCOMM open.
+    ///
+    /// Opening RFCOMM on a device macOS has never paired makes IOBluetooth run its own SSP pairing,
+    /// and nobody in this process answers the host side of the numeric comparison: the watch then
+    /// reports "pairing failed" and the open times out. `pair` calls this first so the bond is an
+    /// explicit step whose failure carries an IOReturn. The user confirms on the watch; this side
+    /// only accepts the confirmation it is asked about.
+    public static func bond(address: String, timeout: TimeInterval) throws -> BondOutcome {
+        try requireBluetooth()
+        let device = try resolveDevice(address)
+        // A paired device needs no radio traffic, and re-pairing it would disturb the bond.
+        if device.isPaired() { return .alreadyPaired }
+        let attempt = ExplicitBond()
+        return try attempt.bond(device: device, timeout: timeout)
     }
 
     public static func queryService(address: String, timeout: TimeInterval) throws -> (device: IOBluetoothDevice, channelID: BluetoothRFCOMMChannelID) {
@@ -243,6 +277,65 @@ private final class InquiryScanner: NSObject {
 
     @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {
         found.append(device)
+    }
+}
+
+/// One explicit `IOBluetoothDevicePair` attempt on the caller's run loop.
+///
+/// The numeric comparison value never leaves this class: `docs/helper-protocol.md` is a machine
+/// interface with no way to show it to a person, and the user reads it on the watch anyway.
+private final class ExplicitBond: NSObject, IOBluetoothDevicePairDelegate {
+    private var finished = false
+    private var completionError: IOReturn = kIOReturnSuccess
+    private var pinRequested = false
+
+    func bond(device: IOBluetoothDevice, timeout: TimeInterval) throws -> BondOutcome {
+        guard let pair = IOBluetoothDevicePair(device: device) else {
+            throw BluetoothClientError.operation("Creating a Bluetooth pairing object", kIOReturnError)
+        }
+        // `delegate` is weak, so this object stays alive as the caller's local until `bond` returns.
+        pair.delegate = self
+        let startStatus = pair.start()
+        guard startStatus == kIOReturnSuccess else {
+            throw BluetoothClientError.operation("Bluetooth pairing", startStatus)
+        }
+
+        guard runUntil(timeout: timeout, condition: { self.finished }) else {
+            pair.stop()
+            throw BluetoothClientError.timeout("pairing with the watch")
+        }
+        if pinRequested { throw BluetoothClientError.pairingNeedsPin }
+        guard completionError == kIOReturnSuccess else {
+            throw BluetoothClientError.pairingFailed(completionError)
+        }
+        return .paired
+    }
+
+    /// The user compares the number shown on the watch; this side is the host that must answer.
+    @objc func devicePairingUserConfirmationRequest(
+        _ sender: Any!,
+        numericValue: BluetoothNumericValue
+    ) {
+        (sender as? IOBluetoothDevicePair)?.replyUserConfirmation(true)
+    }
+
+    /// A PIN would have to be typed here, and the helper has no UI. Stop and report a fixed error.
+    @objc func devicePairingPINCodeRequest(_ sender: Any!) {
+        pinRequested = true
+        (sender as? IOBluetoothDevicePair)?.stop()
+        finished = true
+    }
+
+    /// Same for a passkey: it is displayed on the watch and typed on the host, which nobody can do.
+    @objc func devicePairingUserPasskeyNotification(_ sender: Any!, passkey: BluetoothPasskey) {
+        pinRequested = true
+        (sender as? IOBluetoothDevicePair)?.stop()
+        finished = true
+    }
+
+    @objc func devicePairingFinished(_ sender: Any!, error: IOReturn) {
+        completionError = error
+        finished = true
     }
 }
 

@@ -261,6 +261,16 @@ impl Helper {
                 }]);
                 self.emit(&Event::Result(result))
             }
+            RequestKind::Bond {
+                address: _,
+                timeout_ms: _,
+            } => {
+                let mut result = ok_result(id);
+                result.bonded = Some(true);
+                // The simulated watch is always bonded with this machine.
+                result.already_paired = Some(true);
+                self.emit(&Event::Result(result))
+            }
             RequestKind::Open {
                 address: _,
                 uuid: _,
@@ -359,6 +369,8 @@ impl Helper {
             devices: None,
             services: None,
             mtu: None,
+            bonded: None,
+            already_paired: None,
             timing: None,
         }))
     }
@@ -386,6 +398,8 @@ fn ok_result(id: u64) -> ResultEvent {
         devices: None,
         services: None,
         mtu: None,
+        bonded: None,
+        already_paired: None,
         timing: None,
     }
 }

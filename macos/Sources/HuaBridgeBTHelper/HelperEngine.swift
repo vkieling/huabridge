@@ -144,6 +144,12 @@ final class HelperEngine {
                 ["services": try backend.services(address: address, timeout: timeout).map(\.json)]
             }
 
+        case let .bond(address, timeout):
+            run(request.id) {
+                let alreadyPaired = try backend.bond(address: address, timeout: timeout)
+                return ["bonded": true, "alreadyPaired": alreadyPaired]
+            }
+
         case let .open(address, serviceUUIDBytes, channel, timeout):
             guard !isOpen else {
                 fail(request.id, .busy)

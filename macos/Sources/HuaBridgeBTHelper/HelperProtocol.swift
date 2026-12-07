@@ -13,6 +13,7 @@ enum HelperErrorCode: String, Equatable {
     case openFailed = "open_failed"
     case notOpen = "not_open"
     case busy
+    case pairingFailed = "pairing_failed"
     case io
     case badRequest = "bad_request"
 }
@@ -56,6 +57,7 @@ enum HelperRequestKind: Equatable {
     case pairedDevices
     case scan(timeout: TimeInterval)
     case services(address: String, timeout: TimeInterval)
+    case bond(address: String, timeout: TimeInterval)
     case open(address: String, serviceUUIDBytes: [UInt8], channel: UInt8?, timeout: TimeInterval)
     case write(Data)
     case close
@@ -117,6 +119,9 @@ enum HelperProtocol {
     /// Defaults mirror the Swift CLI (`--timeout` defaults to 12 s, `scan` is bounded the same way).
     static let defaultScanTimeout: TimeInterval = 10
     static let defaultServicesTimeout: TimeInterval = 12
+    /// Pairing runs on the watch's confirmation and a baseband connect, so it gets longer than an
+    /// open.
+    static let defaultBondTimeout: TimeInterval = 30
     static let defaultOpenTimeout: TimeInterval = 12
     /// `write` carries no timeout in the contract; use the CLI's default command timeout.
     static let defaultWriteTimeout: TimeInterval = 12
@@ -166,6 +171,10 @@ enum HelperProtocol {
                 let address = try requiredAddress(dictionary)
                 let timeout = try timeout(dictionary, default: defaultServicesTimeout)
                 return .request(HelperRequest(id: id, kind: .services(address: address, timeout: timeout)))
+            case "bond":
+                let address = try requiredAddress(dictionary)
+                let timeout = try timeout(dictionary, default: defaultBondTimeout)
+                return .request(HelperRequest(id: id, kind: .bond(address: address, timeout: timeout)))
             case "open":
                 let address = try requiredAddress(dictionary)
                 let serviceUUIDBytes = try uuidBytes(dictionary)

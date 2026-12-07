@@ -291,6 +291,33 @@ impl Backend {
         name
     }
 
+    /// Bonds the watch at the OS level, before `pair` opens the link.
+    ///
+    /// Opening RFCOMM on a device macOS has never paired makes macOS run its own pairing, and
+    /// nobody answers the host side of the numeric comparison: the watch reports a failed pairing
+    /// and the open times out. The helper answers that confirmation itself, and the user confirms on
+    /// the watch. A device the OS already holds as paired costs no radio traffic. No other command
+    /// bonds: they all rely on the explicit pairing `pair` performed.
+    ///
+    /// # Errors
+    ///
+    /// The helper spawn or bond failure; its message carries the IOReturn on a failed pairing.
+    pub async fn ensure_bonded(&self) -> Result<(), CliError> {
+        if self.is_sim() {
+            return Ok(());
+        }
+        let helper = LiveHelper::spawn_resolved()
+            .await
+            .map_err(|error| helper_error(&error))?;
+        let bonded = helper.discovery().bond(&self.address).await;
+        helper.shutdown().await;
+        if bonded.map_err(|error| helper_error(&error))? {
+            return Ok(());
+        }
+        eprintln!("… Paired with the watch over Bluetooth");
+        Ok(())
+    }
+
     /// Devices already paired with this machine.
     ///
     /// # Errors

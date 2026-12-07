@@ -26,12 +26,14 @@ pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> 
     }
     let resolved = resolve_account()?;
     eprintln!(
-        "Same-account pairing with {}. Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. One stale-pairing rebind may follow; nothing else is retried.",
+        "Same-account pairing with {}. Accept the pairing confirmation on the watch; DECLINE any reset/restore prompt. One stale-pairing rebind may follow; nothing else is retried.",
         resolved.account.masked()
     );
     // Resolve the model before connecting, as fetch does: the live backend learns the profile
     // from the paired device name (the simulator sets it up front).
     backend.prepare_session().await?;
+    // Bond before opening RFCOMM: an unpaired watch otherwise fails the implicit macOS pairing.
+    backend.ensure_bonded().await?;
     let mut progress = StderrProgress;
     let mut announce = |message: &str| eprintln!("… {message}");
     let mut connected = backend

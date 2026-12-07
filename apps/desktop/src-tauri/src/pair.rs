@@ -107,6 +107,18 @@ pub async fn pair(
         state: Arc::clone(&state),
         observer: Arc::clone(&observer),
     };
+    // Bond before opening RFCOMM: an unpaired watch otherwise fails the implicit macOS pairing with
+    // no error code to report. The watch shows the confirmation; this app answers the host side.
+    if let Err(error) = crate::opener::bond_live(&device_id).await {
+        let message = error.to_string();
+        return Ok(failed_outcome(
+            &state,
+            observer.as_ref(),
+            &device_id,
+            &name,
+            &message,
+        ));
+    }
     let open_address = device_id.clone();
     let mut open = move || {
         let address = open_address.clone();

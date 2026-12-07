@@ -48,6 +48,12 @@ protocol BluetoothBackend: AnyObject {
     func pairedDevices() throws -> [HelperDevice]
     func scan(timeout: TimeInterval) throws -> [HelperDevice]
     func services(address: String, timeout: TimeInterval) throws -> [HelperService]
+    /// Bonds with the device, answering the host side of the numeric comparison.
+    ///
+    /// Returns `true` when macOS already had the device paired, in which case nothing touched the
+    /// radio. A PIN or passkey request cannot be answered without a person at this machine, so it
+    /// fails instead of leaving the pairing hanging.
+    func bond(address: String, timeout: TimeInterval) throws -> Bool
 
     /// Opens the RFCOMM channel and returns its MTU. `channel` skips SDP when supplied.
     ///
@@ -80,6 +86,10 @@ enum HelperBackendError: Error, Equatable {
     case busy
     case io
     case closed
+    /// Pairing completed with a failure; the code is the IOReturn the OS reported.
+    case pairingFailed(IOReturn)
+    /// The watch wanted a PIN or passkey; the helper has no way to ask for one.
+    case pairingNeedsPin
 
     var code: HelperErrorCode {
         switch self {
@@ -91,6 +101,7 @@ enum HelperBackendError: Error, Equatable {
         case .notOpen: return .notOpen
         case .busy: return .busy
         case .io, .closed: return .io
+        case .pairingFailed, .pairingNeedsPin: return .pairingFailed
         }
     }
 
@@ -106,6 +117,14 @@ enum HelperBackendError: Error, Equatable {
         case .busy: return "A channel is already open"
         case .io: return "The Bluetooth operation failed"
         case .closed: return "The channel closed"
+        case .pairingFailed(let code):
+            // The IOReturn is a code, not an identifier: it is what makes a failed bond diagnosable.
+            return String(
+                format: "macOS Bluetooth pairing failed with IOReturn 0x%08x. Accept the confirmation on the watch; if it still fails, the watch may only accept one bonded device.",
+                UInt32(bitPattern: code)
+            )
+        case .pairingNeedsPin:
+            return "The watch asked for a PIN; this pairing mode is not supported"
         }
     }
 }

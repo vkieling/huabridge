@@ -133,6 +133,8 @@ pub enum ErrorCode {
     SdpFailed,
     /// The RFCOMM channel could not be opened.
     OpenFailed,
+    /// Bluetooth pairing (bonding) failed.
+    PairingFailed,
     /// No channel is open.
     NotOpen,
     /// Another operation owns the link.
@@ -155,6 +157,7 @@ impl ErrorCode {
             Self::Timeout => "timeout",
             Self::SdpFailed => "sdp_failed",
             Self::OpenFailed => "open_failed",
+            Self::PairingFailed => "pairing_failed",
             Self::NotOpen => "not_open",
             Self::Busy => "busy",
             Self::Io => "io",
@@ -235,6 +238,15 @@ pub enum RequestKind {
         /// Device address.
         address: String,
         /// Deadline in milliseconds. The helper defaults to 12 000 and caps at 120 000 when it
+        /// is omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+    },
+    /// Bond (pair) with the device through the OS before opening RFCOMM.
+    Bond {
+        /// Device address.
+        address: String,
+        /// Deadline in milliseconds. The helper defaults to 30 000 and caps at 120 000 when it
         /// is omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
@@ -368,6 +380,16 @@ pub struct ResultEvent {
     /// `open` payload: the negotiated RFCOMM MTU.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u16>,
+    /// `bond` payload: the device is bonded (paired) with this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bonded: Option<bool>,
+    /// `bond` payload: the OS already had the device paired, so nothing touched the radio.
+    #[serde(
+        default,
+        rename = "alreadyPaired",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub already_paired: Option<bool>,
     /// `write` payload: opt-in diagnostic timings; absent on normal helpers and results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<WriteTiming>,
@@ -640,6 +662,10 @@ mod tests {
                 address: "AA:BB:CC:DD:EE:FF".to_owned(),
                 timeout_ms: None,
             },
+            RequestKind::Bond {
+                address: "AA:BB:CC:DD:EE:FF".to_owned(),
+                timeout_ms: Some(30_000),
+            },
             RequestKind::Open {
                 address: "AA:BB:CC:DD:EE:FF".to_owned(),
                 uuid: HUAWEI_SERVICE_UUID.to_owned(),
@@ -689,6 +715,8 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: None,
+                bonded: None,
+                already_paired: None,
                 timing: None,
             }),
             Event::Result(ResultEvent {
@@ -703,6 +731,8 @@ mod tests {
                 }]),
                 services: None,
                 mtu: None,
+                bonded: None,
+                already_paired: None,
                 timing: None,
             }),
             Event::Result(ResultEvent {
@@ -717,6 +747,8 @@ mod tests {
                     rfcomm_channel: Some(5),
                 }]),
                 mtu: None,
+                bonded: None,
+                already_paired: None,
                 timing: None,
             }),
             Event::Result(ResultEvent {
@@ -727,6 +759,8 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: Some(244),
+                bonded: None,
+                already_paired: None,
                 timing: None,
             }),
             Event::Result(ResultEvent {
@@ -740,6 +774,8 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: None,
+                bonded: None,
+                already_paired: None,
                 timing: None,
             }),
             Event::Data(DataEvent {
@@ -772,6 +808,8 @@ mod tests {
             devices: None,
             services: None,
             mtu: Some(244),
+            bonded: None,
+            already_paired: None,
             timing: None,
         });
         let value = serde_json::to_value(event).expect("result serialises");

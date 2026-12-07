@@ -97,6 +97,10 @@ final class HelperProtocolTests: XCTestCase {
             request(["id": 4, "request": "services", "address": "AA:BB:CC:DD:EE:FF"])?.kind,
             .services(address: "AA:BB:CC:DD:EE:FF", timeout: HelperProtocol.defaultServicesTimeout)
         )
+        XCTAssertEqual(
+            request(["id": 7, "request": "bond", "address": "AA:BB:CC:DD:EE:FF"])?.kind,
+            .bond(address: "AA:BB:CC:DD:EE:FF", timeout: HelperProtocol.defaultBondTimeout)
+        )
         XCTAssertEqual(request(["id": 5, "request": "write", "b64": "AQID"])?.kind, .write(Data([1, 2, 3])))
         XCTAssertEqual(request(["id": 6, "request": "close"])?.kind, .close)
     }
@@ -156,6 +160,7 @@ final class HelperProtocolTests: XCTestCase {
     func testAddressIsRequiredForRequestsThatNeedIt() {
         XCTAssertNotNil(invalid(["id": 1, "request": "diagnose"]))
         XCTAssertNotNil(invalid(["id": 1, "request": "services"]))
+        XCTAssertNotNil(invalid(["id": 1, "request": "bond"]))
         XCTAssertNotNil(invalid(["id": 1, "request": "open"]))
         XCTAssertNotNil(invalid(["id": 1, "request": "open", "address": "   "]))
     }

@@ -28,7 +28,7 @@ use huabridge_session::music_upload::UploadSessions;
 use huabridge_sim::SimModel;
 use huabridge_sim::transport::SimTransport;
 use huabridge_transport::platform::{LiveHelper, OpenOptions};
-use huabridge_transport::{DynTransport, Transport};
+use huabridge_transport::{Discovery, DynTransport, Transport};
 
 use crate::demo::{DemoWorkspace, demo_profile};
 
@@ -382,6 +382,29 @@ impl SessionOpener for WatchOpener {
             Mode::Live => self.open_live(area).await,
         }
     }
+}
+
+/// Bonds the watch at the OS level before a pairing session opens the link.
+///
+/// Opening RFCOMM on a device macOS has never paired makes macOS run its own pairing, and nobody
+/// answers the host side of the numeric comparison: the watch reports a failed pairing and the open
+/// times out. The front end answers that confirmation itself, and the user confirms on the watch.
+/// `true` means the OS already had the device paired, so nothing touched the radio.
+///
+/// # Errors
+///
+/// [`ConnectError::Transport`] when the front end cannot bond; the message carries the IOReturn.
+pub async fn bond_live(address: &str) -> Result<bool, ConnectError> {
+    let helper = LiveHelper::spawn_resolved()
+        .await
+        .map_err(ConnectError::Transport)?;
+    let bonded = helper
+        .discovery()
+        .bond(address)
+        .await
+        .map_err(ConnectError::Transport);
+    helper.shutdown().await;
+    bonded
 }
 
 /// Opens the Huawei channel to one watch through the platform Bluetooth front end.
