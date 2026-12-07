@@ -10,6 +10,11 @@
 //! session: capability discovery (`01/02`, `01/03`, `01/37`), `01/07` product information and the
 //! `1a/05` account submission. It never binds or writes anything. Without a verified credential
 //! the report says why the session was skipped and still prints the radio-free facts.
+//!
+//! [`draft`] turns the same redacted fields into a draft registry row and a pre-filled results
+//! template (`--draft`).
+
+pub mod draft;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

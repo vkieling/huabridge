@@ -17,6 +17,7 @@ cargo run -p huabridge-cli -- scan --timeout 15
 cargo run -p huabridge-cli -- services --device AA:BB:CC:DD:EE:FF
 cargo run -p huabridge-cli -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
 cargo run -p huabridge-cli -- diagnose --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-cli -- diagnose --device AA:BB:CC:DD:EE:FF --report --draft
 cargo run -p huabridge-cli -- pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
 cargo run -p huabridge-cli -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
 cargo run -p huabridge-cli -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
@@ -32,7 +33,7 @@ cargo run -p huabridge-cli -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d -
 | `scan --timeout <seconds>` | Runs a bounded Bluetooth inquiry. |
 | `services --device <addr>` | Queries SDP records without opening the data channel. |
 | `probe --device <addr> [--capture <path>]` | Sends one link-parameters query and prints the redacted reply; `--capture` writes the raw reply to a new file and never overwrites. |
-| `diagnose --device <addr>` | Shows local state and stored-credential status without a write. `--report` prints the verification report; `--evidence <dir>` writes the diagnostic evidence bundle over one read-only connection, and `--keep-raw` adds verbatim files. |
+| `diagnose --device <addr>` | Shows local state and stored-credential status without a write. `--report` prints the verification report; `--draft` (only with `--report`) adds a draft registry row and the pre-filled [`devices/verification.md`](devices/verification.md) §9 results template; `--evidence <dir>` writes the diagnostic evidence bundle over one read-only connection, and `--keep-raw` adds verbatim files. |
 | `pair --device <addr> --confirm-same-account-pair` | Authenticates, binds or reconnects, and submits the account id. This changes the watch's trust state. |
 | `fetch <area> --device <addr>` | Reads one data area. Options: `--since`, `--until`, `--out`, `--max-records`, `--no-workout-samples`, `--ecg-samples`. |
 | `credentials status --device <addr>` | Inspects stored watch credentials. |
@@ -46,6 +47,15 @@ cargo run -p huabridge-cli -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d -
 activate|delete` send only the commands the protocol policy allows. On an experimental model each
 write needs `--experimental-ok`. The read commands never write to the watch, and no read command
 binds or changes the trust state.
+
+`diagnose --report --draft` is the promotion helper: it prints a draft `model(...)` call in the
+shape of `crates/huabridge-devices/src/registry.rs` and the `devices/verification.md` §9 results
+template, filled from the report. With `--json` both strings arrive in a `draft` object
+(`registryRow`, `resultsTemplate`). The row is a proposal, not a registry change: it is not
+compiled, the tier is always `Support::Unverified`, and every fact the report cannot answer stays a
+`<placeholder>`. Both artifacts come only from the report's redacted fields, so they carry no
+address, account id, serial or observed Bluetooth name; still review every field before adding the
+row.
 
 ## Global options
 

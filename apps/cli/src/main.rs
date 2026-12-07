@@ -131,6 +131,9 @@ enum Command {
         /// Print the verification report; with a verified credential it opens one read-only session.
         #[arg(long, conflicts_with = "evidence")]
         report: bool,
+        /// With --report, also print a draft registry row and the §9 results template.
+        #[arg(long, requires = "report")]
+        draft: bool,
         /// Write the diagnostic evidence bundle (one read-only connection) to this directory.
         #[arg(long, value_name = "DIR")]
         evidence: Option<PathBuf>,
@@ -408,6 +411,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
         Command::Diagnose {
             device,
             report,
+            draft,
             evidence,
             keep_raw,
             since,
@@ -423,7 +427,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 };
                 commands::evidence(&mut backend, &args, options.json).await
             } else {
-                commands::diagnose(&mut backend, options.json, report)
+                commands::diagnose(&mut backend, options.json, report, draft)
                     .await
                     .map(|()| done)
             }

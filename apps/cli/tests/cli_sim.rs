@@ -513,6 +513,91 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
 }
 
 #[test]
+fn diagnose_draft_prints_a_registry_row_and_the_results_template() {
+    let home = TempHome::new("diagnose-draft-magicwatch2");
+    home.seed_magicwatch2_credential();
+    let output = command(&home)
+        .args([
+            "diagnose",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+            "--report",
+            "--draft",
+            "--json",
+        ])
+        .output()
+        .expect("run MagicWatch 2 draft report");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    let draft = &value["draft"];
+    let row = draft["registryRow"].as_str().expect("registry row");
+    // Classic transport plus the Huawei SDP record select the Huawei coordinator family, and the
+    // support-type-1 LinkParams do not earn a HiChain classic hint.
+    assert!(row.contains("CoordinatorFamily::HuaweiBr"), "{row}");
+    assert!(row.contains("transport=classic, sdp=huawei"), "{row}");
+    assert!(row.contains("AuthHint::Unknown"), "{row}");
+    // The observed plaintext envelope makes the row a PLAINTEXT_TRANSACTION_MODELS entry.
+    assert!(row.contains("transactions_encrypted: false"), "{row}");
+    assert!(row.contains("PLAINTEXT_TRANSACTION_MODELS"), "{row}");
+    // A draft never claims a verified tier.
+    assert!(row.contains("Support::Unverified"), "{row}");
+
+    let template = draft["resultsTemplate"].as_str().expect("results template");
+    assert!(
+        template.contains("### Model verification: Honor MagicWatch 2"),
+        "{template}"
+    );
+    assert!(template.contains("support=unverified"), "{template}");
+    assert!(
+        template.contains("transport=classic, SDP=huawei"),
+        "{template}"
+    );
+    assert!(
+        template.contains("Encryption: observed=false"),
+        "{template}"
+    );
+    assert!(template.contains("| capabilities |"), "{template}");
+
+    let assert_no_identifiers = |text: &str| {
+        for secret in [ADDRESS, ACCOUNT, huabridge_sim::dataset::SIM_SERIAL_NUMBER] {
+            assert!(!text.contains(secret), "the draft leaked {secret}: {text}");
+        }
+        for token in
+            text.split(|character: char| !character.is_ascii_hexdigit() && character != ':')
+        {
+            assert!(
+                !(token.len() == 17 && token.matches(':').count() == 5),
+                "the draft leaked a Bluetooth address: {token}"
+            );
+        }
+    };
+    assert_no_identifiers(&String::from_utf8_lossy(&output.stdout));
+
+    // The human form appends both artifacts to the report.
+    let human = command(&home)
+        .args([
+            "diagnose",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+            "--report",
+            "--draft",
+        ])
+        .output()
+        .expect("run human draft report");
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("HuaBridge verification report"), "{text}");
+    assert!(text.contains("Draft registry row"), "{text}");
+    assert!(text.contains("CoordinatorFamily::HuaweiBr"), "{text}");
+    assert!(text.contains("### Model verification:"), "{text}");
+    assert_no_identifiers(&text);
+}
+
+#[test]
 fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
     let home = TempHome::new("diagnose-report-fit-family");
     home.seed_credential();

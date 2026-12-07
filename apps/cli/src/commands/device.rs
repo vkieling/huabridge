@@ -287,6 +287,9 @@ pub async fn probe(
 /// bytes, capability map and non-identifying product versions. It never binds and writes nothing.
 /// The report is human-readable by default and JSON with `--json`.
 ///
+/// `--draft` adds [`report::draft`] to the output: a draft registry row and the pre-filled
+/// `docs/devices/verification.md` §9 results template.
+///
 /// # Errors
 ///
 /// The platform failure on a live path, or a simulator policy violation while reading the report.
@@ -294,6 +297,7 @@ pub async fn diagnose(
     backend: &mut Backend,
     json: bool,
     with_report: bool,
+    with_draft: bool,
 ) -> Result<(), CliError> {
     let mut result = backend.diagnose().await?;
     result.insert(
@@ -318,9 +322,16 @@ pub async fn diagnose(
     let credential = credential_state(backend);
     let session = report_session(backend, profile.as_ref(), &credential).await?;
     let report = report::build(profile.as_ref(), &result, sdp, credential, session);
-    let object = report::to_json(&report);
+    let draft = with_draft.then(|| report::draft::build(&report));
+    let mut object = report::to_json(&report);
+    if let Some(draft) = &draft {
+        object.insert("draft".to_owned(), report::draft::to_json(draft));
+    }
     emit(&object, json, || {
-        println!("{}", report::render_human(&report))
+        print!("{}", report::render_human(&report));
+        if let Some(draft) = &draft {
+            print!("{}", report::draft::render_human(draft));
+        }
     });
     Ok(())
 }
