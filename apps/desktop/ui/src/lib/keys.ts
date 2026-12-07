@@ -7,6 +7,7 @@ export const keys = {
   connection: ["connection"] as const,
   startup: ["startup-status"] as const,
   demo: ["demo-status"] as const,
+  demoModels: ["demo-models"] as const,
   account: ["account-status"] as const,
   /**
    * One day's headline read. The optional scope is the device/store key from `lib/data-scope.ts`;

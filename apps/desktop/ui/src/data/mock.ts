@@ -42,6 +42,7 @@ import type {
   DayDetailStress,
   DayDetailWorkout,
   DayDetailWorkoutMinute,
+  DemoModelOption,
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
@@ -2402,6 +2403,16 @@ const DEMO_MODEL_NAMES = new Set([
   "magicwatch2",
 ]);
 
+/** The models the demo picker offers, matching the simulator's spec table. */
+const DEMO_MODEL_OPTIONS: DemoModelOption[] = [
+  { value: "watch-fit-4", label: "Fit 4" },
+  { value: "fit3", label: "Fit 3" },
+  { value: "fit4pro", label: "Fit 4 Pro" },
+  { value: "fit5", label: "Fit 5" },
+  { value: "fit5pro", label: "Fit 5 Pro" },
+  { value: "magicwatch2", label: "MagicWatch 2" },
+];
+
 const demoFromUrl = readDemoModel();
 let demoEnabled = demoFromUrl !== null;
 let demoModel = demoFromUrl ?? "watch-fit-4";
@@ -2744,6 +2755,12 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The data source");
     return demoStatus();
+  },
+
+  async demoModels() {
+    await latency();
+    failIfAsked("The data source");
+    return DEMO_MODEL_OPTIONS;
   },
 
   async setDemoMode(enabled, model) {

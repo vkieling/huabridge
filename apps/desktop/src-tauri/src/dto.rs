@@ -1745,6 +1745,16 @@ pub struct DemoStatus {
     pub model: String,
 }
 
+/// One simulator model the demo picker offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoModelOption {
+    /// Value [`DemoStatus::model`] reports and `set_demo_mode` accepts.
+    pub value: String,
+    /// Short label the picker shows (`Fit 4`, `MagicWatch 2`).
+    pub label: String,
+}
+
 /// The configured Huawei account, masked for the UI.
 ///
 /// The raw id never leaves the backend: [`Self::masked`] is the last-four form, and

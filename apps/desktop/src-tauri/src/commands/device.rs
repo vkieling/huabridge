@@ -141,6 +141,22 @@ pub(crate) fn demo_status(state: State<'_, Arc<AppState>>) -> DemoStatus {
     state.demo_status()
 }
 
+/// The simulator models the demo source can play.
+///
+/// The picker's options come from the simulator itself, so a new model is one row in its spec
+/// table rather than a second list here.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn demo_models() -> Vec<DemoModelOption> {
+    huabridge_sim::SimModel::ALL
+        .iter()
+        .map(|model| DemoModelOption {
+            value: model.name().to_owned(),
+            label: model.spec().label.to_owned(),
+        })
+        .collect()
+}
+
 /// The configured Huawei account, masked, with the source and how many saved pairings it affects.
 ///
 /// # Errors
@@ -284,9 +300,11 @@ pub(crate) async fn set_demo_mode(
     let state = shared(&state);
     let model = match model.as_deref() {
         Some(name) => huabridge_sim::SimModel::from_name(name).ok_or_else(|| {
+            let names = huabridge_sim::SimModel::ALL
+                .map(huabridge_sim::SimModel::name)
+                .join(", ");
             CommandError::Demo(format!(
-                "unknown simulator model {name}; use watch-fit-4, fit3, fit4pro, fit5, fit5pro or \
-                 magicwatch2"
+                "unknown simulator model {name}; use one of {names}"
             ))
         })?,
         None => huabridge_sim::SimModel::WatchFit4,

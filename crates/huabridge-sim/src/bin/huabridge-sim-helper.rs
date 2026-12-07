@@ -11,9 +11,8 @@
 //! `huabridge-sim-helper export --out <dir>` instead writes the conformance suites described in
 //! `docs/sim.md` (one per area, in the fixture format).
 //!
-//! Flags: `--model <watch-fit-4|fit3|fit4pro|fit5|fit5pro|magicwatch2>`, `--scenario <name>`,
-//! `--seed <u64>`,
-//! `--now <epoch-seconds|RFC3339>`, `--sim-files <dir>`, `--help`.
+//! Flags: `--model <name>` (every name in [`huabridge_sim::SimModel::ALL`]), `--scenario <name>`,
+//! `--seed <u64>`, `--now <epoch-seconds|RFC3339>`, `--sim-files <dir>`, `--help`.
 #![forbid(unsafe_code)]
 // The helper writes NDJSON to stdout by contract; the workspace denies the print lints.
 #![expect(
@@ -128,17 +127,22 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn usage() -> String {
-    let mut text = String::from(
+    let models: Vec<&str> = SimModel::ALL.iter().map(|model| model.name()).collect();
+    let default = SimModel::default().name();
+    let mut text = format!(
         "huabridge-sim-helper: virtual Huawei watch behind the NDJSON helper protocol\n\n\
          usage: huabridge-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\
          \x20      huabridge-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>] --sim-files <dir>\n\
          \x20      huabridge-sim-helper export --out <dir> [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\n\
-         --model selects watch-fit-4 (default, the verified development watch), an experimental\n\
-         Fit family variant (fit3, fit4pro, fit5, fit5pro: the Fit 4 protocol under that model's\n\
-         identity) or magicwatch2 (plaintext transactions, smaller capability set).\n\
+         --model selects the simulated watch:\n\
+         \x20 {}\n\
+         {default} is the default, the verified development watch; the Fit family variants reuse\n\
+         the Fit 4 protocol under their own experimental identity, and MagicWatch 2 plays\n\
+         plaintext transactions with a smaller capability set.\n\
          --sim-files serves one fetch run's raw/ files (meta.json plus raw/*.bin, or raw/ itself)\n\
          instead of the generated files. That data is private: never share or commit it.\n\n\
          scenarios:\n",
+        models.join(", ")
     );
     for scenario in huabridge_sim::scenario::ALL {
         text.push_str(&format!(

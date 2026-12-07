@@ -19,8 +19,8 @@ pub(crate) use huabridge_transport::Discovery as _;
 
 pub(crate) use crate::dto::{
     AccountStatus, AlarmManageResult, AlarmSettings, AreaSyncStatus, CapabilityReport,
-    ConnectionSnapshot, DayDetail, DayMetric, DaySummary, DemoStatus, DeviceInfo, DeviceSummary,
-    ExportFile, ExportFormat, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
+    ConnectionSnapshot, DayDetail, DayMetric, DaySummary, DemoModelOption, DemoStatus, DeviceInfo,
+    DeviceSummary, ExportFile, ExportFormat, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
     MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
     SleepNight, SourceStatus, StartupStatus, SyncProgress, SyncRequest, SyncRun, SyncTrigger,
     TraceEvent, WatchfaceInfo, WatchfaceManageResult, WatchfaceOperation, WorkoutDetailPayload,

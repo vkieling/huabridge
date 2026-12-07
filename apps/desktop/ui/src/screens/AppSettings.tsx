@@ -33,15 +33,6 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "System" },
 ];
 
-const DEMO_MODEL_OPTIONS: { value: string; label: string }[] = [
-  { value: "watch-fit-4", label: "Fit 4" },
-  { value: "fit3", label: "Fit 3" },
-  { value: "fit4pro", label: "Fit 4 Pro" },
-  { value: "fit5", label: "Fit 5" },
-  { value: "fit5pro", label: "Fit 5 Pro" },
-  { value: "magicwatch2", label: "MagicWatch 2" },
-];
-
 export default function AppSettings() {
   const { choice, setTheme } = useTheme();
   const [prefs, setPrefs] = usePrefs();
@@ -393,6 +384,7 @@ function DataSourcePanel() {
   const queryClient = useQueryClient();
   const [prefs, setPrefs] = usePrefs();
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const models = useQuery({ queryKey: keys.demoModels, queryFn: () => dataSource.demoModels() });
   const [switching, setSwitching] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const enabled = demo.data?.enabled === true;
@@ -451,13 +443,15 @@ function DataSourcePanel() {
           <div>
             <div className="settings-field-label">Demo watch model</div>
             <div className="settings-field-hint" id="demo-model-note">
-              Only the Fit 4 is verified; the other models are experimental and stay read-only.
+              {models.isError
+                ? errorMessage(models.error)
+                : "Only the Fit 4 is verified; the other models are experimental and stay read-only."}
             </div>
           </div>
           <Segmented
             label="Demo watch model"
             value={model}
-            options={DEMO_MODEL_OPTIONS}
+            options={models.data ?? []}
             onChange={(next) => void changeModel(next)}
           />
         </div>
