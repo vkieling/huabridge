@@ -2,7 +2,9 @@
 //!
 //! [`SimModel::WatchFit4`] is the verified development watch and keeps the exported dataset,
 //! quirks and encrypted transaction envelope unchanged. [`SimModel::MagicWatch2`] is a Classic
-//! Honor watch with plaintext transactions, no Fit 4 quirks and a smaller capability set.
+//! Honor watch with plaintext transactions, no Fit 4 quirks, a smaller capability set and the
+//! legacy `01/13` digest handshake a live watch answered (its `01/01` reply omits the support
+//! type, which the client defaults to `0x00`).
 //!
 //! The four Fit family variants — [`SimModel::WatchFit3`], [`SimModel::WatchFit4Pro`],
 //! [`SimModel::WatchFit5`] and [`SimModel::WatchFit5Pro`] — are experimental, best-effort models.
@@ -50,8 +52,8 @@ pub enum SimModel {
     WatchFit5,
     /// Experimental: Huawei Watch Fit 5 Pro, the Fit 4 protocol under the Fit 5 Pro identity.
     WatchFit5Pro,
-    /// The Honor MagicWatch 2: Classic transport, plaintext post-auth transactions, no Fit 4
-    /// quirks and a smaller LiteOS-era capability set.
+    /// The Honor MagicWatch 2: Classic transport, the legacy `01/13` digest handshake, plaintext
+    /// post-auth transactions, no Fit 4 quirks and a smaller LiteOS-era capability set.
     MagicWatch2,
 }
 
@@ -60,7 +62,8 @@ pub enum SimModel {
 pub enum LinkParametersKind {
     /// Support type `0x04`: HiChain 3 and the AES-GCM transaction envelope.
     Fit4,
-    /// Support type `0x01`: classic HiChain with auth mode `2`.
+    /// The observed Honor MagicWatch 2 reply: tags `01`–`05` only, so the client defaults the
+    /// absent support type to `0x00` and takes the legacy `01/13` digest path.
     MagicWatch2,
 }
 
@@ -95,6 +98,8 @@ pub struct DatasetIdentity {
 pub struct DatasetTrim {
     /// Services removed from `01/02` and `01/03`.
     pub services: &'static [u8],
+    /// Individual commands removed from `01/03`, as `(service, command)`.
+    pub commands: &'static [(u8, u8)],
     /// Expanded-capability bit numbers the model advertises.
     pub expanded: &'static [u16],
     /// Days of history the dataset keeps.
@@ -272,9 +277,12 @@ const SPECS: [SimModelSpec; 6] = [
         }),
         // Music (0x25), watchface management (0x27 and the legacy 0x0f gate) are not part of the
         // MagicWatch 2 coordinator's documented feature set, so both readers report `Unsupported`
-        // from the watch's own capability answer. Bit 143 (TruSleep) is not advertised either.
+        // from the watch's own capability answer. The account service survives but advertises
+        // neither `1a/05` nor `1a/06`, as the live watch did, so `pair` skips the account command.
+        // Bit 143 (TruSleep) is not advertised either.
         trim: Some(DatasetTrim {
             services: &[0x0f, 0x25, 0x27],
+            commands: &[(0x1a, 0x05), (0x1a, 0x06)],
             expanded: &[107],
             history_days: MAGICWATCH2_HISTORY_DAYS,
             clear_tru_sleep: true,
@@ -350,12 +358,10 @@ impl SimModel {
     /// Link-parameters reply the watch returns from `01/01`.
     ///
     /// The Fit family keeps the Fit 4's support type `0x04`, so the same HiChain 3 negotiation
-    /// and AES-GCM envelope run for every variant. The MagicWatch 2 reports support type `0x01`.
-    /// Support types `1` and `3` both mean HiChain, and because the type is not `4` the host
-    /// sends auth mode `2`; the watch's `01/33` reply then carries tag `01 = 01`, which maps to
-    /// `0x0186a0`, i.e. classic HiChain. No MagicWatch 2 trace exists in the workspace, so
-    /// `docs/sim.md` records it as an assumption and the first live `diagnose --report` is what
-    /// confirms it.
+    /// and AES-GCM envelope run for every variant. The MagicWatch 2 omits the support type
+    /// altogether, as a live `01/01` did: the client defaults it to `0x00`, sends no `01/33` and
+    /// runs legacy `01/13` digest authentication (`docs/sim.md`, "MagicWatch 2: evidence and
+    /// uncertainty").
     #[must_use]
     pub fn link_parameters(self) -> LinkParametersReply {
         self.spec().link_parameters.reply()
@@ -381,9 +387,9 @@ impl SimModel {
 
     /// Whether the `1a/05` reply batch carries the Fit 4's DataSync and Weather pushes.
     ///
-    /// The two pushes were observed on the Watch Fit 4 (`docs/fit4-connection-flow.md`); nothing
-    /// says a LiteOS watch sends them, so the MagicWatch 2 gets a clean account reply. The Fit
-    /// family reuses the Fit 4 behaviour.
+    /// The two pushes were observed on the Watch Fit 4 (`docs/fit4-connection-flow.md`). The
+    /// MagicWatch 2 does not advertise the account command at all, so no reply and no pushes
+    /// follow; the Fit family reuses the Fit 4 behaviour.
     #[must_use]
     pub const fn account_pushes(self) -> bool {
         self.spec().account_pushes
@@ -415,8 +421,8 @@ impl SimModel {
     /// [`SimModel::dataset_seed_offset`]) the generated values: its capabilities, history length
     /// and TruSleep file stay the Fit 4's, because its coordinator does. The MagicWatch 2 keeps
     /// the generated health values realistic for a LiteOS watch but drops music (`0x25`),
-    /// watchface management (`0x27`) and most expanded bits, and trims the 30-day history to a
-    /// week.
+    /// watchface management (`0x27`), the account commands (`1a/05`/`1a/06`) and most expanded
+    /// bits, and trims the 30-day history to a week.
     pub fn apply_to_dataset(self, dataset: &mut SimDataset) {
         let spec = self.spec();
         if let Some(identity) = spec.identity {
@@ -438,6 +444,11 @@ impl SimModel {
             for &service in trim.services {
                 dataset.capabilities.services.remove(&service);
                 dataset.capabilities.commands.remove(&service);
+            }
+            for &(service, command) in trim.commands {
+                if let Some(commands) = dataset.capabilities.commands.get_mut(&service) {
+                    commands.remove(&command);
+                }
             }
             dataset.capabilities.expanded = trim.expanded.iter().copied().collect();
             dataset.trim_history(trim.history_days);

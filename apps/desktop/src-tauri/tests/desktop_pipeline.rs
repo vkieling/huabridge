@@ -787,7 +787,11 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
     let mut opener = WatchOpener::new(setup);
     let mut session = opener.open(Area::Device).await.expect("device session");
     assert!(!session.channel().transactions_encrypted());
-    assert_eq!(session.support_type(), 1);
+    assert_eq!(
+        session.authentication_path(),
+        huabridge_proto::auth::path::AuthPath::Legacy
+    );
+    assert_eq!(session.support_type(), 0);
     session.close().await;
 
     let report = fetch_areas(

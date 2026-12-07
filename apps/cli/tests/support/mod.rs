@@ -61,17 +61,19 @@ impl TempHome {
         seed_credential_at(&self.credentials_path());
     }
 
-    /// Writes the verified MagicWatch 2 credential: classic HiChain on support type 1.
+    /// Writes the verified MagicWatch 2 credential: the legacy `01/13` digest path (support type
+    /// 0). Mode 0 carries the host's own 16-byte credential as the session key, so the token is
+    /// 16 bytes here, not the Fit 4's 32.
     pub fn seed_magicwatch2_credential(&self) {
         let store = FileCredentialStore::new(self.credentials_path());
         let record = AuthCredentialRecord {
             version: 1,
             account_fingerprint: account_fingerprint(ACCOUNT),
-            credential: STORED_TOKEN.to_vec(),
+            credential: vec![0x5a; 16],
             authentication_mode: Some(StoredAuthenticationMode {
-                path: "hiChain".to_owned(),
-                support_type: 1,
-                authentication_mode: 2,
+                path: "legacy".to_owned(),
+                support_type: 0,
+                authentication_mode: 0,
             }),
         };
         store

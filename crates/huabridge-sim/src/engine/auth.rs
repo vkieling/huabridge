@@ -9,7 +9,9 @@ use huabridge_proto::tlv::{Tlv, TlvField};
 use crate::auth::SessionCredential;
 use crate::auth::hichain_classic::{HiChainClassicConfig, HiChainClassicPeer};
 use crate::auth::hichain_lite::{HiChainLiteConfig, HiChainLitePeer};
-use crate::{AuthPeer, Scenario};
+use crate::auth::legacy::{LegacyConfig, LegacyPeer};
+use crate::scenario::SIM_ADDRESS;
+use crate::{AuthPeer, Scenario, SimModel};
 
 use super::{
     Batch, DATASYNC_CONFIG_COMMAND, DATASYNC_EVENT_COMMAND, DATASYNC_SERVICE, EngineError,
@@ -80,14 +82,16 @@ const AUTH_COMMANDS: [u8; 8] = [0x01, 0x0e, 0x0f, 0x13, 0x16, 0x28, 0x2c, 0x33];
 /// An authentication peer plus the transaction key only the engine needs.
 ///
 /// [`AuthPeer`] exposes the redacted [`SessionKey`](crate::SessionKey) contract; the engine must configure the
-/// envelope with the lane's real credential length (32 bytes for classic HiChain, 16 for Lite).
+/// envelope with the lane's real credential length (32 bytes for classic HiChain, 16 for Lite or
+/// legacy).
 pub(super) trait EngineAuthPeer: AuthPeer + SessionCredential + Send {}
 
 impl EngineAuthPeer for HiChainClassicPeer {}
 impl EngineAuthPeer for HiChainLitePeer {}
+impl EngineAuthPeer for LegacyPeer {}
 
 impl SimWatch {
-    /// The HiChain classic handshake.
+    /// The handshake commands: whichever authentication peer the model selected answers them.
     pub(super) fn dispatch_auth(&mut self, request: &Message) -> Result<Batch, EngineError> {
         let mut replies = self.peer.handle(request)?;
         // The link reply fixes the slice size every later reply is framed at.
@@ -142,22 +146,25 @@ impl SimWatch {
         self.cipher = Some(EnvelopeCipher::new(
             key.to_vec(),
             method,
-            self.link_parameters.support_type,
+            self.link_parameters.support_type.unwrap_or_default(),
             0,
         )?);
         Ok(())
     }
 }
 
-/// True when `request` belongs to the classic HiChain handshake.
+/// True when `request` belongs to an authentication handshake (`01/01`, `01/16`, `01/33`, the
+/// `01/13` digest, classic HiChain's `01/28`, the `01/2c` PIN and the `01/0f`/`01/0e` bond).
 pub(super) fn is_auth_command(request: &Message) -> bool {
     request.service == crate::auth::SERVICE && AUTH_COMMANDS.contains(&request.command)
 }
 
 /// The authentication peer this connection plays.
 ///
-/// Only `hichain-lite` selects the Lite peer; every other scenario keeps the classic peer, so the
-/// Fit 4 and MagicWatch 2 transcripts are unchanged.
+/// A scenario that names a protocol keeps its peer: `hichain-lite` selects the Lite peer for any
+/// model. Otherwise the model decides: the Honor MagicWatch 2 omits the link support type and
+/// takes the legacy `01/13` digest peer (the client's bond policy stays `NotRequired`), and every
+/// Fit family model keeps the classic HiChain peer.
 pub(super) fn auth_peer(
     config: &SimConfig,
     link_parameters: crate::auth::LinkParametersReply,
@@ -171,6 +178,21 @@ pub(super) fn auth_peer(
                 // A first bind needs `0x00` (the client then sends `01/0e`); a watch that already
                 // holds this host's credential reports `0x01`.
                 bond_status: u8::from(config.bonded),
+                bond_counter: 0x0000_0007,
+            },
+            SeededRandom::from_u64(config.seed),
+        ));
+    }
+    if config.model == SimModel::MagicWatch2 {
+        return Box::new(LegacyPeer::new(
+            LegacyConfig {
+                link_parameters,
+                device_status: 0x00,
+                // The bond-encryption key derives from the device address. Only a client that asks
+                // for the bond (`LegacyBondPolicy::Required`) reaches `01/0e`; the CLI does not.
+                device_address: SIM_ADDRESS.to_owned(),
+                corrupt_peer_proof: config.scenario == Scenario::BadProof,
+                bond_status: 0x00,
                 bond_counter: 0x0000_0007,
             },
             SeededRandom::from_u64(config.seed),

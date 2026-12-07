@@ -448,9 +448,9 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
     assert_eq!(value["model"]["transport"], "classic");
     assert_eq!(value["model"]["expectedSdp"], "huawei");
     assert_eq!(value["session"]["status"], "ok");
-    assert_eq!(value["session"]["authenticationPath"], "hiChain");
-    assert_eq!(value["session"]["linkParameters"]["deviceSupportType"], 1);
-    assert_eq!(value["session"]["linkParameters"]["authenticationMode"], 2);
+    assert_eq!(value["session"]["authenticationPath"], "legacy");
+    assert_eq!(value["session"]["linkParameters"]["deviceSupportType"], 0);
+    assert_eq!(value["session"]["linkParameters"]["authenticationMode"], 0);
     assert_eq!(value["session"]["transactionsEncrypted"]["observed"], false);
     assert_eq!(value["session"]["transactionsEncrypted"]["expected"], false);
     assert_eq!(
@@ -533,8 +533,8 @@ fn diagnose_draft_prints_a_registry_row_and_the_results_template() {
     let value = stdout_json(&output);
     let draft = &value["draft"];
     let row = draft["registryRow"].as_str().expect("registry row");
-    // Classic transport plus the Huawei SDP record select the Huawei coordinator family, and the
-    // support-type-1 LinkParams do not earn a HiChain classic hint.
+    // Classic transport plus the Huawei SDP record select the Huawei coordinator family. The link
+    // reply omits the support type, so the draft cannot claim an auth hint from it.
     assert!(row.contains("CoordinatorFamily::HuaweiBr"), "{row}");
     assert!(row.contains("transport=classic, sdp=huawei"), "{row}");
     assert!(row.contains("AuthHint::Unknown"), "{row}");
@@ -829,6 +829,32 @@ fn a_first_bind_credential_reconnects_on_the_following_read() {
         .as_array()
         .expect("capability services");
     assert!(!services.is_empty(), "{value}");
+}
+
+#[test]
+fn magicwatch2_pair_skips_the_account_and_uses_the_legacy_path() {
+    let home = TempHome::new("pair-magicwatch2");
+    let output = command(&home)
+        .args([
+            "pair",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+            "--confirm-same-account-pair",
+        ])
+        .output()
+        .expect("run pair");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["intent"], "firstBind");
+    assert_eq!(value["authenticationPath"], "legacy");
+    // The watch advertises neither account command, so nothing was sent and nothing pretends a
+    // refusal came back.
+    assert_eq!(value["accountSubmitted"], false);
+    assert_eq!(value["accountResponse"], "notAdvertised");
+    assert_eq!(value["authenticated"], true);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(ACCOUNT));
 }
 
 #[test]

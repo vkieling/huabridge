@@ -30,7 +30,7 @@ impl ExportClient {
             cipher: EnvelopeCipher::new(
                 EXPORT_KEY.to_vec(),
                 0,
-                config.link_parameters.support_type,
+                config.link_parameters.support_type.unwrap_or_default(),
                 0,
             )?,
             random: SeededRandom::from_u64(config.seed ^ 0x0e0e_0e0e_0e0e_0e0e),

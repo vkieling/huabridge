@@ -240,7 +240,7 @@ fn the_hichain_lite_scenario_negotiates_support_type_two() {
 }
 
 #[test]
-fn the_magicwatch2_model_is_selectable_and_advertises_support_type_one() {
+fn the_magicwatch2_model_answers_the_observed_link_parameters() {
     let mut child = Command::new(BINARY)
         .args(["--model", "magicwatch2", "--scenario", "default"])
         .stdin(Stdio::piped())
@@ -309,7 +309,10 @@ fn the_magicwatch2_model_is_selectable_and_advertises_support_type_one() {
         .push(data.bytes.as_slice())
         .expect("the reply is a frame");
     let reply = Tlv::parse(&messages[0].payload).expect("link reply TLV");
-    assert_eq!(reply.first(0x07).expect("support type"), [0x01]);
+    // A live watch answered tags 01-05 only: no support type (07), 08, 09 or 0c. The client
+    // defaults the absent support type to 0 and takes the legacy `01/13` path.
+    let tags: Vec<u8> = reply.fields().iter().map(|field| field.tag).collect();
+    assert_eq!(tags, [0x01, 0x02, 0x03, 0x04, 0x05]);
 
     drop(stdin);
     let _ = child.wait();

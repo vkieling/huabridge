@@ -110,11 +110,11 @@ measured rate; `watchface_screen` is an optional expectation only and the live v
 `27/01`.
 
 The Honor MagicWatch 2 is the second row the simulator can play (`docs/sim.md`, "Models"). It is
-the offline test for a plaintext coordinator: Classic transport, support type 1 on a classic
-HiChain path, `transactions_encrypted: false`, `Quirks::NONE` and `Support::Unverified`. Its capability
-map drops music and watchface management, so those areas are skipped from the watch's own answer.
-The auth choice is an inference from the LinkParams dispatch, not a captured MagicWatch 2
-trace; the row stays `untested` until a live `diagnose --report` confirms the support type and path.
+the offline test for a plaintext coordinator: Classic transport, the observed `01/01` reply without
+a support type (the client defaults it to `0x00` and takes the legacy `01/13` digest), no `1a/05`
+or `1a/06` account command, `transactions_encrypted: false`, `Quirks::NONE` and
+`Support::Unverified`. Its capability map drops music and watchface management, so those areas are
+skipped from the watch's own answer.
 
 ## Quirks and verification
 

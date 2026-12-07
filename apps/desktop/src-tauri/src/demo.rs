@@ -162,35 +162,40 @@ impl Drop for DemoWorkspace {
 /// Writes the verified credential the `default` scenario expects.
 fn seed_credential(store: &FileCredentialStore, model: SimModel) -> CommandResult<()> {
     // The Fit 4 and the experimental Fit family negotiate support type 4/auth mode 4; the
-    // MagicWatch 2 plays the older support-type-1 classic path (`docs/sim.md`). Both are classic
-    // HiChain, so both credentials promote through the same lifecycle.
-    let mode = match model {
-        SimModel::MagicWatch2 => AuthenticationMode {
-            path: AuthPath::HiChain,
-            support_type: 1,
-            authentication_mode: 2,
-        },
-        _ => AuthenticationMode {
-            path: AuthPath::HiChain,
-            support_type: 4,
-            authentication_mode: 4,
-        },
+    // MagicWatch 2 answers the observed link reply with no support type, which selects the legacy
+    // `01/13` digest (`docs/sim.md`). Each path proves its own credential, and the legacy one is
+    // the 16-byte session key mode 0 uses.
+    let (mode, evidence, credential) = match model {
+        SimModel::MagicWatch2 => (
+            AuthenticationMode {
+                path: AuthPath::Legacy,
+                support_type: 0,
+                authentication_mode: 0,
+            },
+            PromotionEvidence::LegacyAuthenticationVerified,
+            vec![0x5a; 16],
+        ),
+        _ => (
+            AuthenticationMode {
+                path: AuthPath::HiChain,
+                support_type: 4,
+                authentication_mode: 4,
+            },
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+            DEFAULT_STORED_TOKEN.to_vec(),
+        ),
     };
     let lifecycle = CredentialLifecycle::new(store);
     lifecycle
         .begin_registration(
-            &AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()),
+            &AuthToken::new(credential),
             DEMO_ACCOUNT,
             Some(SIM_ADDRESS),
             Some(&mode),
         )
         .map_err(|error| CommandError::Demo(error.to_string()))?;
     lifecycle
-        .promote_pending(
-            DEMO_ACCOUNT,
-            Some(SIM_ADDRESS),
-            PromotionEvidence::ClassicHiChainBindProofsVerified,
-        )
+        .promote_pending(DEMO_ACCOUNT, Some(SIM_ADDRESS), evidence)
         .map_err(|error| CommandError::Demo(error.to_string()))?;
     Ok(())
 }

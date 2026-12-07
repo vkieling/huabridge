@@ -52,8 +52,10 @@ pub struct LinkInfo {
     pub slice_size: u16,
     /// Authentication version (tag `05`, first byte after the marker).
     pub authentication_version: u8,
-    /// Device support type `0x04` on the Fit 4.
+    /// Device support type; `0` when the reply omits tag `07`, as the client defaults it.
     pub support_type: u8,
+    /// The `01/01` server nonce (tag `05`, last 16 bytes), used by the legacy digest.
+    pub server_nonce: [u8; 16],
 }
 
 /// Client over any byte [`Transport`], with a decoded-message queue.
@@ -175,18 +177,22 @@ impl<T: Transport> Client<T> {
             .and_then(two_bytes)
             .ok_or("link reply has no slice size")?;
         let authentication = tlv.first(0x05).ok_or("link reply has no auth block")?;
-        if authentication.len() < 2 {
-            return Err("link reply auth block is short".to_owned());
+        if authentication.len() != 18 {
+            return Err("link reply auth block is not version + 16-byte nonce".to_owned());
         }
+        let mut server_nonce = [0_u8; 16];
+        server_nonce.copy_from_slice(&authentication[2..]);
+        // An absent support type (the Honor MagicWatch 2) defaults to 0, legacy authentication.
         let support_type = tlv
             .first(0x07)
             .and_then(|value| value.first().copied())
-            .ok_or("link reply has no support type")?;
+            .unwrap_or(0);
         self.slice = slice_size;
         Ok(LinkInfo {
             slice_size,
             authentication_version: authentication[1],
             support_type,
+            server_nonce,
         })
     }
 
@@ -261,6 +267,48 @@ impl<T: Transport> Client<T> {
         );
         self.expect(&request, 0x01, 0x33).await?;
         self.op2(stored_token, &link).await
+    }
+
+    /// The legacy `01/13` reconnect handshake the Honor MagicWatch 2 takes.
+    ///
+    /// Support type `0x00` sends no `01/33` and no bond: the client proves itself with the
+    /// double-nonce digest and the watch answers with its own proof. The client then keeps its own
+    /// 16-byte credential as the session key, so no envelope is opened here.
+    pub async fn reconnect_legacy(&mut self) -> Result<(), String> {
+        let link = self.link_parameters().await?;
+        if link.support_type != 0 {
+            return Err(format!(
+                "expected the legacy support type, got {}",
+                link.support_type
+            ));
+        }
+        self.device_status().await?;
+
+        let client_nonce = [0x51_u8; 16];
+        let double_nonce = [link.server_nonce.as_slice(), client_nonce.as_slice()].concat();
+        let challenge =
+            digest::direct_digest(&[0x01, 0x00], &double_nonce, link.authentication_version)
+                .map_err(|error| format!("legacy digest: {error}"))?;
+        let mut packet_nonce = vec![0x00, link.authentication_version];
+        packet_nonce.extend_from_slice(&client_nonce);
+        let request = Message::new(
+            0x01,
+            0x13,
+            Tlv::encode(&[
+                TlvField::new(0x01, challenge.proof.to_vec()),
+                TlvField::new(0x02, packet_nonce),
+            ]),
+        );
+        let reply = self.expect(&request, 0x01, 0x13).await?;
+        let tlv = Tlv::parse(&reply.payload).map_err(|error| format!("auth reply: {error}"))?;
+        let proof = tlv.first(0x01).ok_or("legacy reply has no proof")?;
+        let expected =
+            digest::direct_digest(&[0x01, 0x10], &double_nonce, link.authentication_version)
+                .map_err(|error| format!("legacy digest: {error}"))?;
+        if !primitives::constant_time_eq(proof, &expected.proof) {
+            return Err("the watch's legacy response proof does not verify".to_owned());
+        }
+        Ok(())
     }
 
     /// The resume handshake: link, device status, an unbound negotiation, then op 2.
