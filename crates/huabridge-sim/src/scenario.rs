@@ -164,7 +164,7 @@ impl Scenario {
     pub fn apply_to_link_parameters(self, reply: LinkParametersReply) -> LinkParametersReply {
         match self {
             Self::HiChainLite => LinkParametersReply {
-                support_type: 0x02,
+                support_type: Some(0x02),
                 ..reply
             },
             _ => reply,
@@ -234,12 +234,12 @@ mod tests {
             Scenario::HiChainLite
                 .apply_to_link_parameters(base)
                 .support_type,
-            0x02
+            Some(0x02)
         );
         for scenario in ALL {
             let reply = scenario.apply_to_link_parameters(base);
             if scenario == Scenario::HiChainLite {
-                assert_eq!(reply.support_type, 0x02);
+                assert_eq!(reply.support_type, Some(0x02));
             } else {
                 assert_eq!(reply, base, "{scenario:?} changed the link reply");
             }

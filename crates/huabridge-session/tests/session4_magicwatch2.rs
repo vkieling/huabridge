@@ -8,9 +8,11 @@
 //! End-to-end session tests against the virtual Honor MagicWatch 2.
 //!
 //! The profile is the registry row, not a Fit 4 profile: `Quirks::NONE`, `verified: false` and
-//! `transactions_encrypted: false`. The simulator plays support type 1 with a classic HiChain
-//! handshake, so the only difference from the Fit 4 that matters to the session is the missing
-//! transaction envelope — the plaintext path a profile with `transactions_encrypted: false` takes.
+//! `transactions_encrypted: false`. The simulator plays the live watch's link reply (tags 01–05
+//! only), so the client defaults the support type to 0 and authenticates with the legacy `01/13`
+//! digest; the only difference from the Fit 4 that matters to the session is that path and the
+//! missing transaction envelope — the plaintext path a profile with `transactions_encrypted:
+//! false` takes.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -26,7 +28,8 @@ use huabridge_proto::policy::{Area, Intent};
 use huabridge_session::account::Account;
 use huabridge_session::clock::Clock;
 use huabridge_session::connect::{
-    AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
+    AccountResponse, AuthenticatedSession, BindConsent, ConnectError, ConnectOptions,
+    SessionIntent, connect_with,
 };
 use huabridge_session::credentials::{
     CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
@@ -35,10 +38,14 @@ use huabridge_session::fetch::{
     AreaOutcome, FetchOptions, FetchReport, FetchWindow, SessionOpener, fetch_areas,
 };
 use huabridge_sim::SimModel;
-use huabridge_sim::engine::{DEFAULT_STORED_TOKEN, SimConfig};
+use huabridge_sim::engine::SimConfig;
 use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 
 const ACCOUNT: &str = "12345678901234567890";
+
+/// The 16-byte credential a legacy `01/13` reconnect carries. The watch never sees it in mode 0:
+/// it is the host's own session key, so any obviously fake value works.
+const LEGACY_TOKEN: [u8; 16] = [0x5a; 16];
 
 type RecordKey = (String, Option<String>);
 
@@ -98,12 +105,12 @@ fn magicwatch2_profile() -> DeviceProfile {
         .clone()
 }
 
-/// The classic-HiChain mode the support-type-1 link negotiates (auth mode 2 in `01/33`).
+/// The legacy digest mode the observed link reply selects (no support type, no `01/33`).
 fn magicwatch2_mode() -> AuthenticationMode {
     AuthenticationMode {
-        path: AuthPath::HiChain,
-        support_type: 1,
-        authentication_mode: 2,
+        path: AuthPath::Legacy,
+        support_type: 0,
+        authentication_mode: 0,
     }
 }
 
@@ -112,7 +119,7 @@ fn store_with_verified() -> MemoryStore {
     let lifecycle = CredentialLifecycle::new(&store);
     lifecycle
         .begin_registration(
-            &AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()),
+            &AuthToken::new(LEGACY_TOKEN.to_vec()),
             ACCOUNT,
             Some(SIM_ADDRESS),
             Some(&magicwatch2_mode()),
@@ -122,7 +129,7 @@ fn store_with_verified() -> MemoryStore {
         .promote_pending(
             ACCOUNT,
             Some(SIM_ADDRESS),
-            PromotionEvidence::ClassicHiChainBindProofsVerified,
+            PromotionEvidence::LegacyAuthenticationVerified,
         )
         .expect("promote");
     store
@@ -232,21 +239,105 @@ async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
     .expect("the plaintext model connects");
 
     assert_eq!(session.pairing_intent_name(), "reconnect");
-    assert_eq!(session.authentication_path(), AuthPath::HiChain);
-    assert_eq!(session.support_type(), 1);
-    assert_eq!(session.authentication_mode(), 2);
+    assert_eq!(session.authentication_path(), AuthPath::Legacy);
+    assert_eq!(session.support_type(), 0);
+    assert_eq!(session.authentication_mode(), 0);
+    assert_eq!(session.authentication_version(), 1);
     assert_eq!(session.encryption_method(), 0x00);
     assert!(
         !session.channel().transactions_encrypted(),
         "the channel follows the profile"
     );
-    assert!(!watch.is_encrypted());
-    assert!(watch.account_submitted());
+    assert!(
+        !watch.account_submitted(),
+        "the watch advertises neither account command"
+    );
+    assert!(
+        session.account_report().is_none(),
+        "a read connection sends nothing when the account commands are unadvertised"
+    );
     assert_eq!(watch.account_pushes_sent(), 0);
     assert!(watch.violations().is_empty());
     assert!(!watch.sealed_on_plaintext_model());
     assert_eq!(session.capabilities().quirks, Quirks::NONE);
     session.close().await;
+}
+
+/// A first `pair` on the legacy path proves the watch, so the credential it registered as pending
+/// must become verified; without that promotion the following `fetch` is refused
+/// (`ConnectError::CredentialRequired`). The watch advertises neither account command, so `pair`
+/// reports `NotAdvertised` instead of failing on a command the watch cannot answer.
+#[tokio::test]
+async fn a_first_legacy_pair_promotes_its_credential_and_the_next_read_reconnects() {
+    let store = MemoryStore::default();
+    let (transport, pair_watch) = SimTransport::start(
+        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_model(SimModel::MagicWatch2),
+    )
+    .expect("start the virtual watch");
+    let mut paired = connect_with(
+        transport,
+        &magicwatch2_profile(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_secs(5)),
+    )
+    .await
+    .expect("the legacy first bind succeeds on a watch without the account service");
+
+    assert_eq!(paired.pairing_intent_name(), "firstBind");
+    assert_eq!(paired.authentication_path(), AuthPath::Legacy);
+    assert_eq!(
+        paired.account_report().map(|report| report.response),
+        Some(AccountResponse::NotAdvertised)
+    );
+    assert!(!pair_watch.account_submitted());
+    assert!(
+        !pair_watch.served_commands().contains(&(0x1a, 0x05)),
+        "no account command may be sent: {:?}",
+        pair_watch.served_commands()
+    );
+    assert!(pair_watch.violations().is_empty());
+
+    let lifecycle = CredentialLifecycle::new(&store);
+    let verified = lifecycle
+        .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+        .expect("verified credential")
+        .expect("the legacy digest promoted the pending credential");
+    assert_eq!(verified.len(), 16, "the legacy credential is 16 bytes");
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending credential")
+            .is_none(),
+        "promotion leaves no pending record"
+    );
+    paired.close().await;
+
+    // The next connection has a verified credential and reconnects instead of binding again.
+    let (transport, fetch_watch) = SimTransport::start(
+        SimConfig::for_scenario(huabridge_sim::Scenario::Default)
+            .with_model(SimModel::MagicWatch2)
+            .with_intent(Intent::Fetch(Area::Device)),
+    )
+    .expect("start the virtual watch");
+    let mut fetched = connect_with(
+        transport,
+        &magicwatch2_profile(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::Fetch(Area::Device), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_secs(5)),
+    )
+    .await
+    .expect("the promoted credential reconnects");
+    assert_eq!(fetched.pairing_intent_name(), "reconnect");
+    assert_eq!(fetched.authentication_path(), AuthPath::Legacy);
+    assert!(!fetch_watch.account_submitted());
+    assert!(fetch_watch.violations().is_empty());
+    fetched.close().await;
 }
 
 #[tokio::test]

@@ -47,9 +47,9 @@ pub struct SimConfig {
     /// Watch model to play.
     ///
     /// [`SimModel::WatchFit4`] is the verified default and keeps every exported fixture
-    /// byte-identical. [`SimModel::MagicWatch2`] changes the identity, LinkParams support type,
-    /// capability map, dataset size and transaction encryption. Use [`SimConfig::with_model`] so
-    /// the link parameters change with the model.
+    /// byte-identical. [`SimModel::MagicWatch2`] changes the identity, LinkParams reply, capability
+    /// map, dataset size, authentication path and transaction encryption. Use
+    /// [`SimConfig::with_model`] so the link parameters change with the model.
     pub model: SimModel,
     /// Behaviour to play.
     pub scenario: Scenario,

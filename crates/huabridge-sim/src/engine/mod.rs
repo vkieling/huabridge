@@ -1,11 +1,11 @@
 //! Request/response engine wiring auth peers and area responders.
 //!
 //! One [`SimWatch`] is one virtual watch on one byte link. It decodes frames at the
-//! negotiated slice size, runs the HiChain classic peer for the handshake commands, then opens the
-//! transaction envelope with the peer's session key and dispatches each decrypted request to the
-//! area responders. Replies are sealed when the request was sealed, and the
-//! documented unsolicited pushes travel in the same batch as the reply they follow
-//! (`docs/fit4-connection-flow.md`, "Unsolicited pushes arrive in the same read batch").
+//! negotiated slice size, runs the model's authentication peer (classic HiChain, HiChain Lite or
+//! the legacy digest), then opens the transaction envelope with the peer's session key and
+//! dispatches each decrypted request to the area responders. Replies are sealed when the request
+//! was sealed, and the documented unsolicited pushes travel in the same batch as the reply they
+//! follow (`docs/fit4-connection-flow.md`, "Unsolicited pushes arrive in the same read batch").
 //!
 //! Every host-to-watch command passes `huabridge_proto::policy::is_allowed` first. A refused command
 //! is recorded in [`SimWatch::violations`] and closes the link, which is what the tests in the
@@ -290,7 +290,7 @@ impl SimWatch {
             watch.cipher = Some(EnvelopeCipher::new(
                 key.to_vec(),
                 method,
-                watch.link_parameters.support_type,
+                watch.link_parameters.support_type.unwrap_or_default(),
                 0,
             )?);
         }

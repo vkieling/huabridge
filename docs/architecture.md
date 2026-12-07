@@ -418,9 +418,11 @@ end necessarily connects with when the name cannot be resolved.
   experimental Fit family variants: their the reference client coordinators only change the name prefix,
   so they reuse the Fit 4's support type 4, classic HiChain, envelope, pushes, capability map and
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed
-  (`docs/sim.md`, "Fit family"). `SimModel::MagicWatch2` plays the registry's plaintext Honor row:
-  a fake `HONOR MagicWatch 2-` name, support type 1, classic HiChain, no envelope, no Fit 4 pushes
-  or quirks, and a 7-day capability-gated dataset (`docs/sim.md`, "Models"). `Scenario` controls
+  (`docs/sim.md`, "Fit family"). `SimModel::MagicWatch2` plays the registry's plaintext Honor row
+  with the handshake a live watch answered: a fake `HONOR MagicWatch 2-` name, a `01/01` reply with
+  tags `01`–`05` only (the client defaults the absent support type to `0x00`), the legacy `01/13`
+  digest peer, no `1a/05`/`1a/06` account command, no envelope, no Fit 4 pushes or quirks, and a
+  7-day capability-gated dataset (`docs/sim.md`, "Models"). `Scenario` controls
   faults and one protocol choice: `Scenario::HiChainLite` negotiates support type 2 and selects the
   Lite peer, and `Scenario::UnknownModel` changes the product identity for any model; the other
   scenarios keep the model's protocol.

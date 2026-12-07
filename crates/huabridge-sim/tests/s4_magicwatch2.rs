@@ -9,8 +9,9 @@
 //!
 //! These tests drive [`huabridge_sim::transport::SimTransport`] with the raw-frame client in
 //! `s3_client.rs` and prove the MagicWatch 2 differs from the Fit 4 exactly where the profile
-//! says: support type 1 with a classic HiChain handshake, plaintext post-auth traffic, no Fit 4
-//! pushes, and a capability map without music or watchface management.
+//! says: the observed link-parameters reply (tags `01`–`05` only, so the client defaults the
+//! support type to `0x00` and takes the legacy `01/13` digest), plaintext post-auth traffic, no
+//! account command, no Fit 4 pushes, and a capability map without music or watchface management.
 
 #[path = "s3_client.rs"]
 mod client;
@@ -25,7 +26,8 @@ use huabridge_sim::{PeerState, Scenario};
 
 use client::{Client, int};
 
-/// Starts one model and completes the classic reconnect handshake it accepts.
+/// Starts one model and completes the reconnect handshake it accepts: legacy for the MagicWatch 2,
+/// classic HiChain for the Fit family.
 async fn reconnected(
     model: SimModel,
     scenario: Scenario,
@@ -34,10 +36,17 @@ async fn reconnected(
     let token = config.stored_token;
     let (transport, handle) = SimTransport::start(config).expect("start simulator");
     let mut client = Client::new(transport);
-    client
-        .reconnect_classic(&token)
-        .await
-        .expect("classic reconnect handshake");
+    if model == SimModel::MagicWatch2 {
+        client
+            .reconnect_legacy()
+            .await
+            .expect("legacy reconnect handshake");
+    } else {
+        client
+            .reconnect_classic(&token)
+            .await
+            .expect("classic reconnect handshake");
+    }
     (client, handle)
 }
 
@@ -46,17 +55,18 @@ fn is_envelope(payload: &[u8]) -> bool {
 }
 
 #[tokio::test]
-async fn magicwatch2_reconnects_with_support_type_one_and_plaintext_traffic() {
+async fn magicwatch2_reconnects_legacy_with_plaintext_traffic() {
     let (mut client, watch) = reconnected(SimModel::MagicWatch2, Scenario::Default).await;
 
     assert_eq!(watch.model(), SimModel::MagicWatch2);
-    assert_eq!(watch.state(), PeerState::Bound);
+    // The digest verified; no bond was exchanged, so the watch holds no credential of its own and
+    // its peer stays between the two states (`PeerState` documents `Bound` as "session key
+    // available").
+    assert_eq!(watch.state(), PeerState::Binding);
     assert!(
         !watch.is_encrypted(),
         "a plaintext-transaction model must not open the envelope"
     );
-    // The raw test client opens a cipher at op 2 unconditionally; only the watch side matters
-    // here, and it never does.
     assert!(watch.violations().is_empty());
 
     // `01/07` is a device read. The Fit 4 refuses it in plaintext; the MagicWatch 2 answers it.
@@ -77,12 +87,8 @@ async fn magicwatch2_reconnects_with_support_type_one_and_plaintext_traffic() {
         Some(b"MagicWatch 2 SIM".to_vec())
     );
 
-    // The account reply is not followed by the Fit 4's DataSync/Weather pushes.
-    let _account = client
-        .batch(&Message::new(0x1a, 0x05, Vec::new()))
-        .await
-        .expect("plaintext account submission");
-    assert!(watch.account_submitted());
+    // The watch advertises neither account command, so nothing can submit the account id.
+    assert!(!watch.account_submitted());
     assert_eq!(watch.account_pushes_sent(), 0);
     assert!(!watch.sealed_on_plaintext_model());
 }
@@ -92,8 +98,15 @@ async fn magicwatch2_flags_a_sealed_request_and_closes_the_link() {
     let (mut client, watch) = reconnected(SimModel::MagicWatch2, Scenario::Default).await;
     assert!(!watch.is_encrypted());
 
+    // The model never opens an envelope, so the test builds the marker by hand: a real client on
+    // this model would have none.
+    let sealed = Tlv::encode(&[
+        huabridge_proto::tlv::TlvField::new(0x7c, vec![0x01]),
+        huabridge_proto::tlv::TlvField::new(0x7d, vec![0x00; 12]),
+        huabridge_proto::tlv::TlvField::new(0x7e, vec![0x11; 16]),
+    ]);
     client
-        .encrypted_send(0x01, 0x02, Vec::new())
+        .send_message(&Message::new(0x01, 0x02, sealed))
         .await
         .expect("send a sealed request");
 
@@ -151,7 +164,7 @@ async fn watch_fit_4_still_requires_the_envelope_for_device_reads() {
 }
 
 #[tokio::test]
-async fn magicwatch2_advertises_no_music_or_watchface_capability() {
+async fn magicwatch2_advertises_no_music_watchface_or_account_capability() {
     let (mut client, watch) = reconnected(SimModel::MagicWatch2, Scenario::Default).await;
 
     let reply = client
@@ -175,5 +188,34 @@ async fn magicwatch2_advertises_no_music_or_watchface_capability() {
             assert_eq!(flags.get(index), Some(&0), "service 0x{service:02x}");
         }
     }
+
+    // The account service survives, but neither `1a/05` nor `1a/06` is advertised: the live watch
+    // answered this way, and `pair` must skip the account command because of it.
+    let reply = client
+        .batch(&Message::new(
+            0x01,
+            0x03,
+            Tlv::encode(&[huabridge_proto::tlv::TlvField::new(
+                0x81,
+                Tlv::encode(&[
+                    huabridge_proto::tlv::TlvField::new(0x02, vec![0x1a]),
+                    huabridge_proto::tlv::TlvField::new(0x03, vec![0x05, 0x06]),
+                ]),
+            )]),
+        ))
+        .await
+        .expect("supported account commands")
+        .into_iter()
+        .find(|message| message.service == 0x01 && message.command == 0x03)
+        .expect("01/03 reply");
+    let tlv = Tlv::parse(&reply.payload).expect("commands TLV");
+    let entries = tlv.first(0x81).expect("commands container");
+    let inner = Tlv::parse(entries).expect("command entry TLV");
+    assert_eq!(inner.first(0x02), Some([0x1a].as_slice()));
+    assert_eq!(
+        inner.first(0x04),
+        Some([0x00, 0x00].as_slice()),
+        "neither account command is advertised"
+    );
     assert!(watch.violations().is_empty());
 }

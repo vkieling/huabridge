@@ -76,9 +76,11 @@ pub struct LinkParametersReply {
     /// Tag `0x05`, first byte: authentication version.
     pub authentication_version: u8,
     /// Tag `0x07`: device support type, which selects the authentication path.
-    pub support_type: u8,
-    /// Tag `0x09`: bond state.
-    pub bond_state: u8,
+    ///
+    /// `None` omits the tag; the client defaults an absent support type to `0x00` (legacy).
+    pub support_type: Option<u8>,
+    /// Tag `0x09`: bond state. `None` omits the tag, as the Honor MagicWatch 2's reply does.
+    pub bond_state: Option<u8>,
     /// Tag `0x08` when present. The Fit 4 omits it.
     pub authentication_algorithm: Option<u8>,
     /// Tag `0x0c` when present. The Fit 4 omits it.
@@ -94,21 +96,20 @@ impl LinkParametersReply {
             slice_size: 1022,
             mtu: 666,
             authentication_version: 0x01,
-            support_type: 0x04,
-            bond_state: 0x00,
+            support_type: Some(0x04),
+            bond_state: Some(0x00),
             authentication_algorithm: None,
             encryption_method: None,
         }
     }
 
-    /// The virtual Honor MagicWatch 2 reply.
+    /// The Honor MagicWatch 2 reply, as a live `01/01` answered it.
     ///
-    /// Support type `0x01` is the older classic-HiChain family: it is accepted as HiChain, and
-    /// the `01/33` reply carries tag `01 = 01` with no tag `02`, which
-    /// `DeviceConfig.SecurityNegotiation.Response` maps to `0x0186a0`. The remaining values keep
-    /// the Fit 4's documented link shape (protocol 2, slice 1022, MTU 666, auth version 1) because
-    /// the two devices share the Classic protocol; no MagicWatch 2 link trace exists yet, so
-    /// `docs/sim.md` records the assumption.
+    /// Tags `01`–`05` only: no `07` (support type), `08`, `09` or `0c`. The reference client
+    /// defaults an absent support type to `0x00`, which is the legacy `01/13` digest path; no
+    /// security negotiation (`01/33`) is sent for it. The link shape keeps the Fit 4's documented
+    /// protocol 2, slice 1022, MTU 666 and auth version 1 until a MagicWatch 2 trace says otherwise
+    /// (`docs/sim.md`, "MagicWatch 2: evidence and uncertainty").
     #[must_use]
     pub fn magicwatch2() -> Self {
         Self {
@@ -116,10 +117,10 @@ impl LinkParametersReply {
             slice_size: 1022,
             mtu: 666,
             authentication_version: 0x01,
-            support_type: 0x01,
-            bond_state: 0x00,
-            authentication_algorithm: Some(0x00),
-            encryption_method: Some(0x00),
+            support_type: None,
+            bond_state: None,
+            authentication_algorithm: None,
+            encryption_method: None,
         }
     }
 
@@ -139,8 +140,8 @@ impl LinkParametersReply {
             slice_size,
             mtu,
             authentication_version,
-            support_type,
-            bond_state: 0x00,
+            support_type: Some(support_type),
+            bond_state: Some(0x00),
             authentication_algorithm: Some(0x00),
             encryption_method: Some(0x00),
         }
@@ -158,12 +159,16 @@ impl LinkParametersReply {
             TlvField::new(0x03, self.mtu.to_be_bytes().to_vec()),
             TlvField::new(0x04, vec![0x00, 0x00]),
             TlvField::new(0x05, authentication),
-            TlvField::new(0x07, vec![self.support_type]),
         ];
+        if let Some(support_type) = self.support_type {
+            fields.push(TlvField::new(0x07, vec![support_type]));
+        }
         if let Some(algorithm) = self.authentication_algorithm {
             fields.push(TlvField::new(0x08, vec![algorithm]));
         }
-        fields.push(TlvField::new(0x09, vec![self.bond_state]));
+        if let Some(bond_state) = self.bond_state {
+            fields.push(TlvField::new(0x09, vec![bond_state]));
+        }
         if let Some(method) = self.encryption_method {
             fields.push(TlvField::new(0x0c, vec![method]));
         }
@@ -272,12 +277,13 @@ impl PeerCommon {
         // The Fit 4 echoes auth mode 4 in tag 0x01; the HiChain3 XOR rule (tag 0x02 ^ 0x04) then
         // selects classic HiChain (docs/fit4-connection-flow.md step 3).
         //
-        // A support-type-1 watch (the virtual MagicWatch 2) sends tag 0x01 = 0x01 and no tag 0x02,
-        // which maps to 0x0186a0, the classic-HiChain value. Do not add tag 0x02 there: it would
-        // overwrite the value and
+        // A support-type-1 watch sends tag 0x01 = 0x01 and no tag 0x02, which maps to 0x0186a0, the
+        // classic-HiChain value. Do not add tag 0x02 there: it would overwrite the value and
         // select HiChain Lite. Every other support type keeps the Swift mock's tag 0x02 shape.
+        // No shipped model negotiates this shape any more (the MagicWatch 2 omits tag 07), but a
+        // test may configure it.
         let mut fields = Vec::with_capacity(2);
-        if self.link.support_type == 0x01 {
+        if self.link.support_type == Some(0x01) {
             fields.push(TlvField::new(0x01, vec![0x01]));
         } else if mode[0] == 0x04 {
             fields.push(TlvField::new(0x01, vec![0x04]));
@@ -502,6 +508,18 @@ mod tests {
             hex::encode(encoded),
             "010102020203fe0302029a0402000005120001000102030405060708090a0b0c0d0e0f070104090100"
         );
+    }
+
+    #[test]
+    fn magicwatch2_link_parameters_keep_only_the_observed_tags() {
+        let nonce = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+            0x0e, 0x0f,
+        ];
+        let encoded = LinkParametersReply::magicwatch2().encode(&nonce);
+        let tlv = Tlv::parse(&encoded).expect("link parameters TLV");
+        let tags: Vec<u8> = tlv.fields().iter().map(|field| field.tag).collect();
+        assert_eq!(tags, [0x01, 0x02, 0x03, 0x04, 0x05]);
     }
 
     #[test]

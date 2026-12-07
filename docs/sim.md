@@ -72,7 +72,7 @@ that row.
 | `fit4pro` | `HUAWEI WATCH FIT 4 Pro-XX41` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
 | `fit5` | `HUAWEI WATCH FIT 5-XX51` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
 | `fit5pro` | `HUAWEI WATCH FIT 5 Pro-XX52` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
-| `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | `0x01` | classic HiChain (auth mode 2) | **plaintext** | `Quirks::NONE` |
+| `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | none (the client defaults to `0x00`) | legacy `01/13` digest (auth mode 0) | **plaintext** | `Quirks::NONE` |
 
 In process: `SimConfig::for_scenario(scenario).with_model(SimModel::MagicWatch2)`. The helper and
 CLI accept `--model fit3` / `--sim-model fit3` (and the registry-id spellings `watch-fit-3`,
@@ -86,32 +86,34 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
   Huawei SDP UUID) and overrides `isTransactionCrypted()` to `false`. The registry row is
   `honor-magic-watch-2`: `verified: false`, `Quirks::NONE`, `transactions_encrypted: false`
   (`docs/devices/README.md`).
-- **Authentication path.** the reference client never chooses a path from the coordinator alone: it reads
-  LinkParams tag `07` and `01/33`. `HuaweiSupportProvider.isHiChain()` accepts support types
-  `1 || 3` as HiChain, `2` as HiChain Lite, and `4` as HiChain 3; when the support type is not `4`
-  it sends auth mode `2`. `DeviceConfig.SecurityNegotiation.Response` maps a reply of tag
-  `01 = 01` with no tag `02` to `0x0186a0`, which is classic HiChain. The simulator models that
-  older-LiteOS combination: support type `1`, auth mode `2`, a `01/33` reply of tag `01 = 01`, and
-  the existing classic peer with its PIN/op-1/op-2 exchange. **Uncertainty:** no MagicWatch 2
-  link-params or `01/33` trace exists in this workspace. The reference client's dispatch is what the choice
-  rests on; the first live `diagnose --report` must confirm support type `1` and auth path
-  `hiChain`. If the watch reports support type `2`, the same profile would take the HiChain Lite
-  branch; `--scenario hichain-lite` reproduces that exchange, but it is a separate protocol
-  scenario and does not change the MagicWatch 2 model's support type.
+- **Authentication path.** A live `01/01` reply from a real Honor MagicWatch 2 carried tags
+  `01`–`05` only: no `07` (support type), `08`, `09` or `0c`. The reference client
+  (`LinkParams.Response`) defaults an absent support type to `0x00`, which means the legacy
+  `01/13` digest: no `01/33` negotiation, no PIN, no bond when the caller's
+  `LegacyBondPolicy` is `NotRequired` (the CLI's default), and the host keeps its own 16-byte
+  credential as the session key. The simulator plays exactly that through
+  `crate::auth::legacy::LegacyPeer`.
+- **The account command is not advertised.** The same live capability answer carried service
+  `0x1a` without commands `05` and `06`, so `pair` sends nothing for the account and reports
+  `notAdvertised` (`accountSubmitted: false`), as the reference client's
+  `SendExtendedAccountRequest` does. The first legacy bind promotes its pending credential once
+  the watch's digest verifies (`PromotionEvidence::LegacyAuthenticationVerified`), so the
+  following read reconnects.
 - **Plaintext transactions.** The engine never opens `EnvelopeCipher` for this model. Every area
   request and reply stays plaintext, and `01/07`/`01/08` are answered in the clear instead of
   returning `0x000186AA`. A sealed request arriving on a plaintext model is a client that ignored
   `transactions_encrypted`: the engine flags it (`SimWatch::sealed_on_plaintext_model()`), records
   no envelope, and closes the link. The Fit 4 keeps the opposite behaviour, so a test can compare
   the two.
-- **No Fit 4 quirks.** The account reply carries no `37/04` DataSync or `0f/04` Weather pushes
-  (`SimWatch::account_pushes_sent()` is 0), and the device reads do not require the envelope. The
-  session limit and music/watchface behaviors are never armed by the model; they remain opt-in
-  `SimConfig` models for tests.
+- **No Fit 4 quirks.** No account command is sent at all, so the Fit 4's `37/04` DataSync or
+  `0f/04` Weather pushes never appear (`SimWatch::account_pushes_sent()` is 0), and the device
+  reads do not require the envelope. The session limit and music/watchface behaviors are never
+  armed by the model; they remain opt-in `SimConfig` models for tests.
 - **Capabilities.** The map drops service `0x0f` (legacy watchface gate), `0x25` (music) and
-  `0x27` (watchfaces), and advertises only expanded bit 107. Activity, heart rate, sleep and
-  workouts stay advertised. `fetch music`, `fetch watchfaces` and `fetch contacts` therefore report
-  `Skipped` from the watch's own capability answer, not from a model list.
+  `0x27` (watchfaces), and removes commands `1a/05` and `1a/06` from the account service. It
+  advertises only expanded bit 107. Activity, heart rate, sleep and workouts stay advertised.
+  `fetch music`, `fetch watchfaces` and `fetch contacts` therefore report `Skipped` from the
+  watch's own capability answer, not from a model list.
 - **Dataset.** The same deterministic generator, then trimmed to 7 days and given the model's fake
   identity (`MagicWatch 2 SIM`, `SIM-HW-MW2`, `SIM-9.0.0.2`, serial `SIM0000000002`, battery 71 %).
   The TruSleep dictionary file is cleared because bit 143 is not advertised. Every value is still
@@ -427,11 +429,12 @@ the S1 fixtures already cover.
   evidence run (`docs/evidence.md`) can prove it records a reply's tags and lengths end to end.
 - **Health values are synthetic.** Counts and ranges follow `docs/data/fit4-observed.md`, but no
   value is copied from the development watch.
-- **HiChain Lite is reachable only through the `hichain-lite` scenario.** The legacy path
-  (`01/13` without a bond) still has no model or scenario that selects it; it is fixture-tested
-  only. The MagicWatch 2 deliberately uses the support-type-1 classic branch. A live watch that
-  turns out to be Lite can now be reproduced, but the Lite credential lifecycle is proven offline
-  only against the documented `01/0e` bond, not against a real watch.
+- **The legacy `01/13` path has a model.** The Honor MagicWatch 2 plays the live watch's `01/01`
+  reply (tags `01`–`05`, no support type), so the client defaults to `0x00` and runs the legacy
+  digest without a bond. HiChain Lite is reachable only through the `hichain-lite` scenario, which
+  overrides the model's link reply. A live watch that turns out to be Lite can be reproduced, but
+  the Lite credential lifecycle is proven offline only against the documented `01/0e` bond, not
+  against a real watch.
 - **The Lite bond status is a config flag, not learned state.** A new connection plays
   `with_bonded(false)` unless the test says otherwise, because the simulator has no watch-side bond
   table across connections. The helper always starts a fresh engine per `open`, so a helper-driven
