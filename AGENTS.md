@@ -53,6 +53,8 @@ requests.
 
 - Work on a `type/short-topic` branch (`fix/windows-paths`), commit Conventional Commits,
   `type(scope): summary` (`fix(desktop): …`), and push only once `scripts/check.sh` is green.
+- Before opening a PR, rebase the branch onto the latest `origin/main` (`git fetch` first), resolve
+  conflicts so every commit still builds, and rerun `scripts/check.sh`.
 - Open the PR with `gh pr create` only when the user asked; vkieling alone merges. Agents never run
   `gh pr merge` or an admin bypass unless the user explicitly says so in this conversation.
 - A PR merges only when `Linux Rust gates`, `macOS gates`, `Windows Rust gates`,
