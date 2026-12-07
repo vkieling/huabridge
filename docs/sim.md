@@ -61,7 +61,9 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 
 ## Models
 
-`SimModel` selects the watch, separately from `Scenario`:
+`SimModel` selects the watch, separately from `Scenario`. Adding a model is adding one row to
+`SPECS` in `crates/huabridge-sim/src/model.rs`; the helper, CLI, desktop picker and handler all read
+that row.
 
 | `--model` | Bluetooth name | LinkParams support type | Auth path | Transactions | Quirks |
 |---|---|---|---|---|---|

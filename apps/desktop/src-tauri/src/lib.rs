@@ -80,6 +80,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             startup_check,
             set_startup_check,
             demo_status,
+            demo_models,
             account_status,
             set_account_id,
             clear_account_id,

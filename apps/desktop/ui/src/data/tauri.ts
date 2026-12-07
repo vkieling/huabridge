@@ -26,6 +26,7 @@ import type {
   ConnectionSnapshot,
   DayDetail,
   DaySummary,
+  DemoModelOption,
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
@@ -247,6 +248,10 @@ export const tauriSource: DataSource = {
 
   async demoStatus(): Promise<DemoStatus> {
     return call(commands.demoStatus());
+  },
+
+  async demoModels(): Promise<DemoModelOption[]> {
+    return call(commands.demoModels());
   },
 
   async setDemoMode(enabled: boolean, model?: string): Promise<DemoStatus> {

@@ -32,14 +32,7 @@ pub const DEMO_ACCOUNT: &str = "12345678901234567890";
 /// Name the demo list and shell show for `model`, so the UI is labelled as a simulator.
 #[must_use]
 pub fn demo_device_name(model: SimModel) -> &'static str {
-    match model {
-        SimModel::WatchFit4 => "SIM Fit 4 (demo)",
-        SimModel::WatchFit3 => "SIM Fit 3 (demo)",
-        SimModel::WatchFit4Pro => "SIM Fit 4 Pro (demo)",
-        SimModel::WatchFit5 => "SIM Fit 5 (demo)",
-        SimModel::WatchFit5Pro => "SIM Fit 5 Pro (demo)",
-        SimModel::MagicWatch2 => "SIM MagicWatch 2 (demo)",
-    }
+    model.spec().demo_name
 }
 
 /// Model string the demo list shows for `model`.
@@ -51,14 +44,7 @@ pub fn demo_model(model: SimModel) -> &'static str {
 /// Firmware string the demo list shows for `model`; the simulator reports the same value.
 #[must_use]
 pub fn demo_firmware(model: SimModel) -> &'static str {
-    match model {
-        SimModel::WatchFit4 => "SIM-1.0.0.1",
-        SimModel::WatchFit3 => "SIM-1.0.0.3",
-        SimModel::WatchFit4Pro => "SIM-1.0.0.4",
-        SimModel::WatchFit5 => "SIM-1.0.0.5",
-        SimModel::WatchFit5Pro => "SIM-1.0.0.6",
-        SimModel::MagicWatch2 => "SIM-9.0.0.2",
-    }
+    model.spec().demo_firmware
 }
 
 /// The protocol profile the demo session uses for `model`.

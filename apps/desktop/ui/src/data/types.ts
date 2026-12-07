@@ -205,6 +205,14 @@ export interface DemoStatus {
   model?: string;
 }
 
+/** One simulator model the demo picker offers. */
+export interface DemoModelOption {
+  /** Value `setDemoMode` accepts (`watch-fit-4`, `fit3`, …). */
+  value: string;
+  /** Short label the picker shows (`Fit 4`, `MagicWatch 2`). */
+  label: string;
+}
+
 /** Where the configured Huawei account id came from. */
 export type AccountSource = "app" | "environment" | "dotenv" | "none";
 

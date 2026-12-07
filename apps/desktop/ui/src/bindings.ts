@@ -70,6 +70,13 @@ export const commands = {
 	/**  Demo-mode status. */
 	demoStatus: (options?: InvokeOptions) => __TAURI_INVOKE<DemoStatus>("demo_status", undefined, options),
 	/**
+	 *  The simulator models the demo source can play.
+	 *
+	 *  The picker's options come from the simulator itself, so a new model is one row in its spec
+	 *  table rather than a second list here.
+	 */
+	demoModels: (options?: InvokeOptions) => __TAURI_INVOKE<DemoModelOption[]>("demo_models", undefined, options),
+	/**
 	 *  The configured Huawei account, masked, with the source and how many saved pairings it affects.
 	 *
 	 *  # Errors
@@ -1404,6 +1411,14 @@ export type DaySummary = {
 	lastSyncAt: string | null,
 	/**  One entry per local hour. */
 	hourly: HourlySample[],
+};
+
+/**  One simulator model the demo picker offers. */
+export type DemoModelOption = {
+	/**  Value [`DemoStatus::model`] reports and `set_demo_mode` accepts. */
+	value: string,
+	/**  Short label the picker shows (`Fit 4`, `MagicWatch 2`). */
+	label: string,
 };
 
 /**  Demo-mode state the frontend can show. */

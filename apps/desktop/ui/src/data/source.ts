@@ -21,6 +21,7 @@ import type {
   ConnectionSnapshot,
   DayDetail,
   DaySummary,
+  DemoModelOption,
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
@@ -97,6 +98,8 @@ export interface DataSource {
   setStartupCheck(enabled: boolean): Promise<StartupStatus>;
   /** Whether reads come from the simulator or the watch. */
   demoStatus(): Promise<DemoStatus>;
+  /** The simulator models the demo picker offers. */
+  demoModels(): Promise<DemoModelOption[]>;
   /**
    * Switches between the simulator and the watch. Enabling demo seeds its throwaway store when it
    * is empty; the caller must invalidate its queries afterwards, because every screen now reads a
