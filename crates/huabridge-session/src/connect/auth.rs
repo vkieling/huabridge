@@ -173,6 +173,15 @@ async fn authenticate_legacy(context: AuthContext<'_>) -> Result<AuthOutcome, Co
                 progress = flow.receive(&reply.payload).map_err(AuthError::from)?;
             }
             LegacyProgress::Complete(authenticated) => {
+                if context.intent == PairingIntent::FirstBind {
+                    // The watch's digest verified (and its bond, when required): the legacy
+                    // path's only proof. Without promotion `fetch` would find no verified record.
+                    context.lifecycle.promote_pending(
+                        context.account_id,
+                        context.device_address,
+                        PromotionEvidence::LegacyAuthenticationVerified,
+                    )?;
+                }
                 return Ok(AuthOutcome {
                     session_key: authenticated.session_key,
                     encryption_counter: authenticated.encryption_counter,

@@ -123,6 +123,9 @@ pub enum AccountResponse {
     ReceivedButUnclassified,
     /// Authentication succeeded and the credential is stored; only the reply is missing.
     SentNoReplyBeforeTimeout,
+    /// Nothing was sent: the watch advertises neither `1a/05` nor `1a/06`, as the Honor
+    /// MagicWatch 2 does. The reference client skips the account request the same way.
+    NotAdvertised,
 }
 
 impl AccountResponse {
@@ -132,7 +135,14 @@ impl AccountResponse {
         match self {
             Self::ReceivedButUnclassified => "receivedButUnclassified",
             Self::SentNoReplyBeforeTimeout => "sentNoReplyBeforeTimeout",
+            Self::NotAdvertised => "notAdvertised",
         }
+    }
+
+    /// True when the account command was actually sent.
+    #[must_use]
+    pub const fn was_sent(self) -> bool {
+        !matches!(self, Self::NotAdvertised)
     }
 }
 

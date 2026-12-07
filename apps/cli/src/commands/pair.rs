@@ -63,7 +63,10 @@ pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> 
         Value::String(session.authentication_path().as_str().to_owned()),
     );
     result.insert("authenticated".to_owned(), Value::Bool(true));
-    result.insert("accountSubmitted".to_owned(), Value::Bool(true));
+    let account_sent = session
+        .account_report()
+        .is_some_and(|report| report.response.was_sent());
+    result.insert("accountSubmitted".to_owned(), Value::Bool(account_sent));
     result.insert(
         "accountResponse".to_owned(),
         Value::String(account_response.to_owned()),
