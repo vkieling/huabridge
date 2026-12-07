@@ -302,6 +302,12 @@ async fn default_scenario_reconnects_and_submits_the_account() {
         Some(AccountResponse::ReceivedButUnclassified)
     );
     assert!(!session.settings_or_time_written());
+    assert!(!session.time_set());
+    assert!(
+        !watch.served_commands().contains(&(0x01, 0x05)),
+        "a Fit 4 pair never sets the time: {:?}",
+        watch.served_commands()
+    );
 
     let capabilities = session.capabilities();
     assert!(capabilities.capabilities.supports_service(0x17));

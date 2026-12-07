@@ -89,10 +89,15 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
 - **Authentication path.** A live `01/01` reply from a real Honor MagicWatch 2 carried tags
   `01`–`05` only: no `07` (support type), `08`, `09` or `0c`. The reference client
   (`LinkParams.Response`) defaults an absent support type to `0x00`, which means the legacy
-  `01/13` digest: no `01/33` negotiation, no PIN, no bond when the caller's
-  `LegacyBondPolicy` is `NotRequired` (the CLI's default), and the host keeps its own 16-byte
-  credential as the session key. The simulator plays exactly that through
+  `01/13` digest: no `01/33` negotiation, no PIN, no bond (the reference client's normal mode
+  bonds BLE/AW devices only, never a Classic watch on this path), and the host keeps its own
+  16-byte credential as the session key. The simulator plays exactly that through
   `crate::auth::legacy::LegacyPeer`.
+- **One set-time during `pair`.** After authentication the reference client's normal mode sets the
+  clock before reading the product info, battery and capabilities. `pair` on the legacy path sends
+  `01/05` once (user-approved exception, `huabridge_proto::policy`), and the simulator answers it
+  with the instant it stored and records it (`SimWatch::time_set()` / `SimWatchHandle::time_set()`).
+  A Fit 4/HiChain `pair` and every read never send it.
 - **The account command is not advertised.** The same live capability answer carried service
   `0x1a` without commands `05` and `06`, so `pair` sends nothing for the account and reports
   `notAdvertised` (`accountSubmitted: false`), as the reference client's

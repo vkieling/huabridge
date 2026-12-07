@@ -16,5 +16,6 @@ pub mod music_upload;
 pub mod p2p;
 pub mod security;
 pub mod sleep;
+pub mod time;
 pub mod watchface;
 pub mod workout;

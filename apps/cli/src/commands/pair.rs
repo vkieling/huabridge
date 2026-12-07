@@ -79,7 +79,10 @@ pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> 
         "expandedCapabilityCount".to_owned(),
         Value::from(capabilities.expanded_capability_ids.len()),
     );
-    result.insert("settingsOrTimeWritten".to_owned(), Value::Bool(false));
+    result.insert(
+        "settingsOrTimeWritten".to_owned(),
+        Value::Bool(session.time_set()),
+    );
     // Swift always emits pair as JSON.
     emit(&result, true, || {});
     connected.session.close().await;

@@ -2,9 +2,10 @@
 //!
 //! The tables are allow-lists built from the real-watch flow in
 //! `docs/fit4-connection-flow.md`, the per-area byte layouts in `docs/data/*.md` and the
-//! documented request shapes. Anything not listed is refused, so time, settings, sync, reset,
-//! account switch, OTA, uploads and live measurements can never be sent by accident. Every row
-//! cites its source.
+//! documented request shapes. Anything not listed is refused, so settings, sync, reset, account
+//! switch, OTA, uploads and live measurements can never be sent by accident. Time is refused too,
+//! except the single `01/05` set-time a legacy `pair` sends (user-approved, see
+//! [`PAIR_SET_TIME`]). Every row cites its source.
 
 use std::fmt;
 
@@ -282,6 +283,29 @@ const ACCOUNT: &[PolicyRow] = &[
     row(0x1a, 0x05, WATCH, "docs/fit4-connection-flow.md step 8"),
 ];
 
+/// The one `01/05` set-time a legacy `pair` sends.
+///
+/// Source: user-approved exception (2026-12-08). The reference client's normal mode
+/// (`initializeDeviceConfigure`) sets the time once after authentication; a Bluetooth Classic
+/// watch on the legacy path stays on its "open Huawei Health" setup screen until it receives one.
+/// The reference client does not bond a Classic device, so this replaces the bond the simulator
+/// used to run. Every other intent keeps `01/05` on [`DENIED`]; the watch's reply is listed so the
+/// exchange can complete.
+const PAIR_SET_TIME: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x05,
+        HOST,
+        "user-approved exception: legacy pair sets time once, reference client initializeDeviceConfigure",
+    ),
+    row(
+        0x01,
+        0x05,
+        WATCH,
+        "user-approved exception: legacy pair set-time reply",
+    ),
+];
+
 /// Pushes that are always skippable, in either intent.
 /// Source: `docs/fit4-connection-flow.md` "Unsolicited pushes".
 const PUSHES: &[PolicyRow] = &[
@@ -534,7 +558,9 @@ const WATCHFACE_MANAGE: &[PolicyRow] = &[
 ///
 /// `1a/05` is **not** on this list: it is the account-submission row every authenticated intent
 /// carries ([`ACCOUNT`]), the same one `pair` uses. The account *switch* (`1a/01`–`1a/04`,
-/// `1a/06`) stays here.
+/// `1a/06`) stays here. `01/05` stays here for every intent, but `pair` carries the one
+/// user-approved set-time row in [`PAIR_SET_TIME`]; [`deny_reason`] keeps returning its text for
+/// other callers.
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -777,7 +803,13 @@ pub fn deny_reason(service: u8, command: u8) -> Option<&'static str> {
 /// [`IGNORABLE_UNSOLICITED`] are accepted in every intent that opens a session. `Diagnose`
 /// never opens one, so it allows nothing.
 pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool {
-    if direction == Direction::HostToWatch && deny_reason(service, command).is_some() {
+    // `01/05` is on [`DENIED`] for every intent, with one cited exception: the set-time a legacy
+    // `pair` sends ([`PAIR_SET_TIME`]).
+    let pair_set_time = intent == Intent::Pair && service == 0x01 && command == 0x05;
+    if direction == Direction::HostToWatch
+        && !pair_set_time
+        && deny_reason(service, command).is_some()
+    {
         return false;
     }
     allowed_commands(intent)
@@ -817,6 +849,7 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_BIND);
             push(CAPABILITIES);
             push(ACCOUNT);
+            push(PAIR_SET_TIME);
             push(PUSHES);
         }
         Intent::Fetch(area) => {
@@ -908,6 +941,10 @@ mod tests {
     fn time_settings_reset_ota_and_uploads_are_refused_for_every_intent() {
         for intent in every_intent() {
             for &(service, command) in FORBIDDEN {
+                // The one user-approved exception, covered by its own test below.
+                if intent == Intent::Pair && (service, command) == (0x01, 0x05) {
+                    continue;
+                }
                 assert!(
                     !is_allowed(intent, service, command, Direction::HostToWatch),
                     "intent {intent:?} allowed forbidden {service:02x}/{command:02x}"
@@ -915,6 +952,29 @@ mod tests {
                 assert!(
                     !is_allowed(intent, service, command, Direction::WatchToHost),
                     "intent {intent:?} accepted forbidden push {service:02x}/{command:02x}"
+                );
+            }
+        }
+    }
+
+    /// `pair` may send one `01/05` (see [`PAIR_SET_TIME`]); no other intent may, and the deny list
+    /// keeps its text so a refusal elsewhere still explains itself.
+    #[test]
+    fn pair_may_set_the_time_once_and_every_other_intent_may_not() {
+        assert!(is_allowed(Intent::Pair, 0x01, 0x05, Direction::HostToWatch));
+        assert!(is_allowed(Intent::Pair, 0x01, 0x05, Direction::WatchToHost));
+        assert!(
+            deny_reason(0x01, 0x05).is_some(),
+            "01/05 stays on DENIED for the other intents' refusal reason"
+        );
+        for intent in every_intent() {
+            if intent == Intent::Pair {
+                continue;
+            }
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(intent, 0x01, 0x05, direction),
+                    "intent {intent:?} must not set the time"
                 );
             }
         }

@@ -143,9 +143,10 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3];
 
 The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
 cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the pushes every
-session skips: `01/3d`, `37/04` and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
+session skips: `01/3d`, `37/04` and `37/01` (observed live on the Fit 4). Settings, sync, reset, account switch, OTA,
 watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
-are refused for every intent. `UploadMusic` allows exactly the
+are refused for every intent. Time is refused the same way, with one cited exception: the single
+`01/05` a legacy `pair` sends (user-approved, `docs/fit4-connection-flow.md`). `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer, the `25/09` metadata exchange and the `25/04`/`25/05`
 pre-upload check the CLI now reads on the upload connection (`docs/data/music-upload.md`); the
 playlist list `25/06` stays out. `MusicManage` allows exactly `25/08` in both directions and
@@ -310,7 +311,7 @@ and is sealed iff `transactions_encrypted`. `device::read_request` no longer exi
 | `01/02` supported services, `01/03` supported commands, `01/37` expanded capabilities | `true` (default) | Sealed iff `transactions_encrypted` |
 | `01/07` product information, `01/08` battery | `true` (default; only the replies set `false`) | Sealed iff `transactions_encrypted` |
 | `01/31` setting related, `01/3d` wear status, `01/35` connect status | `true` (default) | Sealed iff `transactions_encrypted` |
-| `01/05` set time, `01/3e`/`01/3f` main-device declaration, `01/10` phone-info reply, `01/3c` dual channel, `01/30` accept agreements, `01/12` activity type, `01/1d` DND/lift type, `01/21` default switch, `02/05`/`02/02` notification reads, `25/0d` extended music parameters (documented, never sent) | `true` (default; none of these classes sets `false`) | Not sent |
+| `01/05` set time (legacy `pair` only, user-approved), `01/3e`/`01/3f` main-device declaration, `01/10` phone-info reply, `01/3c` dual channel, `01/30` accept agreements, `01/12` activity type, `01/1d` DND/lift type, `01/21` default switch, `02/05`/`02/02` notification reads, `25/0d` extended music parameters (documented, never sent) | `true` (default; none of these classes sets `false`) | `01/05` sealed iff `transactions_encrypted`, and only on a legacy `pair`; the rest not sent |
 | `1a/05` account submission | `true` (default) | Sealed iff `transactions_encrypted` |
 | `37/01` DataSync config answer (documented, never sent) | `true` (default) | Not sent |
 | `07/03`, `07/0a`–`07/0d` activity and sleep | `true` (`FitnessData` sets `true` explicitly) | Sealed iff `transactions_encrypted` |

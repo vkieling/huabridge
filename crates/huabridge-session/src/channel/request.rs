@@ -15,6 +15,7 @@ pub struct Request<'a> {
     pub(super) matcher: Option<&'a dyn ResponseMatcher>,
     pub(super) overall_deadline: Option<Instant>,
     pub(super) ignore_unsolicited: bool,
+    pub(super) timeout: Option<std::time::Duration>,
 }
 
 impl<'a> Request<'a> {
@@ -29,6 +30,7 @@ impl<'a> Request<'a> {
             matcher: None,
             overall_deadline: None,
             ignore_unsolicited: false,
+            timeout: None,
         }
     }
 
@@ -50,6 +52,14 @@ impl<'a> Request<'a> {
     #[must_use]
     pub fn with_deadline(mut self, deadline: Instant) -> Self {
         self.overall_deadline = Some(deadline);
+        self
+    }
+
+    /// Replaces the channel's per-request timeout for this request only, e.g. a step that waits
+    /// for the user to confirm on the watch. The overall deadline still applies.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = Some(timeout);
         self
     }
 

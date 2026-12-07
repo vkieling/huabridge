@@ -54,6 +54,11 @@ impl SimWatch {
         };
         let message = Message::new(request.service, request.command, payload);
         self.context.encrypted = encrypted;
+        // The one time write this host may send: `pair` on a legacy watch. Recorded before the
+        // reply is built, so a test sees the command even when the responder is configured off.
+        if message.service == 0x01 && message.command == 0x05 {
+            self.time_set = true;
+        }
 
         let mut replies = if self.session_limit_cut(&message) {
             self.session_limit_replies(&message)

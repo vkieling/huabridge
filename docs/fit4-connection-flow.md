@@ -44,7 +44,9 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-The watch's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection and stops there, so nothing else on the watch is changed. The remaining queue is documented in the data pages but never sent: it contains writes (`01/05` set time, `01/30` agreements) and reads this build does not need.
+The watch's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection and stops there, so nothing else on the watch is changed. The remaining queue is documented in the data pages but never sent: it contains writes (`01/30` agreements) and reads this build does not need.
+
+One approved exception: on a legacy watch (`01/01` support type `0`), `pair` sends **`01/05` set time once** after capability discovery and before the account step, because the reference client's normal mode (`initializeDeviceConfigure`) sets the clock and a Classic watch on that path does not leave its setup screen without it. It is the only time write this host can send (`huabridge_proto::policy`, user-approved 2026-12-08); a Fit 4/HiChain `pair`, every `fetch` and every other intent never send it. The reference client does not bond a Bluetooth Classic watch on this path, so `pair` does not run `01/0f`/`01/0e` either.
 
 ## Authentication-time pushes
 

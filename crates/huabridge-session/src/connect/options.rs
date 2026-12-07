@@ -68,6 +68,9 @@ pub struct ConnectOptions<'a> {
     /// CLI as `--no-submit-account`. `pair` submits the account itself, so this never adds a second
     /// copy.
     pub submit_account: bool,
+    /// Local UTC offset, in seconds east of UTC, for the one `01/05` set-time a legacy `pair`
+    /// sends. Defaults to the host's current local offset; tests pin it.
+    pub utc_offset_seconds: i32,
 }
 
 impl<'a> ConnectOptions<'a> {
@@ -85,11 +88,21 @@ impl<'a> ConnectOptions<'a> {
             phone_model: "Mac",
             random: Arc::new(OsRandom),
             request_id_start: None,
+            // Only authentication, as the reference client's Classic "normal mode" does: it bonds
+            // BLE/AW devices only, and a legacy Classic watch sets the time once instead.
             legacy_bond_policy: LegacyBondPolicy::NotRequired,
             progress: None,
             request_spacing: Duration::ZERO,
             submit_account: true,
+            utc_offset_seconds: chrono::Local::now().offset().local_minus_utc(),
         }
+    }
+
+    /// Pins the local UTC offset (seconds east of UTC) used by the legacy `pair` set-time step.
+    #[must_use]
+    pub fn with_utc_offset_seconds(mut self, utc_offset_seconds: i32) -> Self {
+        self.utc_offset_seconds = utc_offset_seconds;
+        self
     }
 
     /// Sets the per-connection account submission (see [`Self::submit_account`]). `false` is the

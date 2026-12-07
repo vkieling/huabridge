@@ -344,7 +344,7 @@ impl Channel {
             }
         }
         self.pace().await;
-        let deadline = self.deadline(None);
+        let deadline = self.deadline(None, None);
         self.write_bytes(&bytes, deadline).await
     }
 
@@ -397,7 +397,7 @@ impl Channel {
         self.attempted.push(key);
 
         self.pace().await;
-        let deadline = self.deadline(request.overall_deadline);
+        let deadline = self.deadline(request.overall_deadline, request.timeout);
         let message = Message::new(request.service, request.command, request.payload);
         let frames = encode_frames(&message, self.slice_size)?;
         trace::emit(Direction::HostToWatch, &message);
@@ -479,7 +479,7 @@ impl Channel {
         self.check_open()?;
         self.check_allowed(service, command)?;
         self.pace().await;
-        let deadline = self.deadline(None);
+        let deadline = self.deadline(None, None);
         let message = Message::new(service, command, payload);
         let frames = encode_frames(&message, self.slice_size)?;
         trace::emit(Direction::HostToWatch, &message);
@@ -529,8 +529,8 @@ impl Channel {
         })
     }
 
-    fn deadline(&self, overall: Option<Instant>) -> Instant {
-        let own = Instant::now() + self.timeout;
+    fn deadline(&self, overall: Option<Instant>, timeout: Option<Duration>) -> Instant {
+        let own = Instant::now() + timeout.unwrap_or(self.timeout);
         overall.map_or(own, |deadline| deadline.min(own))
     }
 

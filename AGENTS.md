@@ -102,7 +102,8 @@ The watch is the user's real device, bound to their Huawei account and phone.
   `diagnose`/`services`/`probe`/`fetch`, trust-changing `pair`, or watch writes (music, watch faces).
 - One attempt per change: read the trace, fix offline, retry. No automatic retries.
 - Send only what `docs/fit4-connection-flow.md` lists; time, settings, sync, reset and
-  account-switch commands stay unsent (`huabridge_proto::policy` enforces this).
+  account-switch commands stay unsent (`huabridge_proto::policy` enforces this), except one
+  set-time during `pair` on a legacy watch (user-approved; `huabridge_proto::policy`).
 - Every authenticated connection submits the account (`1a/05`) after capability discovery; without
   it the Fit 4 cuts the link after ~26 s. `--no-submit-account` skips it for one diagnostics run; no
   environment variable does.

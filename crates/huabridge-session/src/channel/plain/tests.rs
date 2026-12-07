@@ -29,19 +29,21 @@ async fn a_refused_command_never_reaches_the_transport() {
 }
 
 #[tokio::test]
-async fn set_time_is_denied_for_every_connecting_intent() {
+async fn set_time_is_denied_for_every_connecting_intent_except_pair() {
     for intent in [
         Intent::Probe,
-        Intent::Pair,
         Intent::UploadMusic,
         Intent::MusicManage,
+        Intent::WatchfaceManage,
+        Intent::AlarmManage,
+        Intent::Fetch(huabridge_proto::policy::Area::Device),
     ] {
         let (transport, watch) = MemoryLink::pair();
         let mut channel = Channel::new(transport, Duration::from_secs(1), intent);
         let error = channel
             .request(Request::new(0x01, 0x05, &[]))
             .await
-            .expect_err("set-time stays denied");
+            .expect_err("set-time stays denied outside pair");
         assert!(
             matches!(
                 error,
@@ -55,6 +57,37 @@ async fn set_time_is_denied_for_every_connecting_intent() {
         );
         drop(watch);
     }
+}
+
+/// The one approved time write: a legacy `pair` sets the clock once (`huabridge_proto::policy`).
+#[tokio::test]
+async fn pair_may_send_the_one_set_time() {
+    let (transport, mut watch) = MemoryLink::pair();
+    let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+    let payload = Tlv::encode(&[TlvField::new(
+        0x01,
+        1_700_000_000_u32.to_be_bytes().to_vec(),
+    )]);
+    let responder = async move {
+        let _ = watch.read().await.expect("request");
+        let reply = Message::new(
+            0x01,
+            0x05,
+            Tlv::encode(&[TlvField::new(0x01, vec![0x65, 0x53, 0xf1, 0x00])]),
+        );
+        for frame in encode_frames(&reply, 244).expect("encode") {
+            watch.write(&frame).await.expect("reply");
+        }
+    };
+    let (response, ()) = tokio::join!(
+        channel.request(Request::new(0x01, 0x05, &payload)),
+        responder
+    );
+    assert_eq!(
+        response.expect("pair may set the time").command,
+        0x05,
+        "the set-time reaches the watch"
+    );
 }
 
 #[tokio::test]
@@ -285,6 +318,28 @@ async fn a_step_that_times_out_keeps_the_channel_open_for_the_next_command() {
     );
     assert_eq!(response.expect("second reply").command, 0x37);
     assert!(!channel.is_closed());
+}
+
+#[tokio::test]
+async fn a_request_timeout_outlasts_the_channel_timeout() {
+    // The legacy bond waits for a person to accept the on-watch prompt; a reply slower than the
+    // channel timeout must still be accepted. The real wait is the behaviour under test.
+    let (transport, mut watch) = MemoryLink::pair();
+    let mut channel = Channel::new(transport, Duration::from_millis(50), Intent::Pair);
+    let payload = link_request();
+    let responder = async move {
+        let _ = watch.read().await.expect("request");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let reply = Message::new(0x01, 0x0e, vec![0x01, 0x00]);
+        for frame in encode_frames(&reply, 244).expect("encode") {
+            watch.write(&frame).await.expect("reply");
+        }
+    };
+    let (response, ()) = tokio::join!(
+        channel.request(Request::new(0x01, 0x0e, &payload).with_timeout(Duration::from_secs(5))),
+        responder
+    );
+    assert_eq!(response.expect("the slow reply arrives").command, 0x0e);
 }
 
 #[tokio::test]

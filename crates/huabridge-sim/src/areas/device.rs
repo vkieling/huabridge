@@ -16,7 +16,8 @@ use crate::{Responder, SimContext};
 
 /// Commands the device responder owns inside service `0x01`.
 ///
-/// `0x05` is the experiment-only set-time write
+/// `0x05` is the set-time write: the one `01/05` `pair` sends on a legacy watch (`AGENTS.md`
+/// live-watch exception) and the earlier post-auth configure experiment
 /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"); `0x3e` and `0x3f` are the
 /// main-device experiment's set-up device status and reverse capabilities ("Main-device
 /// declaration (experiment, user-approved 2026-11-23)"). The engine's policy gate decides whether
@@ -30,8 +31,9 @@ const SETTING_FLAGS: u8 = 0x02 | 0x04 | 0x08;
 
 /// Answers product information, battery, file-sync flags, wear status and connect status.
 ///
-/// It also answers the experiment-only `01/05` set-time with the instant it stored, which is what
-/// `DeviceConfig.TimeRequest.Response` parses (tag `01`, seconds).
+/// It also answers `01/05` set-time with the instant it stored, which is what
+/// `DeviceConfig.TimeRequest.Response` parses (tag `01`, seconds). The engine records the arrival
+/// (`SimWatch::time_set`), so a test can assert the one `pair` set-time.
 pub struct DeviceResponder {
     dataset: Arc<SimDataset>,
 }
@@ -132,8 +134,10 @@ impl DeviceResponder {
     }
 }
 
-/// `01/05`: the experiment-only set-time write.
+/// `01/05`: the set-time write.
 ///
+/// The engine receives it once on a legacy `pair` (the user-approved exception) and the earlier
+/// post-auth experiment can send it too.
 /// `DeviceConfig.TimeRequest.Request` carries tag `01` (Unix seconds) and tag `02` (zone bytes).
 /// The reply is the instant the virtual watch now holds, tag `01`, which is all
 /// `DeviceConfig.TimeRequest.Response` reads. A malformed body is accepted as-is: the experiment

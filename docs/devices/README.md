@@ -114,7 +114,8 @@ the offline test for a plaintext coordinator: Classic transport, the observed `0
 a support type (the client defaults it to `0x00` and takes the legacy `01/13` digest), no `1a/05`
 or `1a/06` account command, `transactions_encrypted: false`, `Quirks::NONE` and
 `Support::Unverified`. Its capability map drops music and watchface management, so those areas are
-skipped from the watch's own answer.
+skipped from the watch's own answer. `pair` sends the one approved `01/05` set-time on this legacy
+path; a read never does.
 
 ## Quirks and verification
 
