@@ -33,12 +33,21 @@ describe("parsePrefs", () => {
     expect(prefs.mapTilesChosen).toBe(false);
     expect(prefs.tileUrl).toBe(OSM_TILE_URL);
     expect(prefs.zoneMethod).toBe("recorded");
-    expect(prefs.maxHeartRateSource).toBe("observed");
-    expect(prefs.maxHeartRateAge).toBe(30);
+    expect(prefs.maxHeartRateSource).toBe("age");
+    expect(prefs.maxHeartRateAge).toBeNull();
     expect(prefs.maxHeartRateManual).toBeNull();
     expect(prefs.restingHeartRateSource).toBe("auto");
     expect(prefs.restingHeartRateManual).toBeNull();
     expect(prefs.zoneThresholds).toEqual({ mhr: null, hrr: null, lthr: null });
+  });
+
+  it("starts an old record that never stored a maximum source on the age estimate", async () => {
+    const { parsePrefs } = await importPrefs();
+
+    const prefs = parsePrefs(JSON.stringify({ zoneMethod: "hrr", maxHeartRateManual: 188 }));
+
+    expect(prefs.maxHeartRateSource).toBe("age");
+    expect(prefs.maxHeartRateAge).toBeNull();
   });
 
   it("keeps a valid zone setup and its custom thresholds", async () => {
@@ -93,8 +102,8 @@ describe("parsePrefs", () => {
     );
 
     expect(prefs.zoneMethod).toBe("recorded");
-    expect(prefs.maxHeartRateSource).toBe("observed");
-    expect(prefs.maxHeartRateAge).toBe(30);
+    expect(prefs.maxHeartRateSource).toBe("age");
+    expect(prefs.maxHeartRateAge).toBeNull();
     expect(prefs.maxHeartRateManual).toBeNull();
     expect(prefs.restingHeartRateSource).toBe("auto");
     expect(prefs.restingHeartRateManual).toBeNull();

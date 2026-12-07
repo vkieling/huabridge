@@ -22,7 +22,7 @@ import {
   type HrZoneConfig,
 } from "./derive";
 import { addDays, formatDistance, formatDuration, formatPace } from "./format";
-import type { AreaProgress, SleepNight, SleepStageRun, WorkoutSample } from "./types";
+import type { AreaProgress, SleepNight, SleepStageRun, WorkoutKind, WorkoutSample } from "./types";
 
 function day(date: string, steps: number, overrides: Partial<DayMetric> = {}): DayMetric {
   return {
@@ -219,7 +219,7 @@ describe("hr zones", () => {
       method: "mhr",
       recordedMethod: null,
       maxSource: "observed",
-      age: 30,
+      age: null,
       manualMaxHeartRate: null,
       observedMaxHeartRate: 200,
       sessionMaxHeartRate: 195,
@@ -276,6 +276,71 @@ describe("hr zones", () => {
     },
   );
 
+  it.each([
+    // source, age, observed, session, manual, expected source and max
+    ["age", 30, 200, 195, null, "age", 190],
+    ["age", null, 200, 195, null, "observed", 200],
+    ["age", null, null, 195, null, "observed", 195],
+    ["observed", 30, 200, 185, null, "observed", 185],
+    ["observed", 30, 200, 195, null, "age", 190],
+    ["observed", null, 180, 195, null, "observed", 180],
+    ["manual", 30, 200, 195, 172, "manual", 172],
+  ] as const)(
+    "resolves the maximum from %s (age %s, observed %s, session %s, manual %s)",
+    (maxSource, age, observedMaxHeartRate, sessionMaxHeartRate, manualMaxHeartRate, expectedSource, expectedMax) => {
+      const reference = resolveHrZoneReference(
+        zoneConfig({ maxSource, age, observedMaxHeartRate, sessionMaxHeartRate, manualMaxHeartRate }),
+      );
+
+      expect(reference.maxSource).toBe(expectedSource);
+      expect(reference.maxHeartRate).toBe(expectedMax);
+    },
+  );
+
+  it.each([
+    // The watch's own posture code: 1 upright, 2 sitting, 3 swimming, 4 other.
+    [1, null, 0],
+    [2, null, 6],
+    [3, null, 10],
+    [4, null, 5],
+    // Without a code the kind is mapped exactly as Gadgetbridge maps its activity kinds.
+    [null, "running", 0],
+    [null, "cycling", 6],
+    [null, "poolSwim", 10],
+    [null, "yoga", 5],
+    // A kind Gadgetbridge leaves unmapped keeps the plain age estimate.
+    [null, "strengthTraining", 0],
+    [null, "unknown", 0],
+    // An invalid code is not a reported posture, so the kind is used instead.
+    [9, "cycling", 6],
+    // A reported posture wins over a kind that would suggest another one.
+    [2, "running", 6],
+  ] as const)(
+    "subtracts the posture correction for type %s and kind %s",
+    (postureType, workoutKind, correction) => {
+      const reference = resolveHrZoneReference(
+        zoneConfig({
+          maxSource: "age",
+          age: 30,
+          postureType,
+          workoutKind: workoutKind as WorkoutKind | null,
+        }),
+      );
+
+      expect(reference.maxHeartRateCorrection).toBe(correction);
+      expect(reference.maxHeartRate).toBe(190 - correction);
+    },
+  );
+
+  it("does not apply a posture correction to a maximum that is not age-based", () => {
+    const reference = resolveHrZoneReference(
+      zoneConfig({ maxSource: "observed", age: null, observedMaxHeartRate: 200, postureType: 2 }),
+    );
+
+    expect(reference.maxHeartRate).toBe(200);
+    expect(reference.maxHeartRateCorrection).toBe(0);
+  });
+
   it("counts each sample by the time to the next one and caps a pause", () => {
     const samples = [
       sample(0, { heartRate: 110 }),
@@ -307,6 +372,7 @@ describe("hr zones", () => {
   it("returns the method and the references it used", () => {
     const result = buildZones([sample(0, { heartRate: 150 })], zoneConfig({
       maxSource: "age",
+      age: 30,
       restingSource: "manual",
       manualRestingHeartRate: 52,
     }));

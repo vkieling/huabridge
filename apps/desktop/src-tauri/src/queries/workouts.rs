@@ -343,7 +343,7 @@ pub fn workout_detail(
             .filter_map(|workout| workout.summary.clone())
             .collect();
     }
-    let (vo2_baseline, hr_baseline) = baselines(&summaries, &summary);
+    let (vo2_baseline, hr_baseline) = baselines(&summaries, &summary_raw);
     let mut notes = Vec::new();
     if summary.vo2_max.is_some() {
         notes.push(
@@ -389,13 +389,36 @@ fn section_label(index: usize) -> String {
     format!("Section {}", index + 1)
 }
 
-fn baselines(
+/// How far before the viewed workout its heart-rate window opens.
+const HR_MAX_WINDOW_SECONDS: i64 = 30 * 24 * 60 * 60;
+
+/// The robust maximum heart rate over the 30 days ending at the viewed workout's start.
+///
+/// The second-highest max heart rate in that window ignores a single sensor spike; when only one
+/// workout in the window has a max heart rate, that value is the baseline. Workouts after the
+/// viewed one and workouts older than the window do not move its zones.
+fn hr_max_baseline(summaries: &[RawWorkoutSummary], viewed_start: i64) -> Option<i64> {
+    let window_start = viewed_start - HR_MAX_WINDOW_SECONDS;
+    let mut values: Vec<i64> = summaries
+        .iter()
+        .filter(|raw| {
+            raw.start
+                .is_some_and(|start| (window_start..=viewed_start).contains(&start))
+        })
+        .filter_map(|raw| raw.max_heart_rate)
+        .collect();
+    values.sort_unstable_by(|left, right| right.cmp(left));
+    values.get(1).or_else(|| values.first()).copied()
+}
+
+pub(super) fn baselines(
     summaries: &[RawWorkoutSummary],
-    summary: &WorkoutSummary,
+    summary: &RawWorkoutSummary,
 ) -> (Option<f64>, Option<i64>) {
+    let kind = kind_of(summary);
     let mut same_kind: Vec<f64> = summaries
         .iter()
-        .filter(|raw| kind_of(raw) == summary.kind)
+        .filter(|raw| kind_of(raw) == kind)
         .filter_map(|raw| raw.vo2_max_ml_kg_min)
         .collect();
     same_kind.sort_by(|left, right| left.total_cmp(right));
@@ -409,7 +432,9 @@ fn baselines(
             same_kind[middle]
         })
     };
-    let hr = summaries.iter().filter_map(|raw| raw.max_heart_rate).max();
+    let hr = summary
+        .start
+        .and_then(|start| hr_max_baseline(summaries, start));
     (baseline, hr)
 }
 

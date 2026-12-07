@@ -23,6 +23,7 @@ import type {
   SleepConsistency,
   SleepNight,
   SleepStageRun,
+  WorkoutKind,
   WorkoutSample,
   WorkoutSplit,
 } from "./types";
@@ -347,6 +348,61 @@ export const HR_RESTING_SOURCE_LABEL: Record<RestingHrSource, string> = {
   manual: "manual resting value",
 };
 
+/** The posture a session is done in; Huawei scales its age-based maximum by it. */
+type HrZonePosture = "upright" | "sitting" | "swimming" | "other";
+
+/**
+ * Bpm Huawei subtracts from an age-based maximum for the session's posture.
+ *
+ * `HuaweiHeartRateZonesSpec.getHRCorrection` keeps an upright session unchanged and lowers the
+ * others, so a seated or swimming session's zones match what the watch would use.
+ */
+const HR_ZONE_POSTURE_CORRECTION: Record<HrZonePosture, number> = {
+  upright: 0,
+  sitting: 6,
+  swimming: 10,
+  other: 5,
+};
+
+/**
+ * The posture Gadgetbridge infers from an activity it has no summary code for.
+ *
+ * Mirrors `HuaweiWorkoutUtils.getHRZonePostureTypeByActivity`; a kind without an entry there
+ * (strength, HIIT) has no posture and gets no correction.
+ */
+const HR_ZONE_POSTURE_BY_KIND: Partial<Record<WorkoutKind, HrZonePosture>> = {
+  running: "upright",
+  indoorRun: "upright",
+  walking: "upright",
+  hiking: "upright",
+  elliptical: "upright",
+  cycling: "sitting",
+  indoorCycle: "sitting",
+  rowingMachine: "sitting",
+  poolSwim: "swimming",
+  openWaterSwim: "swimming",
+  yoga: "other",
+};
+
+/**
+ * The session's posture: the watch's own `1`–`4` code when it sent one, else the kind's mapping.
+ *
+ * Any other summary value is not a posture the watch reported, so the kind is tried instead.
+ */
+function hrZonePosture(postureType: number | null | undefined, kind: WorkoutKind | null | undefined): HrZonePosture | null {
+  switch (postureType) {
+    case 1:
+      return "upright";
+    case 2:
+      return "sitting";
+    case 3:
+      return "swimming";
+    case 4:
+      return "other";
+  }
+  return kind ? HR_ZONE_POSTURE_BY_KIND[kind] ?? null : null;
+}
+
 function isHrZoneMethod(value: unknown): value is HrZoneMethod {
   return value === "mhr" || value === "hrr" || value === "lthr";
 }
@@ -412,12 +468,17 @@ export interface HrZoneConfig {
   /** The method the workout's own summary carried, when it had one. */
   recordedMethod?: HrZoneMethod | null;
   maxSource: HrMaxSource;
+  /** 220 − age; absent until the person enters one. */
   age?: number | null;
   manualMaxHeartRate?: number | null;
   /** The 30-day observed baseline, when the store has one. */
   observedMaxHeartRate?: number | null;
   /** The session's own maximum, used when no 30-day baseline exists. */
   sessionMaxHeartRate?: number | null;
+  /** The watch's own posture code: 1 upright, 2 sitting, 3 swimming, 4 other. */
+  postureType?: number | null;
+  /** The session kind, used for the posture when the summary carried no code. */
+  workoutKind?: WorkoutKind | null;
   restingSource: RestingHrSource;
   manualRestingHeartRate?: number | null;
   /** The session's minimum, which is how the app has always stood in for resting HR. */
@@ -434,28 +495,66 @@ export interface HrZoneReference {
   restingSource: RestingHrSource;
   maxHeartRate: number;
   restingHeartRate: number;
+  /** Bpm Huawei's posture table took off an age-based maximum; 0 when no correction applied. */
+  maxHeartRateCorrection: number;
 }
 
-/** The method and the two bpm references every zone bound depends on. */
+/** 220 − age, or null when no usable age is set. */
+function ageLimitBpm(age: number | null | undefined): number | null {
+  if (typeof age !== "number" || !Number.isFinite(age) || age <= 0) return null;
+  return Math.round(220 - age);
+}
+
+/**
+ * The method and the two bpm references every zone bound depends on.
+ *
+ * An age-based maximum is Huawei's `220 − age`, lowered by the posture correction. Without an age
+ * the app falls back to what it observed; an observation above `220 − age` is a spike and is
+ * ignored, so the session maximum or the age limit stands in. A manual maximum is used as typed.
+ */
 export function resolveHrZoneReference(config: HrZoneConfig): HrZoneReference {
   const recordedMethod = isHrZoneMethod(config.recordedMethod) ? config.recordedMethod : null;
   const method = config.method === "recorded" ? (recordedMethod ?? "mhr") : config.method;
   const methodSource: HrZoneMethodSource =
     config.method !== "recorded" ? "settings" : recordedMethod ? "workout" : "fallback";
 
+  const ageLimit = ageLimitBpm(config.age);
+  const withinAgeLimit = (value: number) => ageLimit === null || value <= ageLimit;
   let maxSource = config.maxSource;
   let maxHeartRate = 0;
   if (maxSource === "manual" && validBpm(config.manualMaxHeartRate)) {
     maxHeartRate = Math.round(config.manualMaxHeartRate);
-  } else if (maxSource === "age" && typeof config.age === "number" && Number.isFinite(config.age) && config.age > 0) {
-    maxHeartRate = Math.max(0, Math.round(220 - config.age));
+  } else if (maxSource === "age" && ageLimit !== null) {
+    maxHeartRate = Math.max(0, ageLimit);
   } else {
+    // `observed`, or `age` without a usable age: the app has no estimate to stand on.
     maxSource = "observed";
-    maxHeartRate = validBpm(config.observedMaxHeartRate)
-      ? Math.round(config.observedMaxHeartRate)
-      : validBpm(config.sessionMaxHeartRate)
+    const observed =
+      validBpm(config.observedMaxHeartRate) && withinAgeLimit(config.observedMaxHeartRate)
+        ? Math.round(config.observedMaxHeartRate)
+        : null;
+    const session =
+      validBpm(config.sessionMaxHeartRate) && withinAgeLimit(config.sessionMaxHeartRate)
         ? Math.round(config.sessionMaxHeartRate)
-        : 0;
+        : null;
+    if (observed !== null) {
+      maxHeartRate = observed;
+    } else if (session !== null) {
+      maxHeartRate = session;
+    } else if (ageLimit !== null) {
+      // Both observations are above the estimate, so the estimate itself is the reference.
+      maxSource = "age";
+      maxHeartRate = Math.max(0, ageLimit);
+    }
+  }
+
+  let maxHeartRateCorrection = 0;
+  if (maxSource === "age" && validBpm(maxHeartRate)) {
+    const posture = hrZonePosture(config.postureType, config.workoutKind);
+    if (posture !== null) {
+      maxHeartRateCorrection = HR_ZONE_POSTURE_CORRECTION[posture];
+      maxHeartRate = Math.max(1, maxHeartRate - maxHeartRateCorrection);
+    }
   }
 
   let restingSource = config.restingSource;
@@ -480,6 +579,7 @@ export function resolveHrZoneReference(config: HrZoneConfig): HrZoneReference {
     restingSource,
     maxHeartRate: validBpm(maxHeartRate) ? maxHeartRate : 0,
     restingHeartRate,
+    maxHeartRateCorrection,
   };
 }
 
@@ -491,6 +591,8 @@ export function zoneConfigFromPrefs(
     observedMaxHeartRate?: number | null;
     sessionMaxHeartRate?: number | null;
     autoRestingHeartRate?: number | null;
+    postureType?: number | null;
+    workoutKind?: WorkoutKind | null;
   },
 ): HrZoneConfig {
   return {
@@ -501,6 +603,8 @@ export function zoneConfigFromPrefs(
     manualMaxHeartRate: prefs.maxHeartRateManual,
     observedMaxHeartRate: context.observedMaxHeartRate ?? null,
     sessionMaxHeartRate: context.sessionMaxHeartRate ?? null,
+    postureType: context.postureType ?? null,
+    workoutKind: context.workoutKind ?? null,
     restingSource: prefs.restingHeartRateSource,
     manualRestingHeartRate: prefs.restingHeartRateManual,
     autoRestingHeartRate: context.autoRestingHeartRate ?? null,
@@ -516,6 +620,8 @@ export interface HrZoneResult {
   hrMaxSource: HrMaxSource;
   restingHrSource: RestingHrSource;
   hrMaxReference: number;
+  /** Bpm the posture took off an age-based maximum; 0 when the reference needed no correction. */
+  hrMaxCorrection: number;
   restingHrReference: number;
 }
 
@@ -562,6 +668,7 @@ export function buildZones(samples: WorkoutSample[], config: HrZoneConfig): HrZo
     hrMaxSource: reference.maxSource,
     restingHrSource: reference.restingSource,
     hrMaxReference: reference.maxHeartRate,
+    hrMaxCorrection: reference.maxHeartRateCorrection,
     restingHrReference: reference.restingHeartRate,
   };
 }

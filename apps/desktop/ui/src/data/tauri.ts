@@ -372,6 +372,8 @@ export const tauriSource: DataSource = {
         observedMaxHeartRate: payload.hrMaxBaseline,
         sessionMaxHeartRate: payload.summary.maxHeartRate,
         autoRestingHeartRate: payload.summary.minHeartRate,
+        postureType: summary.postureType ?? null,
+        workoutKind: summary.kind,
       }),
     );
     return {
@@ -384,6 +386,7 @@ export const tauriSource: DataSource = {
       hrMaxSource: zones.hrMaxSource,
       restingHrSource: zones.restingHrSource,
       hrMaxReference: zones.hrMaxReference,
+      hrMaxCorrection: zones.hrMaxCorrection,
       restingHrReference: zones.restingHrReference,
       samples,
       route: payload.route,

@@ -2623,7 +2623,11 @@ export type WorkoutDetailPayload = {
 	elevation: WorkoutElevation | null,
 	/**  Median VO₂max of the same kind over the window. */
 	vo2MaxBaseline: number | null,
-	/**  Highest heart rate in the last 30 days. */
+	/**
+	 *  Robust max heart rate over the 30 days ending at this workout's start: the second-highest
+	 *  max heart rate among the workouts in that window, the only value when there is just one, or
+	 *  none when the window holds no workout.
+	 */
 	hrMaxBaseline: number | null,
 	/**  Which local export formats can truthfully represent this workout. */
 	export: WorkoutExportAvailability,

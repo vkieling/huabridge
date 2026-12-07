@@ -11,9 +11,11 @@
  * `tileUrl` names who receives the request; the default is OpenStreetMap's official raster host.
  *
  * Heart-rate zones default to the workout's own recorded method (falling back to percent of maximum
- * heart rate), the observed 30-day maximum and the session's own minimum as resting. Every stored
- * value is validated on read: an unknown method, source, age, bpm or custom threshold list falls
- * back to its safe default instead of producing a broken zone.
+ * heart rate), Huawei's `220 − age` maximum, the observed 30-day maximum when no age is entered and
+ * the session's own minimum as resting. Every stored value is validated on read: an unknown method,
+ * source, age, bpm or custom threshold list falls back to its safe default instead of producing a
+ * broken zone. A stored record that predates `maxHeartRateSource` therefore starts on the age
+ * estimate, while an explicit choice, including `observed`, is kept.
  */
 
 import { useSyncExternalStore } from "react";
@@ -44,8 +46,8 @@ export interface Prefs {
   /** `recorded` uses the workout's own method and falls back to `mhr`. */
   zoneMethod: HrZoneMethodChoice;
   maxHeartRateSource: HrMaxSource;
-  /** Age used when `maxHeartRateSource` is `age`; 220 − age. */
-  maxHeartRateAge: number;
+  /** Age used when `maxHeartRateSource` is `age`; 220 − age, absent until entered. */
+  maxHeartRateAge: number | null;
   /** Manual maximum in bpm when `maxHeartRateSource` is `manual`. */
   maxHeartRateManual: number | null;
   restingHeartRateSource: RestingHrSource;
@@ -81,8 +83,8 @@ const DEFAULT_PREFS: Prefs = {
   tileUrl: OSM_TILE_URL,
   demoModel: "watch-fit-4",
   zoneMethod: "recorded",
-  maxHeartRateSource: "observed",
-  maxHeartRateAge: 30,
+  maxHeartRateSource: "age",
+  maxHeartRateAge: null,
   maxHeartRateManual: null,
   restingHeartRateSource: "auto",
   restingHeartRateManual: null,

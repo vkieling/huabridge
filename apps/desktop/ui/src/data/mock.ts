@@ -626,6 +626,7 @@ function buildWorkouts(): BuiltWorkout[] {
       hrMaxSource: "observed",
       restingHrSource: "auto",
       hrMaxReference: 0,
+      hrMaxCorrection: 0,
       restingHrReference: 0,
       samples,
       route,
@@ -685,6 +686,8 @@ function withHrZones(detail: WorkoutDetail): WorkoutDetail {
       observedMaxHeartRate: detail.hrMaxBaseline,
       sessionMaxHeartRate: detail.maxHeartRate,
       autoRestingHeartRate: detail.minHeartRate,
+      postureType: detail.postureType,
+      workoutKind: detail.kind,
     }),
   );
   return { ...detail, ...zones };
@@ -3096,7 +3099,7 @@ export const mockSource: DataSource = {
     failIfAsked("The workout");
     const found = WORKOUTS.find((workout) => workout.summary.id === id);
     if (!found) {
-      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], hrZoneMethod: "mhr", hrZoneMethodSource: "fallback", recordedHrZoneMethod: null, hrMaxSource: "observed", restingHrSource: "auto", hrMaxReference: 0, restingHrReference: 0, samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
+      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], hrZoneMethod: "mhr", hrZoneMethodSource: "fallback", recordedHrZoneMethod: null, hrMaxSource: "observed", restingHrSource: "auto", hrMaxReference: 0, hrMaxCorrection: 0, restingHrReference: 0, samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
     }
     return withHrZones(found.detail);
   },

@@ -438,11 +438,28 @@ workout and never writes to the watch.
 |---|---|---|
 | Method | `recorded` | Use the workout's own `hrZoneMethod`; fall back to `mhr` when it has none. |
 | Method values | — | `mhr`, `hrr` or `lthr` force one of the three calculations. |
-| Max HR | `observed` | The 30-day `hrMaxBaseline`, then the session maximum. |
-| Max HR alternatives | — | `age` uses 220 − age (10–100); `manual` stores a 60–250 bpm value. |
+| Max HR | `age` | Huawei's 220 − age, with the age required (10–100); without one the observed maximum is used and reported as such. |
+| Max HR alternative | — | `observed` is the second-highest workout maximum over the 30 days up to the workout (`hrMaxBaseline`), then the session maximum; `manual` stores a 60–250 bpm value. |
 | Resting HR | `auto` | The session's minimum, the app's previous stand-in for resting HR. |
 | Resting alternative | — | `manual` stores a 25–150 bpm value. |
 | Custom thresholds | none | Optional Z1–Z5 lower-bound percentages per method; `null` uses the defaults below. |
+
+Huawei Health uses the same `220 − age` base, then adjusts it for the session's posture: upright
+takes nothing off, sitting 6 bpm, swimming 10 and other 5
+(`HuaweiHeartRateZonesSpec.getHRCorrection`). The app applies that only to an age-based maximum; the
+posture is the summary's `postureType` (`1` upright, `2` sitting, `3` swimming, `4` other) when it
+sent one, else the workout kind mapped as `HuaweiWorkoutUtils.getHRZonePostureTypeByActivity` does
+(cycling, indoor cycling and the rowing machine sit; both swims swim; yoga is other; running,
+walking, hiking, indoor running and the elliptical are upright). A kind Gadgetbridge leaves
+unmapped, such as strength or HIIT, gets no correction. The applied bpm comes back as
+`hrMaxCorrection` and the workout card names it.
+
+In the observed path an age, when set, also bounds the reading: an observation above `220 − age` is
+treated as a spike and skipped, so the session maximum is used when it is under the limit and
+otherwise `220 − age` becomes the reference. A stored max source is kept; a prefs record that
+predates the setting starts on the age estimate. App settings and the workout card build their
+zone config with the same `zoneConfigFromPrefs` helper, so the live preview cannot diverge from the
+card.
 
 Lower bounds come from Huawei/Gadgetbridge:
 
@@ -457,8 +474,9 @@ capped at 60 seconds so a pause cannot inflate a zone; the final sample keeps th
 App settings shows the live bpm preview, and the workout card names the method plus where its max
 and resting references came from. Invalid stored methods, sources, ages, bpm values or threshold
 lists fall back without breaking the zones. Tests: `derive.test.ts` (the three method tables,
-custom thresholds, recorded→fallback, gap caps and below-Z1 samples) and `prefs.test.ts` (valid
-round trip and damaged-value fallbacks).
+custom thresholds, recorded→fallback, every max-source resolution, each posture correction and its
+kind mapping, gap caps and below-Z1 samples) and `prefs.test.ts` (valid round trip, the old record
+without a source and damaged-value fallbacks).
 
 ## Incremental sync
 

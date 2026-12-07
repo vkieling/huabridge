@@ -344,7 +344,9 @@ function zoneReferenceNote(detail: WorkoutDetailModel): string {
       : detail.hrZoneMethodSource === "fallback"
         ? "maximum heart rate, because the workout recorded no method"
         : `${hrZoneMethodLabel(detail.hrZoneMethod)}, from App settings`;
-  return `Method: ${method}. Max ${detail.hrMaxReference} bpm (${HR_MAX_SOURCE_LABEL[detail.hrMaxSource]}); resting ${detail.restingHrReference} bpm (${HR_RESTING_SOURCE_LABEL[detail.restingHrSource]}).`;
+  const correction =
+    detail.hrMaxCorrection > 0 ? `, ${detail.hrMaxCorrection} bpm less for the posture` : "";
+  return `Method: ${method}. Max ${detail.hrMaxReference} bpm (${HR_MAX_SOURCE_LABEL[detail.hrMaxSource]}${correction}); resting ${detail.restingHrReference} bpm (${HR_RESTING_SOURCE_LABEL[detail.restingHrSource]}).`;
 }
 
 function ZoneBlock({ detail }: { detail: WorkoutDetailModel }) {

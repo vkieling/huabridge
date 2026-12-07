@@ -950,7 +950,9 @@ pub struct WorkoutDetailPayload {
     pub elevation: Option<WorkoutElevation>,
     /// Median VO₂max of the same kind over the window.
     pub vo2_max_baseline: Option<f64>,
-    /// Highest heart rate in the last 30 days.
+    /// Robust max heart rate over the 30 days ending at this workout's start: the second-highest
+    /// max heart rate among the workouts in that window, the only value when there is just one, or
+    /// none when the window holds no workout.
     #[specta(type = Option<specta_typescript::Number>)]
     pub hr_max_baseline: Option<i64>,
     /// Which local export formats can truthfully represent this workout.

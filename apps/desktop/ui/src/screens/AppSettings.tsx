@@ -16,6 +16,7 @@ import {
   hrZoneBounds,
   hrZoneMethodLabel,
   resolveHrZoneReference,
+  zoneConfigFromPrefs,
 } from "../data/derive";
 import type { HrMaxSource, HrZoneMethodChoice, RestingHrSource } from "../data/types";
 import { switchDemoMode } from "../lib/demo";
@@ -127,19 +128,17 @@ function HeartRateZonesPanel() {
     enabled: newest !== null,
   });
   const latest = workout.data ?? null;
-  const reference = resolveHrZoneReference({
-    method: prefs.zoneMethod,
-    recordedMethod: latest?.recordedHrZoneMethod ?? null,
-    maxSource: prefs.maxHeartRateSource,
-    age: prefs.maxHeartRateAge,
-    manualMaxHeartRate: prefs.maxHeartRateManual,
-    observedMaxHeartRate: latest?.hrMaxBaseline ?? latest?.maxHeartRate ?? null,
-    sessionMaxHeartRate: latest?.maxHeartRate ?? null,
-    restingSource: prefs.restingHeartRateSource,
-    manualRestingHeartRate: prefs.restingHeartRateManual,
-    autoRestingHeartRate: latest?.minHeartRate ?? null,
-    customThresholds: prefs.zoneThresholds,
-  });
+  // The same config a workout card builds, so the preview cannot drift from the card's numbers.
+  const reference = resolveHrZoneReference(
+    zoneConfigFromPrefs(prefs, {
+      recordedMethod: latest?.recordedHrZoneMethod ?? null,
+      observedMaxHeartRate: latest?.hrMaxBaseline ?? null,
+      sessionMaxHeartRate: latest?.maxHeartRate ?? null,
+      autoRestingHeartRate: latest?.minHeartRate ?? null,
+      postureType: latest?.postureType ?? null,
+      workoutKind: latest?.kind ?? null,
+    }),
+  );
   const zones = hrZoneBounds(
     reference.method,
     reference.maxHeartRate,
@@ -188,8 +187,8 @@ function HeartRateZonesPanel() {
               setPrefs({ maxHeartRateSource: event.target.value as HrMaxSource })
             }
           >
-            <option value="observed">Observed (highest in the last 30 days)</option>
             <option value="age">Age estimate (220 − age)</option>
+            <option value="observed">Highest recent workout reading (30 days, spikes dropped)</option>
             <option value="manual">Manual bpm</option>
           </select>
         </div>
@@ -198,6 +197,10 @@ function HeartRateZonesPanel() {
           <div className="settings-field">
             <label className="settings-field-label" htmlFor="max-hr-age">
               Age
+              <span className="settings-field-hint">
+                Huawei Health uses the same 220 − age base. Without an age the highest recent
+                workout reading is used instead.
+              </span>
             </label>
             <input
               id="max-hr-age"
@@ -205,10 +208,8 @@ function HeartRateZonesPanel() {
               type="number"
               min={10}
               max={100}
-              value={prefs.maxHeartRateAge}
-              onChange={(event) =>
-                setPrefs({ maxHeartRateAge: readBpm(event.target.value) ?? 0 })
-              }
+              value={prefs.maxHeartRateAge ?? ""}
+              onChange={(event) => setPrefs({ maxHeartRateAge: readBpm(event.target.value) })}
             />
           </div>
         ) : null}
@@ -271,8 +272,8 @@ function HeartRateZonesPanel() {
 
       <p className="settings-field-hint">
         {preview
-          ? `Preview: ${hrZoneMethodLabel(reference.method)} with max ${reference.maxHeartRate} bpm (${HR_MAX_SOURCE_LABEL[reference.maxSource]}) and resting ${reference.restingHeartRate} bpm (${HR_RESTING_SOURCE_LABEL[reference.restingSource]}).`
-          : "Sync a workout, or choose a manual maximum, to preview the bpm bounds."}
+          ? `Preview: ${hrZoneMethodLabel(reference.method)} with max ${reference.maxHeartRate} bpm (${HR_MAX_SOURCE_LABEL[reference.maxSource]}${reference.maxHeartRateCorrection > 0 ? `, ${reference.maxHeartRateCorrection} bpm posture correction` : ""}) and resting ${reference.restingHeartRate} bpm (${HR_RESTING_SOURCE_LABEL[reference.restingSource]}).`
+          : "Enter an age, sync a workout, or choose a manual maximum to preview the bpm bounds."}
       </p>
 
       <table className="table zone-table">
