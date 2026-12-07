@@ -267,7 +267,13 @@ async fn phone_busy_closes_without_answering_link_parameters() {
 
 #[tokio::test]
 async fn a_forbidden_command_is_refused_and_the_link_closes() {
-    let (mut client, handle) = reconnected(Scenario::Default).await;
+    // A read intent may not set the time; only `pair` carries the one approved `01/05`.
+    let config =
+        SimConfig::for_scenario(Scenario::Default).with_intent(Intent::Fetch(Area::Device));
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
 
     let error = client
         .plain(0x01, 0x05, Tlv::encode(&[TlvField::new(0x01, vec![0x00])]))
@@ -276,6 +282,7 @@ async fn a_forbidden_command_is_refused_and_the_link_closes() {
     assert!(error.contains("closed"), "unexpected error: {error}");
     assert_eq!(handle.violations(), vec![Violation::new(0x01, 0x05)]);
     assert!(handle.is_closed());
+    assert!(!handle.time_set());
 }
 
 #[tokio::test]

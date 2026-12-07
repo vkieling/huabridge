@@ -854,6 +854,8 @@ fn magicwatch2_pair_skips_the_account_and_uses_the_legacy_path() {
     assert_eq!(value["accountSubmitted"], false);
     assert_eq!(value["accountResponse"], "notAdvertised");
     assert_eq!(value["authenticated"], true);
+    // The legacy pair set the clock once; that is the one approved time write.
+    assert_eq!(value["settingsOrTimeWritten"], true);
     assert!(!String::from_utf8_lossy(&output.stderr).contains(ACCOUNT));
 }
 

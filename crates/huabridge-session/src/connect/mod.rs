@@ -224,6 +224,7 @@ pub struct AuthenticatedSession {
     capabilities: SessionCapabilities,
     channel: EncryptedChannel,
     account_report: Option<AccountSubmissionReport>,
+    time_set: bool,
 }
 
 impl AuthenticatedSession {
@@ -301,6 +302,14 @@ impl AuthenticatedSession {
         self.account_report.clone()
     }
 
+    /// True when this connection wrote the one `01/05` set-time a legacy `pair` sends.
+    ///
+    /// Always false for a Fit 4/HiChain session, for a legacy read and for every other intent.
+    #[must_use]
+    pub const fn time_set(&self) -> bool {
+        self.time_set
+    }
+
     /// The encrypted channel, for the area readers.
     #[must_use]
     pub fn channel(&self) -> &EncryptedChannel {
@@ -344,13 +353,12 @@ impl AuthenticatedSession {
         self.channel.close().await;
     }
 
-    /// True when neither time, settings, sync nor reset was written.
+    /// True when this connection wrote the one `01/05` set-time a legacy `pair` sends.
     ///
-    /// Always true: the policy refuses every such command, and the session only sends the flow in
-    /// `docs/fit4-connection-flow.md`.
+    /// Settings, sync and reset stay refused by the policy; only time has this one approved write.
     #[must_use]
     pub const fn settings_or_time_written(&self) -> bool {
-        false
+        self.time_set
     }
 }
 
@@ -365,6 +373,7 @@ impl std::fmt::Debug for AuthenticatedSession {
             .field("authentication_version", &self.authentication_version)
             .field("capabilities", &self.capabilities)
             .field("account_report", &self.account_report)
+            .field("time_set", &self.time_set)
             .finish_non_exhaustive()
     }
 }

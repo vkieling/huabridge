@@ -165,6 +165,8 @@ pub struct SimWatch {
     drop_state: Option<DropState>,
     /// True once this connection received the `1a/05` account submission.
     account_submitted: bool,
+    /// True once this connection received the `01/05` set-time a legacy `pair` sends.
+    time_set: bool,
     /// Pushes this connection appended to the `1a/05` reply batch.
     account_pushes_sent: u32,
     /// True when a sealed request arrived on a plaintext-transaction model (the MagicWatch 2).
@@ -267,6 +269,7 @@ impl SimWatch {
             reply_random,
             drop_state: None,
             account_submitted: false,
+            time_set: false,
             account_pushes_sent: 0,
             sealed_on_plaintext_model: false,
             auth_pushes_sent: 0,
@@ -373,6 +376,12 @@ impl SimWatch {
     #[must_use]
     pub fn account_submitted(&self) -> bool {
         self.account_submitted
+    }
+
+    /// True when this connection received the one `01/05` set-time a legacy `pair` sends.
+    #[must_use]
+    pub fn time_set(&self) -> bool {
+        self.time_set
     }
 
     /// Pushes this connection appended to the `1a/05` reply batch.

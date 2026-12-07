@@ -107,6 +107,12 @@ impl SimWatchHandle {
         self.lock().account_submitted()
     }
 
+    /// True when this connection received the one `01/05` set-time a legacy `pair` sends.
+    #[must_use]
+    pub fn time_set(&self) -> bool {
+        self.lock().time_set()
+    }
+
     /// Pushes this connection appended to the `1a/05` reply batch.
     #[must_use]
     pub fn account_pushes_sent(&self) -> u32 {

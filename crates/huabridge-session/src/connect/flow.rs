@@ -11,6 +11,7 @@ use huabridge_proto::auth::path::{AuthPath, AuthenticationMode, PairingIntent, s
 use huabridge_proto::codec::account::{self, AccountCommandError};
 use huabridge_proto::codec::link::{self as link_codec, LinkParameters};
 use huabridge_proto::codec::security::{self as security, SecurityError};
+use huabridge_proto::codec::time;
 use huabridge_proto::crypto::random::SecureRandom;
 use huabridge_proto::tlv::Tlv;
 use huabridge_transport::Transport;
@@ -18,6 +19,7 @@ use huabridge_transport::Transport;
 use crate::account::Account;
 use crate::capabilities::{self, SessionCapabilities};
 use crate::channel::{Channel, ChannelError, EncryptedChannel, EncryptedRequest, Request};
+use crate::clock::Clock;
 use crate::credentials::{CredentialLifecycle, CredentialLifecycleError, CredentialStore};
 
 use super::auth::{AuthContext, authenticate};
@@ -43,6 +45,8 @@ struct Run<'a> {
     bond_policy: LegacyBondPolicy,
     request_spacing: Duration,
     submit_account: bool,
+    clock: &'a dyn Clock,
+    utc_offset_seconds: i32,
 }
 
 /// Connects with full options: deadlines, randomness, request ids and progress.
@@ -73,6 +77,7 @@ pub async fn connect_with<T: Transport + 'static>(
         mut progress,
         request_spacing,
         submit_account,
+        utc_offset_seconds,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -88,6 +93,8 @@ pub async fn connect_with<T: Transport + 'static>(
         bond_policy: legacy_bond_policy,
         request_spacing,
         submit_account,
+        clock,
+        utc_offset_seconds,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
         .await
@@ -300,7 +307,16 @@ async fn connect_inner<T: Transport + 'static>(
         ProgressEvent::Finished(ConnectStage::Capabilities),
     );
 
-    // 7. Account submission. `pair` uses the strict path that fails the run; every other
+    // 7. Legacy pair set-time. The reference client's normal mode sets the clock once after
+    // authentication; a Classic watch on the legacy path does not leave its setup screen without
+    // it. Only `pair` sends it, only on the legacy path, and a missing reply never fails the pair.
+    let time_set = if matches!(run.intent, SessionIntent::Pair(_)) && path == AuthPath::Legacy {
+        send_set_time(&mut channel, run.clock, run.utc_offset_seconds, deadline).await
+    } else {
+        false
+    };
+
+    // 8. Account submission. `pair` uses the strict path that fails the run; every other
     // authenticated intent submits the same command best-effort and continues.
     let is_pair = matches!(run.intent, SessionIntent::Pair(_));
     let account_report = if is_pair {
@@ -333,7 +349,36 @@ async fn connect_inner<T: Transport + 'static>(
         capabilities,
         channel,
         account_report,
+        time_set,
     })
+}
+
+/// Sends `01/05` once with the host clock, best-effort.
+///
+/// Only the legacy `pair` step calls this. The command is written with a short reply budget so a
+/// watch that ignores it costs [`SHORT_STEP_TIMEOUT`] instead of the whole connection; nothing
+/// fails the pair. Returns whether the command was written: a timeout after the write still counts,
+/// because the watch received it. Never logs the time or the offset.
+async fn send_set_time(
+    channel: &mut EncryptedChannel,
+    clock: &dyn Clock,
+    utc_offset_seconds: i32,
+    deadline: Instant,
+) -> bool {
+    let seconds = u32::try_from(clock.now().timestamp().max(0)).unwrap_or(u32::MAX);
+    let payload = time::set_time_payload(seconds, utc_offset_seconds);
+    let request = EncryptedRequest::new(time::SERVICE, time::COMMAND, &payload)
+        .with_deadline(deadline)
+        .with_timeout(SHORT_STEP_TIMEOUT);
+    match channel.try_request(request).await {
+        Ok(_) => true,
+        // The request was on the wire; only the reply was late, and the watch has the time.
+        Err(ChannelError::Timeout) => true,
+        Err(error) => {
+            tracing::debug!(step = %"01/05", %error, "set time");
+            false
+        }
+    }
 }
 
 /// Sends the `1a/05` account command on a non-pair connection.

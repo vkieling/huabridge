@@ -252,6 +252,12 @@ async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
         !watch.account_submitted(),
         "the watch advertises neither account command"
     );
+    assert!(!session.time_set());
+    assert!(
+        !watch.time_set() && !watch.served_commands().contains(&(0x01, 0x05)),
+        "a fetch never sets the time: {:?}",
+        watch.served_commands()
+    );
     assert!(
         session.account_report().is_none(),
         "a read connection sends nothing when the account commands are unadvertised"
@@ -293,6 +299,21 @@ async fn a_first_legacy_pair_promotes_its_credential_and_the_next_read_reconnect
         Some(AccountResponse::NotAdvertised)
     );
     assert!(!pair_watch.account_submitted());
+    assert!(
+        paired.time_set(),
+        "a legacy pair sets the time once before the account step"
+    );
+    assert!(pair_watch.time_set());
+    assert_eq!(
+        pair_watch
+            .served_commands()
+            .iter()
+            .filter(|command| **command == (0x01, 0x05))
+            .count(),
+        1,
+        "exactly one set-time: {:?}",
+        pair_watch.served_commands()
+    );
     assert!(
         !pair_watch.served_commands().contains(&(0x1a, 0x05)),
         "no account command may be sent: {:?}",
@@ -336,6 +357,11 @@ async fn a_first_legacy_pair_promotes_its_credential_and_the_next_read_reconnect
     assert_eq!(fetched.pairing_intent_name(), "reconnect");
     assert_eq!(fetched.authentication_path(), AuthPath::Legacy);
     assert!(!fetch_watch.account_submitted());
+    assert!(
+        !fetched.time_set() && !fetch_watch.time_set(),
+        "only a pair sets the time"
+    );
+    assert!(!fetch_watch.served_commands().contains(&(0x01, 0x05)));
     assert!(fetch_watch.violations().is_empty());
     fetched.close().await;
 }
