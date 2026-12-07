@@ -42,7 +42,8 @@ While working, run `scripts/check/changed.sh` (or the area script it names). Bef
 | Music upload or Music screen | `docs/desktop-music.md`, "On watch management" and "Transfer queue" | `huabridge-session`, `apps/desktop/ui` |
 | Helper NDJSON | `docs/helper-protocol.md`, "Requests" | `macos/`, `huabridge-transport` |
 | A live run fails | `docs/debugging.md` | — |
-| Device registry row | `docs/devices/verification.md`, "8. When to flip the tier to `verified`" | `huabridge-devices` |
+| Add a model | `docs/devices/adding-a-model.md` | `huabridge-devices`, optionally `huabridge-sim` |
+| Promote a registry row | `docs/devices/verification.md`, "8. When to flip the tier to `verified`" | `huabridge-devices` |
 | Simulator scenario | `docs/sim.md`, "Scenarios" | `huabridge-sim` |
 | New module or contract type | `docs/architecture.md`, "Protocol contracts" | — |
 

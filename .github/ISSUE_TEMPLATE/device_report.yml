@@ -61,11 +61,11 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: "`huabridge-cli diagnose --report` output"
+      label: "`huabridge-cli diagnose --report --draft` output"
       description: |
-        This is the evidence the registry needs. It contains the model, support tier and stage
-        results, and is designed to be shared; redact anything that looks personal before
-        pasting.
+        This is the evidence the registry needs. It contains the model, support tier, stage
+        results, a draft registry row and a pre-filled results template, and is designed to be
+        shared; redact anything that looks personal before pasting.
       render: text
     validations:
       required: true

@@ -54,6 +54,7 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | Document | What it covers |
 |---|---|
 | [`devices/README.md`](devices/README.md) | The device registry, support tiers, model ids, transports and SDP services. |
+| [`devices/adding-a-model.md`](devices/adding-a-model.md) | Adding a watch model: `diagnose --report --draft`, the registry row, quirks and an optional simulator model. |
 | [`devices/verification.md`](devices/verification.md) | The runbook for promoting one registry row from untested to verified: authorization, report, trace rules, per-area reads and evidence. |
 
 ## Desktop app
