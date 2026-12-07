@@ -153,7 +153,8 @@ pub fn parse(payload: &[u8]) -> Result<LinkParametersSummary, ProtoError> {
 
 /// Parses a link-parameters reply into the typed value used by authentication.
 ///
-/// Documented Fit 4 quirk: absent tags `08` and `0c` default to `0x00`.
+/// Absent tags `07`, `08` and `0c` default to `0x00`: the Fit 4 omits `08` and `0c`, the Honor
+/// MagicWatch 2 omits `07`.
 pub fn parse_typed(payload: &[u8]) -> Result<LinkParameters, ProtoError> {
     let tlv = Tlv::parse(payload)?;
     let authentication = unique_value(&tlv, 0x05)?.ok_or_else(|| {
@@ -178,7 +179,11 @@ pub fn parse_typed(payload: &[u8]) -> Result<LinkParameters, ProtoError> {
         interval: optional_u16(unique_value(&tlv, 0x04)?, "interval")?,
         authentication_version: authentication[1],
         server_nonce,
-        device_support_type: optional_byte(unique_value(&tlv, 0x07)?, "device support type")?,
+        // An absent support type is 0x00 (legacy authentication), as the reference client's
+        // `LinkParams.Response` defaults it; the Honor MagicWatch 2 omits tag 07.
+        device_support_type: Some(
+            optional_byte(unique_value(&tlv, 0x07)?, "device support type")?.unwrap_or(0x00),
+        ),
         // Both absent security fields default to 0x00; the Watch Fit 4 omits them.
         authentication_algorithm: optional_byte(
             unique_value(&tlv, 0x08)?,

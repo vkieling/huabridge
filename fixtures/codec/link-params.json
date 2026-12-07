@@ -101,6 +101,7 @@
         "typed" : {
           "authenticationAlgorithm" : 0,
           "authVersion" : 1,
+          "deviceSupportType" : 0,
           "encryptionMethod" : 0,
           "protocolVersion" : 2,
           "serverNonceHex" : "000102030405060708090a0b0c0d0e0f",
@@ -111,7 +112,7 @@
         "payloadHex" : "010102020200f405120001000102030405060708090a0b0c0d0e0f"
       },
       "name" : "missing-device-support-type",
-      "source" : "HuaweiLinkParameters.parseTyped optional support type"
+      "source" : "Reference client LinkParams.Response: absent tag 0x07 defaults to 0 (Honor MagicWatch 2)"
     },
     {
       "expected" : {
