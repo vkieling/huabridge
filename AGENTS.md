@@ -129,4 +129,6 @@ dumps.
   and "Models".
 - Redacted wire trace: put `HUABRIDGE_TRACE=1` in front of any command.
 - Regenerate bindings: `scripts/check/bindings.sh`
+- Regenerate the model table in `docs/devices/README.md`:
+  `scripts/cargo run -q -p huabridge-devices --example registry-docs`
 - Live CLI bundle: `scripts/build-cli-app.sh`
