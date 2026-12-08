@@ -397,6 +397,11 @@ pub(super) async fn attempt_connection(
                     }
                 }
                 timing.metadata_waited(waited);
+                if song_index.is_some()
+                    && session.capabilities().quirks.keep_link_after_music_metadata
+                {
+                    linger_after_metadata(session, run, &mut tally, deadline).await;
+                }
                 // Log after the metadata exchange so the new field is populated; the Drop
                 // fallback still covers every failure path once.
                 timing.log();
@@ -528,6 +533,44 @@ impl ConnectionState {
             max: run.max_connections,
             progress: run.transfer(),
             reason: reason.into(),
+        }
+    }
+}
+
+/// How long a watch with `Quirks::keep_link_after_music_metadata` keeps the link after `25/09`.
+const LINGER_AFTER_METADATA: Duration = Duration::from_secs(10);
+
+/// Keeps the link open after the metadata reply and logs what the watch sends (tags only).
+///
+/// Nothing is answered: this only observes whether the watch finishes indexing the track before
+/// the host disconnects. A closed link or the bound ends it quietly.
+async fn linger_after_metadata(
+    session: &mut AuthenticatedSession,
+    run: &UploadRun,
+    tally: &mut ConnectionTally,
+    deadline: Instant,
+) {
+    let until = (Instant::now() + LINGER_AFTER_METADATA).min(deadline);
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match session.channel_mut().read_message(remaining).await {
+            Ok(message) => {
+                tally.received();
+                tracing::debug!(
+                    connection = run.connection,
+                    service = message.service,
+                    command = message.command,
+                    payload_len = message.payload.len(),
+                    "message after the track metadata"
+                );
+            }
+            Err(error) => {
+                tracing::debug!(connection = run.connection, reason = %error, "linger after the track metadata ended");
+                return;
+            }
         }
     }
 }
