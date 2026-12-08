@@ -113,10 +113,10 @@ quirks! {
     /// after 1.5 s (`docs/devices/honor-magicwatch-2.md`). **Gated**: the desktop live sync reads
     /// it in `AppState::live_area_pause`; every other row keeps the session default.
     long_pause_between_area_connections => "docs/devices/honor-magicwatch-2.md",
-    /// A music upload that closed ~50 ms after the `25/09` reply was transferred and acknowledged
-    /// but never appeared in the watch's library (`docs/devices/honor-magicwatch-2.md`). **Gated**:
-    /// the upload keeps the link open for a bounded time after that reply and logs what the watch
-    /// sends, as the reference client, which never closes after an upload, would receive it.
+    /// The watch adds an uploaded track to its library only while the link stays open after the
+    /// `25/09` reply; closing ~50 ms later lost the track (`docs/devices/honor-magicwatch-2.md`).
+    /// **Gated**: the upload keeps the link open for 10 s after that reply, as the reference
+    /// client, which never closes after an upload, does.
     keep_link_after_music_metadata => "docs/devices/honor-magicwatch-2.md",
 }
 
