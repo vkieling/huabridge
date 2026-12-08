@@ -933,3 +933,19 @@ fn switching_modes_starts_a_new_selection_not_the_old_name() {
     assert_eq!(name, demo_device_name(SimModel::WatchFit4));
     assert_ne!(name, "HUAWEI WATCH FIT 4-EXAMPLE");
 }
+
+#[test]
+fn only_the_fit_family_gets_the_short_live_area_pause() {
+    // The Honor MagicWatch 2 refused every new link 0.5 s after the previous one closed.
+    let registry = huabridge_devices::registry::Registry::global();
+    for (name, expected) in [
+        ("HUAWEI WATCH FIT 4-XXX", LIVE_AREA_PAUSE),
+        (
+            "HONOR MagicWatch 2-XXX",
+            huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS,
+        ),
+    ] {
+        let profile = registry.lookup(name).expect("registry row");
+        assert_eq!(live_area_pause(profile), expected, "{name}");
+    }
+}

@@ -37,7 +37,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::opener::WatchOpener;
 use crate::persist::{import_legacy_documents, persist_area, persist_report_skipping, record_area};
 use crate::queries;
-use crate::state::{AppState, LIVE_AREA_PAUSE};
+use crate::state::AppState;
 use crate::time;
 
 /// Receives the run's UI-facing updates.
@@ -217,7 +217,7 @@ pub async fn start_sync(
             .with_workout_completeness(true)
     } else {
         FetchOptions::new(window)
-            .with_pause(LIVE_AREA_PAUSE)
+            .with_pause(crate::state::live_area_pause(&setup.profile))
             .with_capture_capabilities(true)
             .with_stop_when_unreachable(true)
             .with_ecg_file(false)

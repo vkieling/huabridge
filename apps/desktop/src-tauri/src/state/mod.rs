@@ -44,8 +44,22 @@ pub const DEMO_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO;
 pub const DEMO_MODEL_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO_MODEL;
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
-/// Pause between live area connections; the simulator does not need one.
+/// Pause between live area connections for the HarmonyOS Fit family; the simulator needs none.
 pub const LIVE_AREA_PAUSE: Duration = Duration::from_millis(500);
+
+/// Pause between live area connections for `profile`.
+///
+/// The Fit family reconnects after [`LIVE_AREA_PAUSE`]. Every other model gets the session's
+/// [`huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS`]: the Honor MagicWatch 2 refused every
+/// new link 0.5 s after the previous one closed, and accepted each one after 1.5 s.
+#[must_use]
+pub fn live_area_pause(profile: &huabridge_devices::DeviceProfile) -> Duration {
+    if profile.family == huabridge_devices::ModelFamily::HarmonyFit {
+        LIVE_AREA_PAUSE
+    } else {
+        huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS
+    }
+}
 
 /// Interprets the value of [`DEMO_ENV`].
 ///
