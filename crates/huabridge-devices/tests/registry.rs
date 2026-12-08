@@ -222,7 +222,7 @@ fn unknown_names_resolve_to_an_unknown_device() -> Result<(), String> {
 }
 
 #[test]
-fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
+fn the_verified_rows_are_the_fit_family_and_the_magicwatch2() -> Result<(), String> {
     let registry = Registry::new();
     let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
     assert_eq!(fit4.profile.id, "watch-fit-4");
@@ -250,56 +250,77 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
         "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java"
     );
 
+    let magicwatch2 = entry(&registry, "HONOR MAGICWATCH 2-1A2B")?;
+    assert_eq!(magicwatch2.profile.id, "honor-magic-watch-2");
+    assert_eq!(magicwatch2.profile.family, ModelFamily::Other);
+    assert_eq!(magicwatch2.profile.transport, TransportKind::Classic);
+    assert_eq!(magicwatch2.profile.auth_hint, AuthHint::Legacy);
+    assert_eq!(
+        magicwatch2.profile.quirks,
+        Quirks::HONOR_MAGICWATCH_2,
+        "the live observations are the row's own quirk set"
+    );
+    assert_eq!(magicwatch2.profile.quirks_source, QuirksSource::Observed);
+    assert_eq!(magicwatch2.profile.support, Support::Verified);
+    assert!(magicwatch2.profile.verified());
+    assert!(
+        magicwatch2
+            .profile
+            .quirks
+            .link_parameters_without_support_type
+    );
+    assert!(magicwatch2.profile.quirks.no_account_service);
+    assert!(magicwatch2.profile.quirks.set_time_once_at_pair);
+    assert!(
+        magicwatch2
+            .profile
+            .quirks
+            .long_pause_between_area_connections
+    );
+    assert_eq!(magicwatch2.sdp, SdpService::Huawei);
+
+    let verified: HashSet<&str> = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.profile.support == Support::Verified)
+        .map(|entry| entry.profile.id.as_str())
+        .collect();
+    assert_eq!(
+        verified,
+        HashSet::from([
+            "watch-fit-4",
+            "huawei-watch-fit-3",
+            "huawei-watch-fit-4-pro",
+            "huawei-watch-fit-5",
+            "huawei-watch-fit-5-pro",
+            "honor-magic-watch-2",
+        ])
+    );
+
     for other in registry.entries() {
-        if other.profile.id == fit4.profile.id {
+        if other.profile.support == Support::Verified {
             continue;
         }
-        assert!(
-            other.profile.support != Support::Verified,
-            "{} claims to be verified",
+        assert_eq!(
+            other.profile.support,
+            Support::Unverified,
+            "{} must stay unverified",
             other.profile.id
         );
-        if other.profile.family == ModelFamily::HarmonyFit {
-            assert_eq!(
-                other.profile.support,
-                Support::Experimental,
-                "{} is not experimental",
-                other.profile.id
-            );
-            assert_eq!(
-                other.profile.quirks_source,
-                QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
-                "{} must record where its quirks came from",
-                other.profile.id
-            );
-            assert_eq!(
-                other.profile.quirks,
-                Quirks::WATCH_FIT_4,
-                "{} must inherit the Fit 4 quirks",
-                other.profile.id
-            );
-        } else {
-            assert_eq!(
-                other.profile.support,
-                Support::Unverified,
-                "{} must stay unverified",
-                other.profile.id
-            );
-            assert_eq!(
-                other.profile.quirks,
-                Quirks::NONE,
-                "{} claims undocumented quirks",
-                other.profile.id
-            );
-            assert_eq!(other.profile.family, ModelFamily::Other);
-        }
+        assert_eq!(
+            other.profile.quirks,
+            Quirks::NONE,
+            "{} claims undocumented quirks",
+            other.profile.id
+        );
+        assert_eq!(other.profile.family, ModelFamily::Other);
+        assert_eq!(other.profile.quirks_source, QuirksSource::Observed);
     }
     Ok(())
 }
 
 #[test]
-fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_values()
--> Result<(), String> {
+fn every_fit_row_inherits_the_fit4_behaviour_without_its_measured_values() -> Result<(), String> {
     let registry = Registry::new();
     for (name, id) in [
         ("HUAWEI WATCH FIT 3-1A2B", "huawei-watch-fit-3"),
@@ -310,8 +331,9 @@ fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_value
         let model = entry(&registry, name)?;
         assert_eq!(model.profile.id, id, "{name}");
         assert_eq!(model.profile.family, ModelFamily::HarmonyFit, "{name}");
-        assert_eq!(model.profile.support, Support::Experimental, "{name}");
-        assert!(!model.profile.verified(), "{name}");
+        // Verified by the owner's decision, without a hardware run of its own.
+        assert_eq!(model.profile.support, Support::Verified, "{name}");
+        assert!(model.profile.verified(), "{name}");
         assert!(model.profile.support.can_write(), "{name}");
         assert_eq!(
             model.profile.quirks_source,
@@ -493,6 +515,14 @@ fn auth_hints_only_claim_what_a_source_states() {
             .map(|profile| profile.auth_hint),
         Some(AuthHint::HiChainClassic)
     );
+    // The MagicWatch 2's reply omits the support type and the legacy digest answered
+    // (docs/devices/honor-magicwatch-2.md).
+    assert_eq!(
+        registry
+            .lookup("HONOR MAGICWATCH 2-1A2B")
+            .map(|profile| profile.auth_hint),
+        Some(AuthHint::Legacy)
+    );
     // Honor PAKE models: `AuthHint` has no PAKE variant, so the table must not claim classic
     // HiChain for them.
     for name in [
@@ -506,13 +536,14 @@ fn auth_hints_only_claim_what_a_source_states() {
             "{name}"
         );
     }
-    // Everything else negotiates its mode from LinkParams' device support type at runtime.
+    // Everything else negotiates its mode from LinkParams' device support type at runtime. The Fit
+    // 4's HiChain and the MagicWatch 2's legacy path are the two stated hints.
     let unknown_auth = registry
         .entries()
         .iter()
         .filter(|entry| entry.profile.auth_hint == AuthHint::Unknown)
         .count();
-    assert_eq!(unknown_auth, registry.entries().len() - 1);
+    assert_eq!(unknown_auth, registry.entries().len() - 2);
 }
 
 #[test]
@@ -531,27 +562,17 @@ fn global_table_and_free_functions_agree() -> Result<(), String> {
     Ok(())
 }
 
-/// An experimental row may only borrow behaviour from a row real hardware has confirmed, so the
-/// page and the code never present an unverified profile as the source of a shipped one.
+/// A row may only borrow behaviour from a row real hardware has confirmed, so the page and the
+/// code never present an unverified profile as the source of a shipped one.
 #[test]
-fn experimental_rows_inherit_from_a_verified_row() -> Result<(), String> {
+fn inherited_quirks_come_from_a_verified_row() -> Result<(), String> {
     let registry = Registry::new();
-    let mut experimental = 0;
+    let mut inherited = 0;
     for entry in registry.entries() {
-        if entry.profile.support != Support::Experimental {
+        let Some(source_id) = entry.profile.quirks_source.inherited_from() else {
             continue;
-        }
-        experimental += 1;
-        let source_id = entry
-            .profile
-            .quirks_source
-            .inherited_from()
-            .ok_or_else(|| {
-                format!(
-                    "{} is experimental but its quirks are {:?}, not inherited",
-                    entry.profile.id, entry.profile.quirks_source
-                )
-            })?;
+        };
+        inherited += 1;
         let source = registry
             .entries()
             .iter()
@@ -567,10 +588,16 @@ fn experimental_rows_inherit_from_a_verified_row() -> Result<(), String> {
             "{} inherits its quirks from {source_id}, which is not verified",
             entry.profile.id
         );
+        assert!(
+            entry.profile.support.verified(),
+            "{} borrows quirks but is not a verified row",
+            entry.profile.id
+        );
     }
-    assert!(
-        experimental > 0,
-        "no experimental row exercises the inherited-quirks rule"
+    // The four non-Fit-4 HarmonyOS Watch Fit rows still exercise the rule.
+    assert_eq!(
+        inherited, 4,
+        "the Fit rows must keep recording where their quirks came from"
     );
     Ok(())
 }

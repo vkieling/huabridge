@@ -775,13 +775,17 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
+async fn the_magicwatch2_demo_reads_plaintext_with_its_own_service_map() {
     let workspace = DemoWorkspace::open(huabridge_sim::SimModel::MagicWatch2)
         .expect("MagicWatch 2 demo workspace");
     assert_eq!(workspace.model(), huabridge_sim::SimModel::MagicWatch2);
     let setup = SessionSetup::demo(&workspace).expect("demo setup");
     assert_eq!(setup.profile.id, "honor-magic-watch-2");
-    assert!(!setup.profile.verified());
+    assert!(setup.profile.verified());
+    assert_eq!(
+        setup.profile.quirks,
+        huabridge_devices::Quirks::HONOR_MAGICWATCH_2
+    );
     assert!(!setup.profile.transactions_encrypted);
 
     let mut opener = WatchOpener::new(setup);
@@ -813,14 +817,20 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
         report.area(Area::Activity),
         Some(AreaOutcome::Ok(_))
     ));
-    assert!(matches!(
-        report.area(Area::Music),
-        Some(AreaOutcome::Skipped(reason)) if reason.contains("0x25")
-    ));
+    // The live service map advertises music (`0x25/02`,`04`), so the area reads its empty library
+    // instead of being gated off like the Fit-4-only file services.
+    match report.area(Area::Music) {
+        Some(AreaOutcome::Ok(music)) => assert_eq!(
+            music["tracks"].as_array().map(Vec::len),
+            Some(0),
+            "the simulator's MagicWatch 2 library starts empty: {music}"
+        ),
+        other => panic!("the MagicWatch 2 advertises music; got {other:?}"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
+async fn the_verified_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
     for (model, id) in [
         (huabridge_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
         (
@@ -837,10 +847,11 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
         assert_eq!(workspace.model(), model);
         let setup = SessionSetup::demo(&workspace).expect("demo setup");
         assert_eq!(setup.profile.id, id, "{model:?}");
-        assert!(!setup.profile.verified(), "{model:?} is experimental");
+        // Verified by the owner's decision, with the Fit 4's quirks still marked as inherited.
+        assert!(setup.profile.verified(), "{model:?}");
         assert_eq!(
             setup.profile.support,
-            huabridge_devices::Support::Experimental,
+            huabridge_devices::Support::Verified,
             "{model:?}"
         );
         assert_eq!(

@@ -7,8 +7,8 @@
 
 //! End-to-end session tests against the virtual Honor MagicWatch 2.
 //!
-//! The profile is the registry row, not a Fit 4 profile: `Quirks::NONE`, `verified: false` and
-//! `transactions_encrypted: false`. The simulator plays the live watch's link reply (tags 01–05
+//! The profile is the registry row, not a Fit 4 profile: `Quirks::HONOR_MAGICWATCH_2`,
+//! `verified: true` and `transactions_encrypted: false`. The simulator plays the live watch's link reply (tags 01–05
 //! only), so the client defaults the support type to 0 and authenticates with the legacy `01/13`
 //! digest; the only difference from the Fit 4 that matters to the session is that path and the
 //! missing transaction envelope — the plaintext path a profile with `transactions_encrypted:
@@ -222,8 +222,8 @@ async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
     let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
     let profile = magicwatch2_profile();
     assert_eq!(profile.id, "honor-magic-watch-2");
-    assert_eq!(profile.quirks, Quirks::NONE);
-    assert!(!profile.verified());
+    assert_eq!(profile.quirks, Quirks::HONOR_MAGICWATCH_2);
+    assert!(profile.verified());
     assert!(!profile.transactions_encrypted);
 
     let mut session = connect_with(
@@ -265,7 +265,7 @@ async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
     assert_eq!(watch.account_pushes_sent(), 0);
     assert!(watch.violations().is_empty());
     assert!(!watch.sealed_on_plaintext_model());
-    assert_eq!(session.capabilities().quirks, Quirks::NONE);
+    assert_eq!(session.capabilities().quirks, Quirks::HONOR_MAGICWATCH_2);
     session.close().await;
 }
 
@@ -455,7 +455,8 @@ async fn every_supported_area_reads_and_the_unsupported_ones_skip() {
 #[tokio::test]
 async fn the_virtual_magicwatch2_has_no_fit4_quirks_in_its_profile() {
     let profile = magicwatch2_profile();
-    assert_eq!(profile.quirks.enabled_count(), 0);
+    // Its own four observations, none of the Fit 4's eleven.
+    assert_eq!(profile.quirks, Quirks::HONOR_MAGICWATCH_2);
     assert!(!profile.transactions_encrypted);
 
     let mut opener = MagicWatch2Opener::new();

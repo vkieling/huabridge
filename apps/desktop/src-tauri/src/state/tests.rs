@@ -741,15 +741,18 @@ fn every_positive_fit4_identity_resolves_the_verified_profile() {
 }
 
 #[test]
-fn a_known_non_fit4_model_keeps_its_own_unverified_row() {
+fn a_known_non_fit4_model_keeps_its_own_verified_row() {
     let state = AppState::demo().expect("demo state");
     store_model(&state, "FF:FF:FF:00:00:20", "Honor MagicWatch 2");
 
     let profile = state.profile_for("FF:FF:FF:00:00:20", "");
     assert_eq!(profile.id, "honor-magic-watch-2");
     assert_eq!(profile.display_name, "Honor MagicWatch 2");
-    assert!(!profile.verified());
-    assert_eq!(profile.quirks, huabridge_devices::Quirks::NONE);
+    assert!(profile.verified());
+    assert_eq!(
+        profile.quirks,
+        huabridge_devices::Quirks::HONOR_MAGICWATCH_2
+    );
 
     // The advertised name still wins over a stale stored label.
     state.remember_discovered_name("FF:FF:FF:00:00:20", "HONOR MagicWatch 2-C0FF");
@@ -830,22 +833,17 @@ fn a_live_write_needs_a_verified_platform_and_demo_never_does() {
 }
 
 #[test]
-fn an_experimental_model_writes_only_after_the_warning_confirmation() {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let state = AppState::for_test(directory.path());
-    state.select_device("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
+fn the_fit_family_demo_watch_writes_without_a_warning_confirmation() {
+    let state = AppState::demo().expect("demo state");
+    state
+        .set_demo(true, SimModel::WatchFit3)
+        .expect("switch demo model");
 
+    assert_eq!(state.demo_model(), "Watch Fit 3 SIM");
     let profile = state.profile_for("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
     assert_eq!(profile.id, "huawei-watch-fit-3");
-    assert_eq!(profile.support, Support::Experimental);
-
-    match state.require_write_support(false) {
-        Err(CommandError::ExperimentalModelConfirmationRequired(model)) => {
-            assert_eq!(model, "Huawei Watch Fit 3");
-        }
-        other => panic!("expected the experimental confirmation gate, got {other:?}"),
-    }
-    assert!(state.require_write_support(true).is_ok());
+    assert_eq!(profile.support, Support::Verified);
+    assert!(state.require_write_support(false).is_ok());
 }
 
 #[test]
@@ -855,7 +853,7 @@ fn the_demo_watch_stays_a_verified_fit4() {
 }
 
 #[test]
-fn a_magicwatch2_demo_watch_is_unverified_and_refuses_writes() {
+fn a_magicwatch2_demo_watch_is_verified_and_writes() {
     let state = AppState::demo().expect("demo state");
     state
         .set_demo(true, SimModel::MagicWatch2)
@@ -868,10 +866,10 @@ fn a_magicwatch2_demo_watch_is_unverified_and_refuses_writes() {
         .model
         .expect("the connection snapshot names the model");
     assert_eq!(model.id, "honor-magic-watch-2");
-    assert!(!model.verified);
-    assert_eq!(model.support, Some(DeviceSupport::Unverified));
+    assert!(model.verified);
+    assert_eq!(model.support, Some(DeviceSupport::Verified));
     assert!(!model.transactions_encrypted);
-    assert!(state.require_write_support(false).is_err());
+    assert!(state.require_write_support(false).is_ok());
 }
 
 #[test]
@@ -935,13 +933,20 @@ fn switching_modes_starts_a_new_selection_not_the_old_name() {
 }
 
 #[test]
-fn only_the_fit_family_gets_the_short_live_area_pause() {
-    // The Honor MagicWatch 2 refused every new link 0.5 s after the previous one closed.
+fn only_a_verified_row_without_the_slow_reconnect_gets_the_short_live_area_pause() {
+    // The Honor MagicWatch 2 refused every new link 0.5 s after the previous one closed
+    // (`docs/devices/honor-magicwatch-2.md`); an unverified row keeps the conservative default
+    // because nothing measured its reconnect.
     let registry = huabridge_devices::registry::Registry::global();
     for (name, expected) in [
         ("HUAWEI WATCH FIT 4-XXX", LIVE_AREA_PAUSE),
+        ("HUAWEI WATCH FIT 3-XXX", LIVE_AREA_PAUSE),
         (
             "HONOR MagicWatch 2-XXX",
+            huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS,
+        ),
+        (
+            "HUAWEI WATCH GT 5-XXX",
             huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS,
         ),
     ] {

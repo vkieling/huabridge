@@ -423,7 +423,7 @@ fn diagnose_evidence_writes_a_privacy_safe_bundle_and_optional_private_raw_files
 }
 
 #[test]
-fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_row() {
+fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_verified_row() {
     let home = TempHome::new("diagnose-report-magicwatch2");
     home.seed_magicwatch2_credential();
     let output = command(&home)
@@ -441,10 +441,12 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
     assert!(output.status.success(), "{output:?}");
     let value = stdout_json(&output);
     assert_eq!(value["model"]["id"], "honor-magic-watch-2");
-    assert_eq!(value["model"]["verified"], false);
-    assert_eq!(value["model"]["support"], "unverified");
+    assert_eq!(value["model"]["verified"], true);
+    assert_eq!(value["model"]["support"], "verified");
     assert_eq!(value["model"]["family"], "other");
-    assert_eq!(value["model"]["quirkCount"], 0);
+    assert_eq!(value["model"]["quirksSource"], "observed");
+    // The four flags from docs/devices/honor-magicwatch-2.md, none of the Fit 4's.
+    assert_eq!(value["model"]["quirkCount"], 4);
     assert_eq!(value["model"]["transport"], "classic");
     assert_eq!(value["model"]["expectedSdp"], "huawei");
     assert_eq!(value["session"]["status"], "ok");
@@ -460,10 +462,18 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
     let services = value["session"]["capabilities"]["supportedServices"]
         .as_array()
         .expect("services");
-    for unsupported in ["0x0f", "0x25", "0x27"] {
+    // The live service map: music and watchfaces answer, while the Fit 4's `14`, `1b`, `30`,
+    // `34` and `35` are absent (the P2P gate and the file services follow from that).
+    for unsupported in ["0x14", "0x1b", "0x30", "0x34", "0x35"] {
         assert!(
             !services.iter().any(|service| service == unsupported),
             "{unsupported} must not be advertised: {services:?}"
+        );
+    }
+    for supported in ["0x25", "0x27"] {
+        assert!(
+            services.iter().any(|service| service == supported),
+            "{supported} is part of the live map: {services:?}"
         );
     }
     assert_eq!(
@@ -471,7 +481,7 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
         "MagicWatch 2 SIM"
     );
 
-    // The same model reads an area and refuses a write as unverified.
+    // The same model reads an area, and the tier gate no longer refuses a write.
     let fetch = command(&home)
         .args([
             "fetch",
@@ -504,11 +514,12 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
         ])
         .output()
         .expect("watchface activate");
-    assert_eq!(write.status.code(), Some(1));
     let text = String::from_utf8_lossy(&write.stderr);
+    // The tier gate lets a verified row through; only the watch's own capability answer may
+    // still stop the operation (the MagicWatch 2 advertises no watchface management).
     assert!(
-        text.to_lowercase().contains("verified"),
-        "expected the unverified gate, got: {text}"
+        !text.contains("isn't verified yet"),
+        "the verified row must pass the tier gate: {text}"
     );
 }
 
@@ -549,7 +560,7 @@ fn diagnose_draft_prints_a_registry_row_and_the_results_template() {
         template.contains("### Model verification: Honor MagicWatch 2"),
         "{template}"
     );
-    assert!(template.contains("support=unverified"), "{template}");
+    assert!(template.contains("support=verified"), "{template}");
     assert!(
         template.contains("transport=classic, SDP=huawei"),
         "{template}"
@@ -622,15 +633,16 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
         assert!(output.status.success(), "{model}: {output:?}");
         let value = stdout_json(&output);
         assert_eq!(value["model"]["id"], expected_id, "{model}");
-        assert_eq!(value["model"]["verified"], false, "{model}");
-        assert_eq!(value["model"]["support"], "experimental", "{model}");
+        // Verified by the owner's decision; the quirk source still records the borrowing.
+        assert_eq!(value["model"]["verified"], true, "{model}");
+        assert_eq!(value["model"]["support"], "verified", "{model}");
         assert_eq!(value["model"]["family"], "harmonyFit", "{model}");
         assert_eq!(value["model"]["quirksSource"], "inherited", "{model}");
         assert_eq!(
             value["model"]["quirksInheritedFrom"], "watch-fit-4",
             "{model}"
         );
-        // The experimental rows carry the inherited Fit 4 set; device reads are sealed because
+        // The verified Fit rows carry the inherited Fit 4 set; device reads are sealed because
         // `transactions_encrypted` is true, which is also what makes the simulator (like the real
         // watch) answer them instead of returning 0x000186AA.
         assert_eq!(value["model"]["quirkCount"], 11, "{model}");
@@ -655,7 +667,7 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
         );
     }
 
-    // Every experimental row keeps `transactions_encrypted: true`, so a plain `fetch device`
+    // Every Fit row keeps `transactions_encrypted: true`, so a plain `fetch device`
     // (01/07 and 01/08) is sealed and must succeed against each simulator variant that refuses
     // plaintext reads.
     for (model, product_model) in [

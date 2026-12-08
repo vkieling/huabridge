@@ -145,22 +145,24 @@ mod tests {
         assert!(require_write_support(verified, false).is_ok());
         assert!(require_write_support(verified, true).is_ok());
 
-        let experimental = registry
-            .lookup("HUAWEI WATCH FIT 3-1A2B")
-            .expect("experimental Fit 3");
-        let error = require_write_support(experimental, false).expect_err("needs the flag");
+        // No registry row is `Experimental` today; a future one must still write only after its
+        // acknowledgement, so the gate is exercised with a profile that carries the tier.
+        let mut experimental = verified.clone();
+        experimental.display_name = "Experimental watch".to_owned();
+        experimental.support = Support::Experimental;
+        let error = require_write_support(&experimental, false).expect_err("needs the flag");
         let text = error.to_string();
         assert!(
-            text.contains("Experimental support: Huawei Watch Fit 3"),
+            text.contains("Experimental support: Experimental watch"),
             "{text}"
         );
         assert!(text.contains("hasn't been tested with this app"), "{text}");
         assert!(text.contains("--experimental-ok"), "{text}");
-        assert!(require_write_support(experimental, true).is_ok());
+        assert!(require_write_support(&experimental, true).is_ok());
 
         let unverified = registry
-            .lookup("HONOR MAGICWATCH 2-1A2B")
-            .expect("unverified MagicWatch 2");
+            .lookup("HUAWEI WATCH GT 5-1A2B")
+            .expect("unverified Watch GT 5");
         for flag in [false, true] {
             let error = require_write_support(unverified, flag).expect_err("blocked");
             assert!(

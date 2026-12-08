@@ -26,8 +26,9 @@ scripts/cargo run -q -p huabridge-cli -- --sim default --sim-model magicwatch2 d
    and source file. Keep `AuthHint::Unknown` unless a source states the mode, and add the id to
    `PLAINTEXT_TRANSACTION_MODELS` only when the report observed plaintext transactions.
 2. Add it to `Registry::new()` in `crates/huabridge-devices/src/registry.rs`. A new row is
-   `Support::Unverified`; `experimental` needs a verified parent through
-   `QuirksSource::InheritedFrom` (a test enforces this).
+   `Support::Unverified`; a row that borrows another model's quirks records it through
+   `QuirksSource::InheritedFrom`, and that source must be a verified row (a test enforces this).
+   `Support::Experimental` needs the owner's sign-off; no registry row uses it today.
 3. Regenerate the table in [`README.md`](README.md):
    `scripts/cargo run -q -p huabridge-devices --example registry-docs`.
 4. A protocol deviation becomes a quirk: one entry in the `quirks!` list in
