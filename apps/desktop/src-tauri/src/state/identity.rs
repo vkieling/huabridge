@@ -174,8 +174,8 @@ impl AppState {
         let last_sync = self.cached_last_sync(address);
         let name = identity.text;
         // Demo resolves exactly like a live watch: the Fit 4 keeps its verified profile and every
-        // other simulator model (the MagicWatch 2) gets its own unverified registry row, so the
-        // shell can name the model and explain disabled writes.
+        // other simulator model (the MagicWatch 2) gets its own verified registry row, so the
+        // shell can name the model and apply the same tier rules.
         let profile = if demo {
             demo_profile(self.lock().demo_model)
         } else {

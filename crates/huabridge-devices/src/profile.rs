@@ -135,7 +135,9 @@ pub enum QuirksSource {
     Observed,
     /// The quirks belong to another verified model and are assumed to apply here.
     ///
-    /// Experimental HarmonyOS Watch Fit models inherit `Quirks::WATCH_FIT_4` this way.
+    /// The non-Fit-4 HarmonyOS Watch Fit rows (Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro) inherit
+    /// `Quirks::WATCH_FIT_4` this way; they are verified by the owner's decision without their own
+    /// traces (`docs/devices/verification.md` §8).
     InheritedFrom(String),
 }
 
@@ -286,6 +288,34 @@ impl DeviceProfile {
                 width: 408,
                 height: 480,
             }),
+        }
+    }
+
+    /// The verified Honor MagicWatch 2 profile.
+    ///
+    /// Source: the live observations in `docs/devices/honor-magicwatch-2.md` and the reference
+    /// client's `HonorMagicWatch2Coordinator`. The model is a Huawei-Classic watch despite the
+    /// Honor name: the Huawei SDP record, the legacy `01/13` digest, no account service, plaintext
+    /// transactions and its own `Quirks::HONOR_MAGICWATCH_2`.
+    pub fn honor_magicwatch_2() -> DeviceProfile {
+        DeviceProfile {
+            id: "honor-magic-watch-2".to_owned(),
+            display_name: "Honor MagicWatch 2".to_owned(),
+            name_patterns: vec!["honor magicwatch 2-".to_owned()],
+            family: ModelFamily::Other,
+            transport: TransportKind::Classic,
+            // The `01/01` reply omits the support type; the client defaults it to legacy.
+            auth_hint: AuthHint::Legacy,
+            quirks: Quirks::HONOR_MAGICWATCH_2,
+            quirks_source: QuirksSource::Observed,
+            support: Support::Verified,
+            // `HonorMagicWatch2Coordinator.isTransactionCrypted()` returns false.
+            transactions_encrypted: false,
+            // No live upload measured on this model, and no connection limit was observed on the
+            // live reads.
+            upload_rate_hint: None,
+            connection_time_limit: None,
+            watchface_screen: None,
         }
     }
 

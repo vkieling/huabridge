@@ -50,8 +50,8 @@ pub fn demo_firmware(model: SimModel) -> &'static str {
 /// The protocol profile the demo session uses for `model`.
 ///
 /// The Fit 4 keeps its verified profile. Every other simulator model resolves through the same
-/// registry lookup a live watch uses, so the demo shows each Fit family variant's own
-/// experimental row (inherited `Quirks::WATCH_FIT_4`) and the MagicWatch 2's `Quirks::NONE`,
+/// registry lookup a live watch uses, so the demo shows each Fit family variant's own verified row
+/// (inherited `Quirks::WATCH_FIT_4`) and the MagicWatch 2's `Quirks::HONOR_MAGICWATCH_2`,
 /// plaintext-transaction row. The writes gate therefore applies exactly as it does live.
 #[must_use]
 pub fn demo_profile(model: SimModel) -> DeviceProfile {
@@ -161,7 +161,7 @@ impl Drop for DemoWorkspace {
 
 /// Writes the verified credential the `default` scenario expects.
 fn seed_credential(store: &FileCredentialStore, model: SimModel) -> CommandResult<()> {
-    // The Fit 4 and the experimental Fit family negotiate support type 4/auth mode 4; the
+    // The Fit 4 and the rest of the Fit family negotiate support type 4/auth mode 4; the
     // MagicWatch 2 answers the observed link reply with no support type, which selects the legacy
     // `01/13` digest (`docs/sim.md`). Each path proves its own credential, and the legacy one is
     // the 16-byte session key mode 0 uses.

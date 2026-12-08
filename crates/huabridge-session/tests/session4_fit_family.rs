@@ -5,7 +5,7 @@
     reason = "test code asserts with unwrap/expect/panic"
 )]
 
-//! End-to-end session tests against the experimental Fit family simulator variants.
+//! End-to-end session tests against the verified Fit family simulator variants.
 //!
 //! The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro profiles only change the advertised name prefix; the
 //! transaction envelope, authentication path and capability set are the Fit 4's.
@@ -40,7 +40,7 @@ use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 
 const ACCOUNT: &str = "12345678901234567890";
 
-/// The four experimental variants, in table order.
+/// The four non-Fit-4 variants, in table order.
 const FAMILY: [SimModel; 4] = [
     SimModel::WatchFit3,
     SimModel::WatchFit4Pro,
@@ -113,7 +113,7 @@ fn registry_profile(model: SimModel) -> DeviceProfile {
 
 /// The profile the session reads with: exactly the registry row.
 ///
-/// The experimental rows carry the inherited `Quirks::WATCH_FIT_4` set themselves, so this test
+/// The rows carry the inherited `Quirks::WATCH_FIT_4` set themselves, so this test
 /// fails if the registry stops providing the encrypted device reads the simulator requires. No
 /// override here: the read path must work from the profile a front end receives.
 fn protocol_profile(model: SimModel) -> DeviceProfile {
@@ -243,9 +243,10 @@ fn every_fit_family_variant_resolves_its_registry_identity() {
             }
             other => panic!("{other:?} is not a Fit family variant"),
         }
+        // Verified by the owner's decision; the quirk source below still records the borrowing.
         assert_eq!(
             profile.support,
-            huabridge_devices::Support::Experimental,
+            huabridge_devices::Support::Verified,
             "{model:?}"
         );
         assert_eq!(

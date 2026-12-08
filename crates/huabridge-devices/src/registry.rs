@@ -19,15 +19,22 @@
 //!
 //! # Support tiers
 //!
-//! The Watch Fit 4 is the only [`Support::Verified`] row: it is the only model with real-watch
-//! traces (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`,
-//! `docs/data/music-upload.md`). The rest of the HarmonyOS Watch Fit line — Fit 3, Fit 4 Pro,
-//! Fit 5 and Fit 5 Pro — is [`Support::Experimental`]: those models ship as experimental, and
-//! each differs from the Fit 4 only in presentation (the experimental marker, the name pattern,
-//! the name resource, emoji support and the device kind). Those
-//! rows therefore inherit `Quirks::WATCH_FIT_4` with a [`QuirksSource::InheritedFrom`] record
-//! rather than claiming their own observations. Every remaining row is [`Support::Unverified`]
-//! with `Quirks::NONE` until a trace says otherwise.
+//! Six rows are [`Support::Verified`]:
+//!
+//! - the Watch Fit 4, the only model with real-watch traces of every area
+//!   (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`,
+//!   `docs/data/music-upload.md`);
+//! - the Honor MagicWatch 2, verified from live reads, pairing and a stored-credential reconnect
+//!   (`docs/devices/honor-magicwatch-2.md`), with its own observed quirk set;
+//! - the rest of the HarmonyOS Watch Fit line — Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro — verified by
+//!   the owner's decision without their own traces
+//!   (`docs/devices/verification.md` §8). Those models ship as experimental and each differs from
+//!   the Fit 4 only in presentation (the experimental marker, the name pattern, the name resource,
+//!   emoji support and the device kind), so they keep `Quirks::WATCH_FIT_4` with a
+//!   [`QuirksSource::InheritedFrom`] record rather than claiming their own observations.
+//!
+//! Every remaining row is [`Support::Unverified`] with `Quirks::NONE` until a trace says
+//! otherwise.
 
 use std::sync::OnceLock;
 
@@ -237,25 +244,25 @@ impl Registry {
                     AuthHint::Unknown,
                     "devices/huawei/huaweiwatchfit2/HuaweiWatchFit2Coordinator.java",
                 ),
-                experimental_fit(
+                verified_fit(
                     "huawei-watch-fit-4-pro",
                     "Huawei Watch Fit 4 Pro",
                     "huawei watch fit 4 pro-",
                     "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java",
                 ),
-                experimental_fit(
+                verified_fit(
                     "huawei-watch-fit-3",
                     "Huawei Watch Fit 3",
                     "huawei watch fit 3-",
                     "devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java",
                 ),
-                experimental_fit(
+                verified_fit(
                     "huawei-watch-fit-5",
                     "Huawei Watch Fit 5",
                     "huawei watch fit 5-",
                     "devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java",
                 ),
-                experimental_fit(
+                verified_fit(
                     "huawei-watch-fit-5-pro",
                     "Huawei Watch Fit 5 Pro",
                     "huawei watch fit 5 pro-",
@@ -489,14 +496,7 @@ impl Registry {
                     AuthHint::Unknown,
                     "devices/huawei/honormagicwatch/HonorMagicWatchCoordinator.java",
                 ),
-                model(
-                    "honor-magic-watch-2",
-                    "Honor MagicWatch 2",
-                    &["honor magicwatch 2-"],
-                    CoordinatorFamily::HuaweiBr,
-                    AuthHint::Unknown,
-                    "devices/huawei/honormagicwatch2/HonorMagicWatch2Coordinator.java",
-                ),
+                honor_magicwatch_2(),
                 model(
                     "honor-watch-4",
                     "Honor Watch 4 (Pro)",
@@ -699,7 +699,7 @@ fn model(
     }
 }
 
-/// One experimental HarmonyOS Watch Fit row.
+/// One non-Fit-4 HarmonyOS Watch Fit row.
 ///
 /// Source: the model's `HuaweiWatchFit*Coordinator.java`. Each coordinator extends
 /// `HuaweiBRCoordinator` and overrides only `isExperimental()`, `getSupportedDeviceName()`,
@@ -707,6 +707,11 @@ fn model(
 /// `isTransactionCrypted()` override, no auth hook and no capability override. The Fit 4's
 /// coordinator (`HuaweiWatchFit4ProCoordinator`) serves both the Fit 4 and the Fit 4 Pro and is
 /// identical in those respects, so these rows borrow its observed behaviour.
+///
+/// The rows are [`Support::Verified`] by the owner's decision
+/// (`docs/devices/verification.md` §8), not from their own hardware traces: they still record
+/// `QuirksSource::InheritedFrom("watch-fit-4")` so no reader mistakes the Fit 4's observations for
+/// theirs.
 ///
 /// The screen (408×480, `HWHD13`) is the only published-spec fact recorded here:
 ///
@@ -716,7 +721,7 @@ fn model(
 /// - Fit 5 Pro: 1.92" LTPO AMOLED 480×408 (WATCH FIT 5 series launch specification).
 ///
 /// It is an expectation only; the live size still comes from `27/01`.
-fn experimental_fit(
+fn verified_fit(
     id: &str,
     display_name: &str,
     pattern: &str,
@@ -733,7 +738,7 @@ fn experimental_fit(
             auth_hint: AuthHint::Unknown,
             quirks: Quirks::WATCH_FIT_4,
             quirks_source: QuirksSource::InheritedFrom(watch_fit_4().profile.id),
-            support: Support::Experimental,
+            support: Support::Verified,
             // The base coordinator's `isTransactionCrypted()`; none of these overrides it.
             transactions_encrypted: true,
             // Never copy the Fit 4's measured rate or its (resolved) connection budget.
@@ -774,10 +779,10 @@ fn transactions_encrypted(id: &str) -> bool {
 /// report `Unknown` instead of wrongly claiming classic HiChain.
 const PAKE_AUTH_HINT: AuthHint = AuthHint::Unknown;
 
-/// The one verified model.
+/// The development watch: the first verified row.
 ///
 /// Source: `docs/fit4-connection-flow.md` (transport, SDP UUID, HiChain 3) and
-/// `docs/data/fit4-observed.md` (the quirk set). The Fit 4 Pro has its own experimental row.
+/// `docs/data/fit4-observed.md` (the quirk set). The Fit 4 Pro has its own row.
 ///
 /// The pattern keeps the required trailing dash, so it cannot claim the Fit, Fit 2, Fit 3 or
 /// Fit 5 names.
@@ -785,6 +790,20 @@ fn watch_fit_4() -> RegistryEntry {
     RegistryEntry {
         profile: DeviceProfile::watch_fit_4(),
         source: "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java",
+        sdp: SdpService::Huawei,
+    }
+}
+
+/// The verified Honor MagicWatch 2 row.
+///
+/// Source: `devices/huawei/honormagicwatch2/HonorMagicWatch2Coordinator.java` and the live
+/// observations in `docs/devices/honor-magicwatch-2.md`. The coordinator extends
+/// `HuaweiBRCoordinator`, so the row keeps the Huawei SDP record; it overrides
+/// `isTransactionCrypted()` to `false`.
+fn honor_magicwatch_2() -> RegistryEntry {
+    RegistryEntry {
+        profile: DeviceProfile::honor_magicwatch_2(),
+        source: "devices/huawei/honormagicwatch2/HonorMagicWatch2Coordinator.java",
         sdp: SdpService::Huawei,
     }
 }

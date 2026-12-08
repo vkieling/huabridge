@@ -140,9 +140,9 @@ impl Backend {
         let config = SimConfig::for_scenario(scenario).with_model(model);
         let device_name = config.device_name().to_owned();
         // The Fit 4 keeps its verified profile; every other model resolves through the same
-        // registry lookup a live watch would use. The experimental Fit family variants therefore
-        // get their own experimental rows with inherited `Quirks::WATCH_FIT_4`, and the
-        // MagicWatch 2 keeps its `Support::Unverified`, `Quirks::NONE` plaintext-transaction row.
+        // registry lookup a live watch would use. The Fit family variants therefore get their own
+        // verified rows with inherited `Quirks::WATCH_FIT_4`, and the MagicWatch 2 keeps its
+        // `Support::Verified`, `Quirks::HONOR_MAGICWATCH_2` plaintext-transaction row.
         let profile = match model {
             SimModel::WatchFit4 => DeviceProfile::watch_fit_4(),
             _ => Registry::global()

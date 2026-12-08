@@ -123,8 +123,8 @@ impl AppState {
                 inner.demo_model,
             )
         };
-        // Demo is a real simulator model, not a blanket pass: the MagicWatch 2 row is unverified,
-        // so its writes stay refused exactly as they would live.
+        // Demo is a real simulator model, not a blanket pass: the MagicWatch 2 row carries its own
+        // verified tier, so its writes follow the same gate they would live.
         let profile = if demo {
             demo_profile(demo_model)
         } else {

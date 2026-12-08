@@ -243,35 +243,37 @@ pub struct DeviceProfile {
     pub connection_time_limit: Option<Duration>,
     pub watchface_screen: Option<ScreenResolution>,
 }
-pub struct Quirks { /* 11 documented flags */ }
+pub struct Quirks { /* 15 documented flags */ }
 ```
 
 `DeviceProfile::verified()` is the compatibility helper for callers that only need the
 verified/not split; the full tier is `support`. `ModelFamily::HarmonyFit` groups the five
 HarmonyOS Watch Fit models (Fit 3, Fit 4, Fit 4 Pro, Fit 5, Fit 5 Pro). The reference client's four
-coordinators for that line differ only in presentation, so the four non-Fit-4 rows are
-`Support::Experimental` and record `QuirksSource::InheritedFrom("watch-fit-4")`; see
+coordinators for that line differ only in presentation, so the four non-Fit-4 rows record
+`QuirksSource::InheritedFrom("watch-fit-4")`; they are `Support::Verified` by the owner's decision
+(`docs/devices/verification.md` §8) without a hardware run of their own. The Honor MagicWatch 2 is
+the other verified row with its own evidence. See
 [`devices/README.md`](devices/README.md), "Support tiers and the HarmonyOS Watch Fit family".
 
 `Quirks` carries the six Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
-`docs/fit4-connection-flow.md` and one from `docs/data/music-upload.md`, each documented on the
-field. `Quirks::WATCH_FIT_4` is the verified combination; a registry row for an unverified model
-uses `Quirks::NONE` until a trace says otherwise. The experimental Fit rows are the deliberate
-exception: they carry `WATCH_FIT_4` with an `InheritedFrom` source, never `Observed`. That is a
-property of the registry profile, not a promise about how every front end resolves a name it
-cannot match (see [Selection at the front ends](#selection-at-the-front-ends)).
+`docs/fit4-connection-flow.md`, one from `docs/data/music-upload.md` and four MagicWatch 2 flags
+from `docs/devices/honor-magicwatch-2.md`, each documented on the field. `Quirks::WATCH_FIT_4` is
+the verified Fit 4 combination and `Quirks::HONOR_MAGICWATCH_2` the MagicWatch 2's own set; neither
+is `ALL_ON`. A registry row for an unverified model uses `Quirks::NONE` until a trace says
+otherwise. The four non-Fit-4 Fit rows carry `WATCH_FIT_4` with an `InheritedFrom` source, never
+`Observed`. That is a property of the registry profile, not a promise about how every front end
+resolves a name it cannot match (see [Selection at the front ends](#selection-at-the-front-ends)).
 
 ## Model quirks
 
-A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables every row below;
-`Quirks::NONE` (every unverified registry row and `Registry::resolve`'s unrecognised device)
-keeps the documented behaviour. The four experimental Watch Fit rows also enable every row, but
-their profile records `InheritedFrom("watch-fit-4")` so a reader can tell an assumption from an
-observation. Only the rows marked **gated** make the consumer read the flag. The
-others are either
-exactly what the reference client does or a tolerant superset that is harmless for every model, and the
-flag documents the observation that proved it. Keeping a strict-superset behaviour general avoids
-weakening an unverified model for no benefit.
+A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables the first eleven rows
+below and `Quirks::HONOR_MAGICWATCH_2` the last four; `Quirks::NONE` (every unverified registry row
+and `Registry::resolve`'s unrecognised device) keeps the documented behaviour. The four non-Fit-4
+Watch Fit rows also enable the Fit 4 set, but their profile records `InheritedFrom("watch-fit-4")`
+so a reader can tell an assumption from an observation. Only the rows marked **gated** make the
+consumer read the flag. The others are either exactly what the reference client does or a tolerant
+superset that is harmless for every model, and the flag documents the observation that proved it.
+Keeping a strict-superset behaviour general avoids weakening an unverified model for no benefit.
 
 | Flag | Effect | Where it is applied | the reference client default |
 |---|---|---|---|
@@ -286,6 +288,10 @@ weakening an unverified model for no benefit.
 | `p2p_ack_is_not_data` | A `cmd 3` code `0xCF` without data is `empty`, not an error | general: `huabridge_proto::codec::p2p::P2pReader` | Same acknowledgement semantics |
 | `pdr_reply_without_file_id` | Reserved: no workaround remains. A `2C/01` reply without tag `03` is `MissingFileId` | none: `huabridge_proto::codec::file_transfer::parse_init_response` still errors | Also requires tag `03`; the observation was not reproduced after 2026-11-22 |
 | `music_metadata_name_can_differ` | A `25/09` under the watch's stored name is answered for the one upload in flight | **gated**: `huabridge_session::music_upload::answer_metadata` | Strict match against the name announced in `28/02`; a mismatch is skipped |
+| `link_parameters_without_support_type` | An absent `07` defaults to `0x00`, selecting the legacy `01/13` digest | none: `huabridge_proto::codec::link` defaults the absent tag and the session's LinkParams selector follows it | Same default; `HonorMagicWatch2Coordinator` does not override the auth path |
+| `no_account_service` | The account step reports `notAdvertised` and the run continues | none: `huabridge_session::connect::flow::submit_account` reads the capability answer | Same: `SendExtendedAccountRequest` skips itself when the commands are absent |
+| `set_time_once_at_pair` | One `01/05` after authentication, only in `pair` on the legacy path | none: `huabridge_proto::policy` allows it for `Intent::Pair` | Same: the normal mode sets the clock once after authentication |
+| `long_pause_between_area_connections` | Live sync waits the session's 1.5 s default before the next area link instead of the Fit family's 0.5 s | **gated**: `AppState::live_area_pause` (`apps/desktop/src-tauri/src/state/mod.rs`) | No coordinator pause exists; the reference client does not reconnect per area |
 
 Plumbing rule: `huabridge-proto` does not depend on `huabridge-devices` (the graph has
 `huabridge-devices → huabridge-proto`), so proto helpers never read `Quirks`. The session passes a
@@ -372,16 +378,16 @@ end necessarily connects with when the name cannot be resolved.
   silently treated as a Fit 4. `--sim` resolves `--sim-model`: `watch-fit-4` (the default) uses
   `DeviceProfile::watch_fit_4()`; every other model (`fit3`, `fit4pro`, `fit5`, `fit5pro`,
   `magicwatch2`) looks its advertised name up in the registry, so the session runs that model's
-  own row (`magicwatch2`: `Quirks::NONE`, `transactions_encrypted: false`,
-  `Support::Unverified`; `fit3`/`fit4pro`/`fit5`/`fit5pro`: the experimental row with
+  own row (`magicwatch2`: `Quirks::HONOR_MAGICWATCH_2`, `transactions_encrypted: false`,
+  `Support::Verified`; `fit3`/`fit4pro`/`fit5`/`fit5pro`: the verified row with
   `Quirks::WATCH_FIT_4` inherited from `watch-fit-4`).
 - **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses the profile of the workspace's
   `SimModel`; the Fit 4 is the default and keeps its verified profile, while every other model
   (`fit3`, `fit4pro`, `fit5`, `fit5pro`, `magicwatch2`) resolves its own registry row. The App
   settings demo section persists the choice and recreates the throwaway workspace when it
-  changes. Demo writes therefore go through the same support-tier gate as live writes: the
-  experimental Fit variants need the warning confirmation and the MagicWatch 2's writes are
-  refused.
+  changes. Demo writes therefore go through the same support-tier gate as live writes: the Fit
+  variants and the MagicWatch 2 are verified, so demo writes skip the warning; a future
+  `Experimental` row would still need its confirmation, and an unverified one stays refused.
 - **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state/mod.rs`) resolves,
   in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
   stored model through `queries::profile_for_model` (the same table `queries::model_label` renders:
@@ -415,8 +421,8 @@ end necessarily connects with when the name cannot be resolved.
   Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
   `DeviceProfile::watch_fit_4()`. `SimModel::WatchFit3`, `WatchFit4Pro`, `WatchFit5` and
-  `WatchFit5Pro` are the
-  experimental Fit family variants: their the reference client coordinators only change the name prefix,
+  `WatchFit5Pro` are the verified-by-decision Fit family variants: their the reference client
+  coordinators only change the name prefix,
   so they reuse the Fit 4's support type 4, classic HiChain, envelope, pushes, capability map and
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed
   (`docs/sim.md`, "Fit family"). `SimModel::MagicWatch2` plays the registry's plaintext Honor row
@@ -442,16 +448,17 @@ end necessarily connects with when the name cannot be resolved.
   (the other models are resolved by name); the Fit 4 fallback rate in `lib/music-sources.ts` (used
   only when no model rate is known); the Fit 4 illustration catalog and demo mock copy; and
   generated/comment text in `bindings.ts` and the mock data.
-- **Verification.** A registry row starts with `Support::Unverified` and `Quirks::NONE`. A row
-  may be promoted to `Support::Experimental` when the reference client ships the same coordinator
-  behaviour as a verified model and no source documents a deviation; the four experimental Watch
-  Fit rows do this with `QuirksSource::InheritedFrom("watch-fit-4")`. Promoting to
-  `Support::Verified` means a real-watch trace for the transport, auth path, capability gates and
-  every quirk before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a
-  registry default. An unrecognised watch gets `DeviceProfile::unverified`, not a Fit 4 profile,
-  and watch writes stay disabled for every unverified model. The step-by-step procedure, the
-  `diagnose --report` summary and the evidence template are in
-  [`devices/verification.md`](devices/verification.md).
+- **Verification.** A registry row starts with `Support::Unverified` and `Quirks::NONE`.
+  `Support::Experimental` is for a row that ships as experimental and borrows a verified model's
+  behaviour without its own trace. Promoting to `Support::Verified` normally means a real-watch
+  trace for the transport, auth path, capability gates and every quirk before its flags are added
+  to its own `Quirks` constant; the Fit 4's flags are not a registry default. The four non-Fit-4
+  Watch Fit rows are the deliberate exception: the owner marked them verified on the Fit 4's
+  evidence while they keep `QuirksSource::InheritedFrom("watch-fit-4")`
+  ([`devices/verification.md`](devices/verification.md) §8). An unrecognised watch gets
+  `DeviceProfile::unverified`, not a Fit 4 profile, and watch writes stay disabled for every
+  unverified model. The step-by-step procedure, the `diagnose --report` summary and the evidence
+  template are in [`devices/verification.md`](devices/verification.md).
 
 ### Session (`huabridge-session`)
 

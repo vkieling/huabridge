@@ -71,10 +71,10 @@ fn the_model_profile_table_is_the_one_the_label_uses() {
         assert_eq!(profile.id, "watch-fit-4", "{model}");
         assert_eq!(Some(profile.display_name), model_label(model), "{model}");
     }
-    // A known non-Fit 4 row keeps its own id and stays unverified.
+    // A known non-Fit 4 row keeps its own id and its own verified row.
     let magicwatch = profile_for_model("honor magicwatch 2-C0FF").expect("registry name");
     assert_eq!(magicwatch.id, "honor-magic-watch-2");
-    assert!(!magicwatch.verified());
+    assert!(magicwatch.verified());
     assert_eq!(
         profile_for_model("honor-magic-watch-2").map(|profile| profile.id),
         Some("honor-magic-watch-2".to_owned())

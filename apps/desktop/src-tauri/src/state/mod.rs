@@ -44,17 +44,21 @@ pub const DEMO_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO;
 pub const DEMO_MODEL_ENV: &str = huabridge_config::env::HUABRIDGE_DESKTOP_DEMO_MODEL;
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
-/// Pause between live area connections for the HarmonyOS Fit family; the simulator needs none.
+/// Pause between live area connections for a verified row without a slower observation (the
+/// HarmonyOS Fit family); the simulator needs none.
 pub const LIVE_AREA_PAUSE: Duration = Duration::from_millis(500);
 
 /// Pause between live area connections for `profile`.
 ///
-/// The Fit family reconnects after [`LIVE_AREA_PAUSE`]. Every other model gets the session's
-/// [`huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS`]: the Honor MagicWatch 2 refused every
-/// new link 0.5 s after the previous one closed, and accepted each one after 1.5 s.
+/// The short [`LIVE_AREA_PAUSE`] is earned, not assumed: only a verified row without
+/// [`huabridge_devices::Quirks::long_pause_between_area_connections`] gets it. Every other row
+/// keeps the session's [`huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS`] — the Honor
+/// MagicWatch 2 refused every new link 0.5 s after the previous one closed and accepted each one
+/// after 1.5 s (`docs/devices/honor-magicwatch-2.md`), and an unverified row has no measurement
+/// that would justify retrying sooner.
 #[must_use]
 pub fn live_area_pause(profile: &huabridge_devices::DeviceProfile) -> Duration {
-    if profile.family == huabridge_devices::ModelFamily::HarmonyFit {
+    if profile.support.verified() && !profile.quirks.long_pause_between_area_connections {
         LIVE_AREA_PAUSE
     } else {
         huabridge_session::fetch::DEFAULT_PAUSE_BETWEEN_AREAS

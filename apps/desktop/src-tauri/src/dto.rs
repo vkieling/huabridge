@@ -1796,11 +1796,13 @@ mod tests {
             .lookup("HUAWEI WATCH FIT 3-1A2B")
             .map(DeviceModel::from)
             .expect("Fit 3 row");
-        assert_eq!(fit3.support, Some(DeviceSupport::Experimental));
+        // Verified by the owner's decision, but the quirk source still says the Fit 4's
+        // observations were borrowed rather than repeated on the Fit 3.
+        assert_eq!(fit3.support, Some(DeviceSupport::Verified));
         assert_eq!(fit3.family, Some(DeviceFamily::HarmonyFit));
         assert_eq!(fit3.quirks_inherited_from.as_deref(), Some("watch-fit-4"));
         assert!(fit3.transactions_encrypted);
-        assert!(!fit3.verified);
+        assert!(fit3.verified);
 
         let unknown = DeviceModel::from(&huabridge_devices::DeviceProfile::unverified("Mystery"));
         assert_eq!(unknown.support, Some(DeviceSupport::Unverified));
