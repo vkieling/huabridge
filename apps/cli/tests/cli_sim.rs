@@ -445,8 +445,8 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_verified_row
     assert_eq!(value["model"]["support"], "verified");
     assert_eq!(value["model"]["family"], "other");
     assert_eq!(value["model"]["quirksSource"], "observed");
-    // The four flags from docs/devices/honor-magicwatch-2.md, none of the Fit 4's.
-    assert_eq!(value["model"]["quirkCount"], 4);
+    // The five flags from docs/devices/honor-magicwatch-2.md, none of the Fit 4's.
+    assert_eq!(value["model"]["quirkCount"], 5);
     assert_eq!(value["model"]["transport"], "classic");
     assert_eq!(value["model"]["expectedSdp"], "huawei");
     assert_eq!(value["session"]["status"], "ok");

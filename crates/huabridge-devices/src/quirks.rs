@@ -113,6 +113,11 @@ quirks! {
     /// after 1.5 s (`docs/devices/honor-magicwatch-2.md`). **Gated**: the desktop live sync reads
     /// it in `AppState::live_area_pause`; every other row keeps the session default.
     long_pause_between_area_connections => "docs/devices/honor-magicwatch-2.md",
+    /// A music upload that closed ~50 ms after the `25/09` reply was transferred and acknowledged
+    /// but never appeared in the watch's library (`docs/devices/honor-magicwatch-2.md`). **Gated**:
+    /// the upload keeps the link open for a bounded time after that reply and logs what the watch
+    /// sends, as the reference client, which never closes after an upload, would receive it.
+    keep_link_after_music_metadata => "docs/devices/honor-magicwatch-2.md",
 }
 
 impl Quirks {
@@ -137,6 +142,7 @@ impl Quirks {
         no_account_service: false,
         set_time_once_at_pair: false,
         long_pause_between_area_connections: false,
+        keep_link_after_music_metadata: false,
     };
 
     /// The Honor MagicWatch 2 quirks observed live (`docs/devices/honor-magicwatch-2.md`).
@@ -148,6 +154,7 @@ impl Quirks {
         no_account_service: true,
         set_time_once_at_pair: true,
         long_pause_between_area_connections: true,
+        keep_link_after_music_metadata: true,
         ..Quirks::NONE
     };
 }
@@ -167,9 +174,9 @@ mod tests {
 
     #[test]
     fn magicwatch2_enables_only_its_own_observed_quirks() {
-        // The four flags from docs/devices/honor-magicwatch-2.md and no Fit 4 workaround: the Fit
+        // The five flags from docs/devices/honor-magicwatch-2.md and no Fit 4 workaround: the Fit
         // family's 0.5 s area pause depends on `long_pause_between_area_connections` staying off.
-        assert_eq!(Quirks::HONOR_MAGICWATCH_2.enabled_count(), 4);
+        assert_eq!(Quirks::HONOR_MAGICWATCH_2.enabled_count(), 5);
         for (magicwatch2, fit4) in Quirks::HONOR_MAGICWATCH_2
             .iter()
             .zip(Quirks::WATCH_FIT_4.iter())
