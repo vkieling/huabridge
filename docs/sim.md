@@ -7,7 +7,8 @@ synthetic, including the device name, serial number, PIN and session keys.
 
 It plays six models. `watch-fit-4` is the default and the verified development watch; `magicwatch2`
 is the Honor MagicWatch 2, whose the reference client coordinator says its post-authentication transactions
-are plaintext. `fit3`, `fit4pro`, `fit5` and `fit5pro` are experimental Fit family variants that
+are plaintext. `fit3`, `fit4pro`, `fit5` and `fit5pro` are Fit family variants (verified by owner
+decision, not on hardware; `docs/devices/verification.md` §8) that
 reuse the Fit 4 protocol under each model's identity. The next section explains what each model
 changes; `SimModel` in `crates/huabridge-sim/src/model.rs` is the single switch.
 
@@ -72,7 +73,7 @@ that row.
 | `fit4pro` | `HUAWEI WATCH FIT 4 Pro-XX41` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
 | `fit5` | `HUAWEI WATCH FIT 5-XX51` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
 | `fit5pro` | `HUAWEI WATCH FIT 5 Pro-XX52` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
-| `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | none (the client defaults to `0x00`) | legacy `01/13` digest (auth mode 0) | **plaintext** | `Quirks::NONE` |
+| `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | none (the client defaults to `0x00`) | legacy `01/13` digest (auth mode 0) | **plaintext** | `Quirks::HONOR_MAGICWATCH_2` |
 
 In process: `SimConfig::for_scenario(scenario).with_model(SimModel::MagicWatch2)`. The helper and
 CLI accept `--model fit3` / `--sim-model fit3` (and the registry-id spellings `watch-fit-3`,
@@ -84,7 +85,7 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
 
 - **Transport and profile.** `HonorMagicWatch2Coordinator` extends `HuaweiBRCoordinator` (Classic,
   Huawei SDP UUID) and overrides `isTransactionCrypted()` to `false`. The registry row is
-  `honor-magic-watch-2`: `verified: false`, `Quirks::NONE`, `transactions_encrypted: false`
+  `honor-magic-watch-2`: `verified: true`, `Quirks::HONOR_MAGICWATCH_2`, `transactions_encrypted: false`
   (`docs/devices/README.md`).
 - **Authentication path.** A live `01/01` reply from a real Honor MagicWatch 2 carried tags
   `01`–`05` only: no `07` (support type), `08`, `09` or `0c`. The reference client
@@ -130,7 +131,8 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
 
 ### Fit family: evidence and uncertainty
 
-`fit3`, `fit4pro`, `fit5` and `fit5pro` are **experimental**. They are modelled on the verified
+`fit3`, `fit4pro`, `fit5` and `fit5pro` are **verified by owner decision**, without a hardware run.
+They are modelled on the verified
 Fit 4 because the reference client has no model-specific code for them:
 
 - **Coordinators.** `HuaweiWatchFit3Coordinator` (Fit 3 support `f2c360ae8a`, SpO₂ chart fix
@@ -156,20 +158,17 @@ Fit 4 because the reference client has no model-specific code for them:
   MagicWatch 2 use offset `0`, which keeps `fixtures/sim/` byte-identical.
 - **Registry rows.** A front end resolves the advertised name through the registry exactly as it
   would live: `huawei-watch-fit-3`, `huawei-watch-fit-4-pro`, `huawei-watch-fit-5` and
-  `huawei-watch-fit-5-pro`, all `verified: false`. On a base without the Fit 4 Pro row, the shared
-  Fit 4 row answers through its `huawei watch fit 4 pro-` pattern. **Uncertainty:** an unverified
-  row may still carry `Quirks::NONE`; device reads are still sealed because the profile's
-  `transactions_encrypted` is true, so `01/07` succeeds and `Quirks::NONE` only disables the
-  documented Fit 4 workarounds. A client that sent `01/07` plaintext would get the Fit 4's
-  `7F = 0x000186AA`, exactly as a plaintext-transaction model would. The support tier for these
-  rows comes from the device registry, not from the simulator.
-- **Writes.** No variant is verified, so `music upload`/`delete` and watchface activation/deletion
-  stay disabled at every front end until a real-watch run promotes the row
-  ([`devices/verification.md`](devices/verification.md)).
+  `huawei-watch-fit-5-pro`, all `verified: true` by owner decision with the inherited
+  `Quirks::WATCH_FIT_4`. On a base without the Fit 4 Pro row, the shared
+  Fit 4 row answers through its `huawei watch fit 4 pro-` pattern. The support tier for these rows
+  comes from the device registry, not from the simulator.
+- **Writes.** The rows are verified by owner decision, so `music upload`/`delete` and watchface
+  activation/deletion are enabled at every front end without the experimental warning
+  ([`devices/verification.md`](devices/verification.md) §8).
 - **Evidence gaps.** No Fit 3, Fit 4 Pro, Fit 5 or Fit 5 Pro link-params or `01/33` trace exists in
   this workspace. The shared Fit 4 protocol is the best-supported reading of the the reference client
   source; the first live `diagnose --report` per model must confirm transport, support type, auth
-  path and every quirk before the model is called verified.
+  path and every quirk; until then the tier is an owner decision, not hardware evidence.
 
 ## Scenarios
 

@@ -64,7 +64,7 @@ describe("watch artwork catalog", () => {
     };
     // A generic-looking name still gets the drawing when the resolved model says Fit 4.
     expect(watchArtwork(link({ deviceName: "My watch", model })).key).toBe("watch-fit-4");
-    // The experimental ids are keyed directly, even though their rows are unverified.
+    // The Fit family ids are keyed directly; their rows inherit the Fit 4 behaviour.
     expect(
       watchArtwork(
         link({
