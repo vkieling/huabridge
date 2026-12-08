@@ -268,14 +268,7 @@ impl Registry {
                     "huawei watch fit 5 pro-",
                     "devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java",
                 ),
-                model(
-                    "huawei-watch-gt-2",
-                    "Huawei Watch GT 2 (Pro)",
-                    &["huawei watch gt 2-", "huawei watch gt 2 pro-"],
-                    CoordinatorFamily::HuaweiBr,
-                    AuthHint::Unknown,
-                    "devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java",
-                ),
+                experimental_watch_gt_2(),
                 model(
                     "huawei-watch-gt-3",
                     "Huawei Watch GT 3 (Pro)",
@@ -750,6 +743,41 @@ fn verified_fit(
             }),
         },
         source,
+        sdp: SdpService::Huawei,
+    }
+}
+
+/// The Huawei Watch GT 2 (Pro): experimental, borrowing the Honor MagicWatch 2's observations.
+///
+/// Source: `HuaweiWatchGT2Coordinator.java`. Like `HonorMagicWatch2Coordinator` it extends
+/// `HuaweiBRCoordinator` (Bluetooth Classic, Huawei SDP UUID) and overrides only the name and
+/// device kind, on the same Kirin A1 platform. Unlike the MagicWatch 2 it keeps the base
+/// `isTransactionCrypted()` = `true`, so post-authentication payloads stay in the envelope. The
+/// MagicWatch 2's quirks (legacy link parameters, no account service, set-time at pair, the long
+/// area pause, the music link hold) are inherited, not observed on a GT 2.
+fn experimental_watch_gt_2() -> RegistryEntry {
+    let parent = honor_magicwatch_2().profile;
+    RegistryEntry {
+        profile: DeviceProfile {
+            id: "huawei-watch-gt-2".to_owned(),
+            display_name: "Huawei Watch GT 2 (Pro)".to_owned(),
+            name_patterns: vec![
+                "huawei watch gt 2-".to_owned(),
+                "huawei watch gt 2 pro-".to_owned(),
+            ],
+            family: ModelFamily::Other,
+            transport: TransportKind::Classic,
+            // The MagicWatch 2's path is a live observation; the GT 2 still negotiates its own.
+            auth_hint: AuthHint::Unknown,
+            quirks: parent.quirks,
+            quirks_source: QuirksSource::InheritedFrom(parent.id),
+            support: Support::Experimental,
+            transactions_encrypted: true,
+            upload_rate_hint: None,
+            connection_time_limit: None,
+            watchface_screen: None,
+        },
+        source: "devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java",
         sdp: SdpService::Huawei,
     }
 }
