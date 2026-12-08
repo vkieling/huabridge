@@ -648,10 +648,8 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
     assert_eq!(capabilities["expandedCapabilities"]["ecg"], false);
     assert_eq!(capabilities["expandedCapabilities"]["dictSleepSync"], true);
     assert_eq!(capabilities["areas"]["contacts"]["supported"], false);
-    assert_eq!(
-        capabilities["areas"]["files"]["reason"],
-        "0x2C is probed; settings decide old/new sync"
-    );
+    assert_eq!(capabilities["areas"]["files"]["supported"], true);
+    assert_eq!(capabilities["areas"]["files"]["reason"], "service 0x2c");
 
     // device: product information and battery, both only answered inside the envelope.
     let device = area_json(&report, Area::Device);

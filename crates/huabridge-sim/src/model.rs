@@ -275,14 +275,17 @@ const SPECS: [SimModelSpec; 6] = [
             serial_number: MAGICWATCH2_SERIAL_NUMBER,
             battery_level: MAGICWATCH2_BATTERY_PERCENT,
         }),
-        // Music (0x25), watchface management (0x27 and the legacy 0x0f gate) are not part of the
-        // MagicWatch 2 coordinator's documented feature set, so both readers report `Unsupported`
-        // from the watch's own capability answer. The account service survives but advertises
-        // neither `1a/05` nor `1a/06`, as the live watch did, so `pair` skips the account command.
-        // Bit 143 (TruSleep) is not advertised either.
+        // The live `01/02` answer advertised exactly these services:
+        // `01 02 04 07 08 09 0a 0b 0c 0f 16 17 18 19 1a 20 25 27 2a 2b 2e 32`.
+        // The Fit 4's `14`, `1b`, `30`, `34` and `35` are therefore removed. Music (`0x25`) and
+        // watchfaces (`0x27`, plus the legacy `0x0f` gate) stay advertised, but with the live
+        // command sets (`25` = `02 04`, `27` = `01`) rather than the Fit 4's extra command.
+        // The account service survives but advertises neither `1a/05` nor `1a/06`, as the live
+        // watch did, so `pair` skips the account command. Bit 143 (TruSleep) is not advertised,
+        // and neither is `0x2C`, so the files area skips itself instead of probing new sync.
         trim: Some(DatasetTrim {
-            services: &[0x0f, 0x25, 0x27],
-            commands: &[(0x1a, 0x05), (0x1a, 0x06)],
+            services: &[0x14, 0x1b, 0x30, 0x34, 0x35],
+            commands: &[(0x1a, 0x05), (0x1a, 0x06), (0x25, 0x0e), (0x27, 0x0e)],
             expanded: &[107],
             history_days: MAGICWATCH2_HISTORY_DAYS,
             clear_tru_sleep: true,

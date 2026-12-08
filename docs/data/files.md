@@ -18,6 +18,17 @@ Implementation: `huabridge_proto::codec::file_transfer`, `huabridge_proto::parse
 `01/31` (`settingRelated`) decides new vs old sync for TruSleep and RRI: bits `0x02` and `0x04`.
 GPS uses bit `0x08`. ECG and `sequence_data` are always `2C`.
 
+## When the area runs
+
+The files area needs positive evidence of the new-sync service before it sends any request:
+`0x2C` when it appears in the capability answer, or expanded bit 143 (dictionary sleep), which is
+only ever delivered over `0x2C`. Otherwise the area is skipped by its capability gate
+(`service 0x2c`), naming the missing service, instead of probing `2C/01` and waiting for an answer
+that never comes. The Honor MagicWatch 2 is that case: it advertises `0x0A`, but `0x0A` only lists
+commands `01`, `09` and `0A`, not the `02`–`06` download steps, and it advertises neither `0x2C`
+nor bit 143. The old-sync path below stays the fallback inside an area that passed the gate (for
+example, a watch whose `01/31` settings select old sync, or whose dictionary read is empty).
+
 ## New sync (`0x2C`)
 
 | Step | Request | Response |

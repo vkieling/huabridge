@@ -394,16 +394,23 @@ async fn every_supported_area_reads_and_the_unsupported_ones_skip() {
         Area::Workouts,
         Area::Alarms,
         Area::Apps,
-        Area::P2p,
-        Area::Files,
+        Area::Music,
+        Area::Watchfaces,
     ] {
         area_ok(&report, area);
     }
 
-    // The capability answer, not a Fit 4 constant, decides these.
-    assert!(area_skipped(&report, Area::Music).contains("0x25"));
-    assert!(area_skipped(&report, Area::Watchfaces).contains("0x27"));
+    // The capability answer, not a Fit 4 constant, decides these. The live watch advertises
+    // music and watchfaces, so those read; it does not advertise P2P `0x34`, and it has no `0x2C`
+    // and no dictionary-sleep bit, so the files area must skip itself instead of sending a `2C/01`
+    // the watch never answers.
     assert!(area_skipped(&report, Area::Contacts).contains("03/02"));
+    assert!(area_skipped(&report, Area::P2p).contains("0x34"));
+    assert!(
+        area_skipped(&report, Area::Files)
+            .to_ascii_lowercase()
+            .contains("0x2c")
+    );
 
     let activity = area_ok(&report, Area::Activity);
     assert!(
@@ -426,6 +433,23 @@ async fn every_supported_area_reads_and_the_unsupported_ones_skip() {
         assert!(!handle.is_encrypted());
         assert!(!handle.sealed_on_plaintext_model());
     }
+
+    // The files connection is the last one; it may authenticate, but it must not send the
+    // `2C/01` init the live watch never answers (that wait is the desktop's 10 s timeout).
+    let files = opener.handles.last().expect("files connection");
+    assert!(
+        !files.served_commands().contains(&(0x2c, 0x01)),
+        "the files area probed 0x2C on a watch without it: {:?}",
+        files.served_commands()
+    );
+    assert!(
+        !files
+            .served_commands()
+            .iter()
+            .any(|(service, _)| *service == 0x0a),
+        "the skipped files area still sent an old-sync request: {:?}",
+        files.served_commands()
+    );
 }
 
 #[tokio::test]

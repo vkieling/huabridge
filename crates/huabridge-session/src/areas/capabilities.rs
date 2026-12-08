@@ -110,8 +110,9 @@ pub fn summarize(capabilities: &SessionCapabilities) -> CapabilitiesSummary {
 
 /// The capability gate one area depends on.
 ///
-/// `files` is always available because `0x2C` cannot be discovered through `01/02`; the sync
-/// settings decide old versus new sync at read time.
+/// `files` needs evidence of the new-sync service: `0x2C` itself when advertised, or expanded bit
+/// 143 (the dictionary-sleep file is only delivered over `0x2C`). The sync settings still decide
+/// new versus old sync at read time for a watch that passes the gate.
 #[must_use]
 pub fn availability(area: Area, capabilities: &SessionCapabilities) -> AreaAvailability {
     let map = &capabilities.capabilities;
@@ -138,7 +139,7 @@ pub fn availability(area: Area, capabilities: &SessionCapabilities) -> AreaAvail
             "service 0x25/0x10",
         ),
         Area::Contacts => result(map.supports_service(0x03), "service 0x03"),
-        Area::Files => result(true, "0x2C is probed; settings decide old/new sync"),
+        Area::Files => result(capabilities.supports_new_sync_files(), "service 0x2c"),
         Area::P2p => result(map.supports_service(0x34), "service 0x34"),
     }
 }
@@ -175,14 +176,25 @@ mod tests {
         assert_eq!(summary.areas["activity"].reason, "service 0x07");
         assert!(!summary.areas["contacts"].supported);
         assert_eq!(summary.areas["contacts"].reason, "service 0x03");
-        assert_eq!(
-            summary.areas["files"].reason,
-            "0x2C is probed; settings decide old/new sync"
-        );
+        // No `0x2C` and no dictionary-sleep bit: the files area must not be probed.
+        assert!(!summary.areas["files"].supported);
+        assert_eq!(summary.areas["files"].reason, "service 0x2c");
         assert_eq!(summary.services[0].id, "0x01");
         assert_eq!(summary.services[0].commands, vec!["0x02", "0x03"]);
         assert_eq!(summary.services[1].id, "0x07");
         assert!(summary.services[1].commands.is_empty());
         assert!(!summary.areas.contains_key("capabilities"));
+    }
+
+    #[test]
+    fn dictionary_sleep_evidence_keeps_the_files_area_available() {
+        // The Fit 4 does not list `0x2C` in `01/02`; bit 143 is the evidence that its download
+        // path exists, so the gate must accept it instead of skipping the Fit 4's files.
+        let summary = summarize(&capabilities(
+            [0x01, 0x07],
+            [ExpandedCapability::DICT_SLEEP_SYNC],
+        ));
+        assert!(summary.areas["files"].supported);
+        assert_eq!(summary.areas["files"].reason, "service 0x2c");
     }
 }

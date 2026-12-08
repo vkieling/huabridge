@@ -11,7 +11,8 @@
 //! `s3_client.rs` and prove the MagicWatch 2 differs from the Fit 4 exactly where the profile
 //! says: the observed link-parameters reply (tags `01`–`05` only, so the client defaults the
 //! support type to `0x00` and takes the legacy `01/13` digest), plaintext post-auth traffic, no
-//! account command, no Fit 4 pushes, and a capability map without music or watchface management.
+//! account command, no Fit 4 pushes, and the live service map (which does include music and
+//! watchface management, but not the Fit-4-only `0x14`, `0x1b`, `0x30`, `0x34` or `0x35`).
 
 #[path = "s3_client.rs"]
 mod client;
@@ -164,7 +165,7 @@ async fn watch_fit_4_still_requires_the_envelope_for_device_reads() {
 }
 
 #[tokio::test]
-async fn magicwatch2_advertises_no_music_watchface_or_account_capability() {
+async fn magicwatch2_advertises_the_live_service_map() {
     let (mut client, watch) = reconnected(SimModel::MagicWatch2, Scenario::Default).await;
 
     let reply = client
@@ -183,11 +184,25 @@ async fn magicwatch2_advertises_no_music_watchface_or_account_capability() {
         .expect("01/02 reply");
     let tlv = Tlv::parse(&reply.payload).expect("services TLV");
     let flags = tlv.first(0x02).expect("service flags");
-    for (index, service) in huabridge_sim::dataset::KNOWN_SERVICES.iter().enumerate() {
-        if matches!(*service, 0x0f | 0x25 | 0x27) {
-            assert_eq!(flags.get(index), Some(&0), "service 0x{service:02x}");
-        }
-    }
+    let expected: std::collections::BTreeSet<u8> = [
+        0x01, 0x02, 0x04, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0f, 0x16, 0x17, 0x18, 0x19, 0x1a,
+        0x20, 0x25, 0x27, 0x2a, 0x2b, 0x2e, 0x32,
+    ]
+    .into_iter()
+    .collect();
+    let advertised: std::collections::BTreeSet<u8> = std::iter::once(0x01)
+        .chain(
+            huabridge_sim::dataset::KNOWN_SERVICES
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| flags.get(*index) == Some(&1))
+                .map(|(_, service)| *service),
+        )
+        .collect();
+    assert_eq!(
+        advertised, expected,
+        "the model must advertise the live MagicWatch 2 service map"
+    );
 
     // The account service survives, but neither `1a/05` nor `1a/06` is advertised: the live watch
     // answered this way, and `pair` must skip the account command because of it.
