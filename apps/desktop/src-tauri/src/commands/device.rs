@@ -1,6 +1,133 @@
 //! Devices, startup, demo mode, the account and the device screens.
 
+use std::time::Duration;
+
+use huabridge_transport::DeviceRef;
+
 use super::*;
+
+/// Deadline the desktop gives the nearby search.
+///
+/// The helper reports no separate flag for it, so this is the only bound on the inquiry
+/// (`docs/helper-protocol.md`, "Requests").
+pub const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The synthetic demo watch, the only row the simulator's list can offer.
+fn demo_device_summary(state: &AppState) -> DeviceSummary {
+    let (address, name) = state.current_device();
+    let last_seen = state
+        .with_database(|database| {
+            Ok(database
+                .device(&address)?
+                .and_then(|record| record.last_seen))
+        })
+        .ok()
+        .flatten()
+        .map(crate::time::local_iso);
+    DeviceSummary {
+        id: address.clone(),
+        name: name.clone(),
+        model: state.demo_model().to_owned(),
+        firmware: crate::demo::demo_firmware(state.demo_sim_model()).to_owned(),
+        address_masked: crate::time::mask_address(&address),
+        pairing: PairingStatus::Paired,
+        account_mismatch: false,
+        last_seen,
+    }
+}
+
+/// One device row for the picker, shared by the paired list and the nearby search.
+///
+/// The advertised name is remembered even for a watch neither macOS nor this app has paired: that
+/// is the one discovery fact pairing cannot derive from the store, and the model lookup needs it.
+fn device_summary(
+    state: &AppState,
+    device: DeviceRef,
+    pairing: PairingStatus,
+    account_mismatch: bool,
+) -> DeviceSummary {
+    let record = state
+        .with_database(|database| Ok(database.device(&device.address)?))
+        .ok()
+        .flatten();
+    let advertised = device.name;
+    if let Some(name) = advertised.as_deref() {
+        state.remember_discovered_name(&device.address, name);
+    }
+    let stored_name = record.as_ref().and_then(|record| record.name.as_deref());
+    let stored_model = record.as_ref().and_then(|record| record.model.as_deref());
+    let name = crate::queries::device_name(
+        advertised.as_deref(),
+        stored_name,
+        stored_model,
+        &device.address,
+    );
+    let model = stored_model
+        .map(str::to_owned)
+        .or_else(|| advertised.as_deref().map(crate::queries::model_name))
+        .unwrap_or_else(|| "Unknown".to_owned());
+    DeviceSummary {
+        address_masked: crate::time::mask_address(&device.address),
+        id: device.address,
+        name,
+        model,
+        firmware: record
+            .as_ref()
+            .and_then(|record| record.firmware.clone())
+            .unwrap_or_default(),
+        pairing,
+        account_mismatch,
+        last_seen: record
+            .and_then(|record| record.last_seen)
+            .map(crate::time::local_iso),
+    }
+}
+
+/// The state a nearby search result gets.
+///
+/// A saved credential still describes this computer's pairing, so it wins. Only a watch with no
+/// credential at all becomes [`PairingStatus::Nearby`], which means "found now, bond on the first
+/// pairing attempt"; an already paired Bluetooth device never reaches this, because the search's
+/// duplicate row is dropped in the merge.
+fn nearby_pairing(saved: PairingStatus) -> PairingStatus {
+    match saved {
+        PairingStatus::Unpaired => PairingStatus::Nearby,
+        saved => saved,
+    }
+}
+
+/// Whether the device registry can name this watch from the advertised name.
+fn is_registry_model(name: &str) -> bool {
+    huabridge_devices::Registry::global().lookup(name).is_some()
+}
+
+/// Combines this computer's paired watches with the ones a nearby search found.
+///
+/// A watch both paired and searched stays one row, with the paired state and its credential. Known
+/// registry models sort first, then by name, so a watch this build can name is not buried under an
+/// unknown one.
+fn merge_nearby_devices(
+    paired: Vec<DeviceSummary>,
+    scanned: Vec<DeviceSummary>,
+) -> Vec<DeviceSummary> {
+    let mut merged = paired;
+    for row in scanned {
+        if merged
+            .iter()
+            .any(|existing| existing.id.eq_ignore_ascii_case(&row.id))
+        {
+            continue;
+        }
+        merged.push(row);
+    }
+    merged.sort_by(|left, right| {
+        is_registry_model(&right.name)
+            .cmp(&is_registry_model(&left.name))
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    merged
+}
 
 /// Lists the watches the system reports, or the synthetic demo watch.
 ///
@@ -14,74 +141,64 @@ pub(crate) async fn list_devices(
 ) -> CommandResult<Vec<DeviceSummary>> {
     let state = shared(&state);
     if state.is_demo() {
-        let (address, name) = state.current_device();
-        let last_seen = state
-            .with_database(|database| {
-                Ok(database
-                    .device(&address)?
-                    .and_then(|record| record.last_seen))
-            })
-            .ok()
-            .flatten()
-            .map(crate::time::local_iso);
-        return Ok(vec![DeviceSummary {
-            id: address.clone(),
-            name: name.clone(),
-            model: state.demo_model().to_owned(),
-            firmware: crate::demo::demo_firmware(state.demo_sim_model()).to_owned(),
-            address_masked: crate::time::mask_address(&address),
-            pairing: PairingStatus::Paired,
-            account_mismatch: false,
-            last_seen,
-        }]);
+        return Ok(vec![demo_device_summary(&state)]);
     }
     let helper = huabridge_transport::platform::LiveHelper::spawn_resolved().await?;
     let discovery = helper.discovery();
     let devices = discovery.paired_devices().await?;
     let mut summaries = Vec::with_capacity(devices.len());
     for device in devices {
-        let record = state
-            .with_database(|database| Ok(database.device(&device.address)?))
-            .ok()
-            .flatten();
-        let paired_name = device.name;
-        if let Some(advertised) = paired_name.as_deref() {
-            state.remember_discovered_name(&device.address, advertised);
-        }
-        let stored_name = record.as_ref().and_then(|record| record.name.as_deref());
-        let stored_model = record.as_ref().and_then(|record| record.model.as_deref());
-        let name = crate::queries::device_name(
-            paired_name.as_deref(),
-            stored_name,
-            stored_model,
-            &device.address,
-        );
-        let model = stored_model
-            .map(str::to_owned)
-            .or_else(|| paired_name.as_deref().map(crate::queries::model_name))
-            .unwrap_or_else(|| "Unknown".to_owned());
         // The helper lists macOS-paired devices. Only a saved, verified Huawei credential makes
         // one paired here; a Bluetooth pairing alone would overstate what this app can read.
         // A recorded rejection turns that into "pairing rejected" instead of claiming Paired.
         let pairing = state.pairing_for_listing(&device.address);
         let account_mismatch = state.account_mismatch_for(&device.address);
-        summaries.push(DeviceSummary {
-            address_masked: crate::time::mask_address(&device.address),
-            id: device.address,
-            name,
-            model,
-            firmware: record
-                .as_ref()
-                .and_then(|record| record.firmware.clone())
-                .unwrap_or_default(),
-            pairing,
-            account_mismatch,
-            last_seen: record
-                .and_then(|record| record.last_seen)
-                .map(crate::time::local_iso),
-        });
+        summaries.push(device_summary(&state, device, pairing, account_mismatch));
     }
     Ok(summaries)
+}
+
+/// Lists the paired watches plus one nearby search, so a new watch can be paired.
+///
+/// A watch macOS has paired keeps its normal row. One the search finds but macOS has not paired is
+/// [`PairingStatus::Nearby`]; choosing it starts the ordinary pair flow, whose first step bonds the
+/// watch. The search runs only when the user asks: it wakes the radio, and its results replace the
+/// paired list for this view.
+///
+/// # Errors
+///
+/// [`CommandError`] when the Bluetooth helper or the store cannot be used.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn scan_nearby_devices(
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<Vec<DeviceSummary>> {
+    let state = shared(&state);
+    if state.is_demo() {
+        return Ok(vec![demo_device_summary(&state)]);
+    }
+    let helper = huabridge_transport::platform::LiveHelper::spawn_resolved().await?;
+    let discovery = helper.discovery();
+    let devices = discovery.paired_devices().await?;
+    let nearby = discovery.scan(SCAN_TIMEOUT).await?;
+    helper.shutdown().await;
+    let paired = devices
+        .into_iter()
+        .map(|device| {
+            let pairing = state.pairing_for_listing(&device.address);
+            let account_mismatch = state.account_mismatch_for(&device.address);
+            device_summary(&state, device, pairing, account_mismatch)
+        })
+        .collect();
+    let scanned = nearby
+        .into_iter()
+        .map(|device| {
+            let pairing = nearby_pairing(state.pairing_for_listing(&device.address));
+            let account_mismatch = state.account_mismatch_for(&device.address);
+            device_summary(&state, device, pairing, account_mismatch)
+        })
+        .collect();
+    Ok(merge_nearby_devices(paired, scanned))
 }
 
 /// The current link snapshot.
@@ -358,4 +475,136 @@ pub(crate) fn music(state: State<'_, Arc<AppState>>) -> CommandResult<MusicLibra
     let (address, _) = state.current_device();
     let cache = state.cache(&address)?;
     crate::queries::music_library(&cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, name: &str, pairing: PairingStatus) -> DeviceSummary {
+        DeviceSummary {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            model: "Unknown".to_owned(),
+            firmware: String::new(),
+            address_masked: crate::time::mask_address(id),
+            pairing,
+            account_mismatch: false,
+            last_seen: None,
+        }
+    }
+
+    /// One merge case: its label, the system list, the search result and the expected rows.
+    struct Case {
+        what: &'static str,
+        paired: Vec<DeviceSummary>,
+        scanned: Vec<DeviceSummary>,
+        expected: Vec<(&'static str, PairingStatus)>,
+    }
+
+    fn merged_order(rows: &[DeviceSummary]) -> Vec<(&str, PairingStatus)> {
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.pairing))
+            .collect()
+    }
+
+    #[test]
+    fn a_nearby_search_merges_into_one_list_with_known_models_first() {
+        let cases = [
+            Case {
+                what: "a watch both paired and found nearby stays one paired row",
+                paired: vec![row(
+                    "AA:BB:CC:DD:EE:01",
+                    "HUAWEI WATCH FIT 4-A1B2",
+                    PairingStatus::Paired,
+                )],
+                scanned: vec![row(
+                    "aa:bb:cc:dd:ee:01",
+                    "HUAWEI WATCH FIT 4-A1B2",
+                    PairingStatus::Nearby,
+                )],
+                expected: vec![("AA:BB:CC:DD:EE:01", PairingStatus::Paired)],
+            },
+            Case {
+                what: "a searched watch this computer has no credential for is nearby",
+                paired: vec![],
+                scanned: vec![
+                    row(
+                        "AA:BB:CC:DD:EE:02",
+                        "HONOR MagicWatch 2-C0FF",
+                        nearby_pairing(PairingStatus::Unpaired),
+                    ),
+                    row(
+                        "AA:BB:CC:DD:EE:03",
+                        "HUAWEI WATCH FIT 3-EXAMPLE",
+                        nearby_pairing(PairingStatus::Attention),
+                    ),
+                ],
+                expected: vec![
+                    ("AA:BB:CC:DD:EE:02", PairingStatus::Nearby),
+                    ("AA:BB:CC:DD:EE:03", PairingStatus::Attention),
+                ],
+            },
+            Case {
+                what: "known registry models sort first, then by name",
+                paired: vec![],
+                scanned: vec![
+                    row(
+                        "FF:FF:FF:00:00:03",
+                        "Alpha Unknown Watch",
+                        PairingStatus::Nearby,
+                    ),
+                    row(
+                        "FF:FF:FF:00:00:02",
+                        "ZZZ HONOR MagicWatch 2-C0FF",
+                        PairingStatus::Nearby,
+                    ),
+                    row(
+                        "FF:FF:FF:00:00:01",
+                        "HUAWEI WATCH FIT 4-A1B2",
+                        PairingStatus::Nearby,
+                    ),
+                ],
+                expected: vec![
+                    ("FF:FF:FF:00:00:01", PairingStatus::Nearby),
+                    ("FF:FF:FF:00:00:02", PairingStatus::Nearby),
+                    ("FF:FF:FF:00:00:03", PairingStatus::Nearby),
+                ],
+            },
+            Case {
+                what: "unknown names stay in the list, after the known models",
+                paired: vec![row(
+                    "AA:BB:CC:DD:EE:04",
+                    "Mystery Band 9",
+                    PairingStatus::Unpaired,
+                )],
+                scanned: vec![row(
+                    "AA:BB:CC:DD:EE:05",
+                    "HONOR MagicWatch 2-C0FF",
+                    PairingStatus::Nearby,
+                )],
+                expected: vec![
+                    ("AA:BB:CC:DD:EE:05", PairingStatus::Nearby),
+                    ("AA:BB:CC:DD:EE:04", PairingStatus::Unpaired),
+                ],
+            },
+        ];
+
+        for case in cases {
+            let merged = merge_nearby_devices(case.paired, case.scanned);
+            assert_eq!(merged_order(&merged), case.expected, "{}", case.what);
+        }
+    }
+
+    #[test]
+    fn only_a_watch_with_no_credential_becomes_nearby() {
+        for (saved, expected) in [
+            (PairingStatus::Unpaired, PairingStatus::Nearby),
+            (PairingStatus::Pending, PairingStatus::Pending),
+            (PairingStatus::Paired, PairingStatus::Paired),
+            (PairingStatus::Attention, PairingStatus::Attention),
+        ] {
+            assert_eq!(nearby_pairing(saved), expected, "{saved:?}");
+        }
+    }
 }

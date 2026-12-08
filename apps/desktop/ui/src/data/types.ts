@@ -84,9 +84,10 @@ export type ConnectionPhase =
  * How far this computer's own pairing with the watch has got.
  *
  * macOS can list a watch as Bluetooth-paired while this app has no verified Huawei credential; that
- * is `unpaired` here. Only a completed bind is `paired`.
+ * is `unpaired` here. Only a completed bind is `paired`. `nearby` is a watch the nearby search found
+ * that this computer has not paired at all, so its first pairing attempt bonds it.
  */
-export type PairingStatus = "unpaired" | "pending" | "paired" | "attention";
+export type PairingStatus = "unpaired" | "pending" | "paired" | "attention" | "nearby";
 
 /** Outcome of the last finished sync, from the stored history. */
 export type LastSyncOutcome = "ok" | "partial" | "failed" | "cancelled" | "storeFailed";

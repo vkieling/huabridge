@@ -343,6 +343,13 @@ export interface DataSource {
   onTraceEvent(listener: (event: TraceEvent) => void): () => void;
 
   /* pairing */
+  /**
+   * The paired watches plus one nearby search, for a watch macOS has never paired.
+   *
+   * A found watch this computer has no credential for comes back as `nearby` and goes through the
+   * ordinary `pair` flow. The search runs only when the user asks; it takes about ten seconds.
+   */
+  scanNearbyDevices(): Promise<DeviceSummary[]>;
   pair(deviceId: string, onProgress: (progress: PairProgress) => void): Promise<PairOutcome>;
 
   /* about */

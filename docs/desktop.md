@@ -305,6 +305,19 @@ preserved off settings, phase-preserving toggles, missing credentials, operation
 failure classification, private temporaries and the atomic fence; `lib/startup.test.ts` and the App
 settings tests cover the Ready/Offline words, actions and switch.
 
+## Pairing a watch this Mac has not paired
+
+The Connect screen lists the watches macOS has paired, so a new watch would never appear there.
+**Search nearby** runs one explicit inquiry (10 s, never automatic) through the helper's `scan` and
+replaces the list with the merge of the paired devices and the found ones: a watch both paired and
+found keeps its normal row, and one macOS has not paired comes back as `nearby` — a row with no saved
+pairing that is still selectable. Choosing it starts the ordinary pair flow, whose first step bonds
+the watch (`discovery().bond`) before the RFCOMM link opens, and the advertised name is remembered so
+the registry resolves the model and the watch's profile from an address alone. Unknown names stay in
+the list, marked unknown; an empty result leaves a hint instead of a silent empty panel. The backend
+is `scan_nearby_devices` (`apps/desktop/src-tauri/src/commands/device.rs`); the merge and its sort are
+a pure function tested there, and `lib/nearby.ts` holds the panel mapping the screen uses.
+
 ## Sync selection
 
 The top bar's **Sync now** is a split control: the main button reads the saved selection and the

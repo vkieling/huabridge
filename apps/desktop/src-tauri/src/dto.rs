@@ -47,6 +47,11 @@ pub enum PairingStatus {
     Paired,
     /// The watch explicitly rejected the stored credential. Pairing is the only repair.
     Attention,
+    /// A nearby search found this watch, and macOS has not paired it with this computer.
+    ///
+    /// It has no saved pairing to settle on, so it goes through the ordinary pair flow; that flow
+    /// bonds the watch before it opens the link.
+    Nearby,
 }
 
 /// What the one startup check found for the remembered watch.

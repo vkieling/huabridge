@@ -42,6 +42,19 @@ export const commands = {
 	 *  [`CommandError`] when the Bluetooth helper or the store cannot be used.
 	 */
 	listDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DeviceSummary[]>("list_devices", undefined, options),
+	/**
+	 *  Lists the paired watches plus one nearby search, so a new watch can be paired.
+	 *
+	 *  A watch macOS has paired keeps its normal row. One the search finds but macOS has not paired is
+	 *  [`PairingStatus::Nearby`]; choosing it starts the ordinary pair flow, whose first step bonds the
+	 *  watch. The search runs only when the user asks: it wakes the radio, and its results replace the
+	 *  paired list for this view.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError`] when the Bluetooth helper or the store cannot be used.
+	 */
+	scanNearbyDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DeviceSummary[]>("scan_nearby_devices", undefined, options),
 	/**  The current link snapshot. */
 	connection: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionSnapshot>("connection", undefined, options),
 	/**  The remembered live watch, its startup setting and this session's check result. */
@@ -1868,7 +1881,14 @@ export type PairingStatus =
 /**  A verified credential is stored for this watch. */
 "paired" |
 /**  The watch explicitly rejected the stored credential. Pairing is the only repair. */
-"attention";
+"attention" |
+/**
+ *  A nearby search found this watch, and macOS has not paired it with this computer.
+ *
+ *  It has no saved pairing to settle on, so it goes through the ordinary pair flow; that flow
+ *  bonds the watch before it opens the link.
+ */
+"nearby";
 
 /**  One playlist. */
 export type PlaylistInfo = {

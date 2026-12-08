@@ -691,6 +691,10 @@ export const tauriSource: DataSource = {
     return subscribe(events.traceEvent.listen, listener);
   },
 
+  async scanNearbyDevices(): Promise<DeviceSummary[]> {
+    return call(commands.scanNearbyDevices());
+  },
+
   async pair(deviceId: string, onProgress: (progress: PairProgress) => void): Promise<PairOutcome> {
     const stop = subscribe(events.pairProgress.listen, onProgress);
     try {
