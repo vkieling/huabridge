@@ -297,7 +297,21 @@ fn the_verified_rows_are_the_fit_family_and_the_magicwatch2() -> Result<(), Stri
         ])
     );
 
+    // The Watch GT 2 is the only experimental row: it borrows the MagicWatch 2's observations.
+    let gt2 = registry.lookup("HUAWEI WATCH GT 2-XXX").expect("GT 2 row");
+    assert_eq!(gt2.support, Support::Experimental);
+    assert_eq!(gt2.quirks, Quirks::HONOR_MAGICWATCH_2);
+    assert_eq!(
+        gt2.quirks_source,
+        QuirksSource::InheritedFrom("honor-magic-watch-2".to_owned())
+    );
+    // The reference client keeps the GT 2's envelope; only the MagicWatch 2 overrides it.
+    assert!(gt2.transactions_encrypted);
+
     for other in registry.entries() {
+        if other.profile.id == "huawei-watch-gt-2" {
+            continue;
+        }
         if other.profile.support == Support::Verified {
             continue;
         }
@@ -589,15 +603,15 @@ fn inherited_quirks_come_from_a_verified_row() -> Result<(), String> {
             entry.profile.id
         );
         assert!(
-            entry.profile.support.verified(),
-            "{} borrows quirks but is not a verified row",
+            entry.profile.support != Support::Unverified,
+            "{} borrows quirks but is an unverified row",
             entry.profile.id
         );
     }
-    // The four non-Fit-4 HarmonyOS Watch Fit rows still exercise the rule.
+    // The four non-Fit-4 HarmonyOS Watch Fit rows and the Watch GT 2 still exercise the rule.
     assert_eq!(
-        inherited, 4,
-        "the Fit rows must keep recording where their quirks came from"
+        inherited, 5,
+        "the Fit rows and the GT 2 must keep recording where their quirks came from"
     );
     Ok(())
 }

@@ -20,7 +20,7 @@ Every row has one of three [`Support`](../../crates/huabridge-devices/src/profil
 | Tier | Meaning | Watch writes |
 |---|---|---|
 | `verified` | Real hardware confirmed the profile end to end (`verification.md` §8); the four non-Fit-4 Fit rows are verified by the owner's decision instead (see below). | allowed |
-| `experimental` | The model ships as experimental and its behaviour differs from a verified model's only in presentation. The row borrows that model's behaviour and has no trace of its own. | allowed only after a one-time-per-operation warning confirmation |
+| `experimental` | The row borrows a verified model's behaviour and has no trace of its own: the Huawei Watch GT 2 (Pro) borrows the Honor MagicWatch 2's. | allowed only after a one-time-per-operation warning confirmation |
 | `unverified` | No source states the model's protocol behaviour. | blocked |
 
 `ModelFamily::HarmonyFit` groups the HarmonyOS Watch Fit line: **Fit 3, Fit 4, Fit 4 Pro, Fit 5
@@ -29,6 +29,15 @@ pattern and name resource, emoji support and the device kind. None changes the t
 envelope (it stays on), the authentication path or a capability. There are no model-specific
 branches for these watches elsewhere: the transport comes from the family, the auth path from
 LinkParams and the features from the capability exchange.
+
+The **Huawei Watch GT 2 (Pro)** is `experimental`, inheriting `Quirks::HONOR_MAGICWATCH_2`.
+`HuaweiWatchGT2Coordinator` and `HonorMagicWatch2Coordinator` both extend `HuaweiBRCoordinator`
+(Bluetooth Classic, Huawei SDP UUID) on the same Kirin A1 platform and override nothing that
+changes the protocol, with one exception: the MagicWatch 2 overrides `isTransactionCrypted()` to
+`false`, the GT 2 keeps the base `true`. The GT 2 row therefore keeps the transaction envelope.
+Legacy authentication with the envelope on has not run on any watch; the first GT 2
+`diagnose --report` and `pair` are the evidence that promotes or corrects the row. The GT 2e is a
+different, Bluetooth LE model and stays untested.
 
 The four non-Fit-4 rows are `verified` by the owner's decision, without a hardware run of their own
 (`verification.md` §8 records the exception). They still record:
@@ -196,7 +205,7 @@ else. The Fit 4 keeps the contract profile id `watch-fit-4` (from
 | Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | verified |
 | Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | verified |
 | Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | verified |
-| Huawei Watch GT 2 (Pro) | `huawei-watch-gt-2` | Classic | Huawei | `devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java` | untested |
+| Huawei Watch GT 2 (Pro) | `huawei-watch-gt-2` | Classic | Huawei | `devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java` | experimental |
 | Huawei Watch GT 3 (Pro) | `huawei-watch-gt-3` | Classic | Huawei | `devices/huawei/huaweiwatchgt3/HuaweiWatchGT3Coordinator.java` | untested |
 | Huawei Watch GT 4 | `huawei-watch-gt-4` | Classic | Huawei | `devices/huawei/huaweiwatchgt4/HuaweiWatchGT4Coordinator.java` | untested |
 | Huawei Watch GT 5 (Pro) | `huawei-watch-gt-5` | Classic | Huawei | `devices/huawei/huaweiwatchgt5/HuaweiWatchGT5Coordinator.java` | untested |
