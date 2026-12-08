@@ -109,12 +109,15 @@ trace, `samples/`, PacketLogger capture or credential file attached.
 - [`README.md`](README.md) — the registry table and support tiers.
 - [`../../docs/architecture.md`](../architecture.md) — the model-quirks table.
 
-## Music upload (open)
+## Music upload
 
-A live upload of a 55 s MP3 completed: `28/02` accepted without `0x28` being advertised, every
-`28/05` chunk request answered, `28/07` acknowledged, and the watch's `25/09` metadata request
-answered (title and artist). The connection closed about 50 ms later. The track never appeared in
-the watch's music player, not after reopening it and not after a restart, and `25/04` reported no
-track frames. `Quirks::keep_link_after_music_metadata` keeps the link open for 10 s after the
-`25/09` reply and logs every following message (service, command, length) to find out whether the
-watch finishes the track only while the host stays connected.
+A live upload of a 55 s MP3 (880,266 bytes, about 120 KB/s, one connection) works without `0x28`
+being advertised: `28/02` is accepted, every `28/05` chunk request is answered, `28/07` is
+acknowledged and the watch asks for the title and artist with `25/09`.
+
+The watch adds the track to its library only if the host keeps the link open after the `25/09`
+reply. The first live upload closed about 50 ms after that reply: the transfer was acknowledged but
+the track never appeared, not after reopening the player and not after a restart, and `25/04`
+reported no track frames. With `Quirks::keep_link_after_music_metadata` the upload keeps the link
+for 10 s after the reply; the watch sent nothing in that time, and afterwards `fetch music` listed
+the track (title, artist, file name, default playlist) and it played on the watch.
