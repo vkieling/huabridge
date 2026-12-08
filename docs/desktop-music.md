@@ -322,6 +322,25 @@ Every source must pass these checks before it can enqueue:
 - **Unread library**: with no successful music read there are no capabilities, so the screen asks for
   **Sync now** instead of assuming the watch is empty or roomy.
 
+### Which watches can upload
+
+The availability gate is the reference client's `HuaweiState.supportsMusicUploading()`:
+service `0x25` must advertise command `0x04`, and the `25/04` parameters must have been read.
+There is no file-upload service entry to consult: `0x28` is not one of the 43 ids `01/02` asks
+about (`data/capabilities.md`), so a service list can never report it, and
+`HuaweiSupportProvider.onInstallApp` sends `28/02` for a music file without a `0x28` capability
+check. Gadgetbridge offers its music-management screen from `0x25/04` plus that read. An Honor
+MagicWatch 2 advertises `0x25` with commands `02` and `04`, so this build attempts the ordinary
+upload rather than refusing it. The attempt is the reference client's behaviour, not a measured
+success on that model: a live MagicWatch 2 upload has not been observed. If the watch ignores
+`28/02`, the run ends at the step timeout with the bytes it managed, and nothing outside
+`28/02`–`28/08` and `25/09` is sent.
+
+The transaction envelope follows the profile, not the upload: a model with
+`transactions_encrypted: false` sends `25/04`, the `28` exchange and `25/09` without the
+`7c`/`7d`/`7e` envelope, while `28/06` chunks still obey the watch's `28/04` `no_encrypt` flag.
+The CLI's pre-upload `25/04`/`25/05` reads and the upload therefore share the plaintext connection.
+
 The desktop estimates use `MUSIC_UPLOAD_BYTES_PER_SECOND = 70 × 1024` (70 KiB/s, displayed as
 `70 KB/s`), rounded down from the Fit 4 running rate after the macOS helper stopped polling. It is a
 planning rate, not a timed benchmark: 880,266 bytes take about 13 seconds and 3.4 MB about 48 seconds
