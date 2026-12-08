@@ -75,6 +75,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             third_party_notices,
             open_external_url,
             list_devices,
+            scan_nearby_devices,
             connection,
             startup_status,
             startup_check,

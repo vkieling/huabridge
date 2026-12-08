@@ -2575,6 +2575,27 @@ function ensureTraceStream(): void {
   }, 2_600);
 }
 
+/**
+ * The one watch the mock's nearby search reports.
+ *
+ * A fake name and address: the mock never carries a real watch's identity, and the unpaired status
+ * is what a search result for a watch this computer has never paired looks like.
+ */
+const NEARBY_DEVICE: DeviceSummary = {
+  id: "AA:BB:CC:DD:EE:FF",
+  name: "HONOR MagicWatch 2-XXX",
+  model: "Honor MagicWatch 2",
+  firmware: "",
+  addressMasked: "AA:BB:CC:xx:xx:xx",
+  pairing: "nearby",
+  lastSeen: null,
+};
+
+/** One mock watch by id, paired list or nearby result. */
+function mockDevice(id: string): DeviceSummary | undefined {
+  return [...DEVICES, NEARBY_DEVICE].find((device) => device.id === id);
+}
+
 const DEVICES: DeviceSummary[] = [
   {
     id: "dev-fit4-01",
@@ -2689,6 +2710,12 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The device list");
     return emptyIfAsked() ? [] : DEVICES;
+  },
+
+  async scanNearbyDevices() {
+    await latency();
+    failIfAsked("The nearby watch search");
+    return emptyIfAsked() ? [] : [NEARBY_DEVICE];
   },
 
   async connection() {
@@ -3866,7 +3893,7 @@ export const mockSource: DataSource = {
   async pair(deviceId, onProgress) {
     const stages: PairProgress[] = [
       { stage: "discovering", fraction: 0.08, title: "Finding the watch", detail: "Scanning the paired devices on the main channel." },
-      { stage: "selecting", fraction: 0.2, title: "Checking the watch", detail: `${DEVICES.find((device) => device.id === deviceId)?.name ?? "The watch"} answered.` },
+      { stage: "selecting", fraction: 0.2, title: "Checking the watch", detail: `${mockDevice(deviceId)?.name ?? "The watch"} answered.` },
       { stage: "connecting", fraction: 0.42, title: "Connecting", detail: "Bluetooth link open; the watch is asking for confirmation on screen." },
       { stage: "authenticating", fraction: 0.68, title: "Authenticating", detail: "Authenticating. Accept the pairing prompt on the watch." },
       { stage: "capabilities", fraction: 0.88, title: "Reading the feature list", detail: "The watch answered the feature questions." },
@@ -3880,8 +3907,8 @@ export const mockSource: DataSource = {
       onProgress({ stage: "failed", fraction: 1, title: "Pairing failed", detail: outcome.message ?? "" });
       return outcome;
     }
-    const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
-    const device = DEVICES.find((entry) => entry.id === deviceId);
+    const name = mockDevice(deviceId)?.name ?? "Watch Fit 4";
+    const device = mockDevice(deviceId);
     if (device) device.pairing = "paired";
     onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this computer.` });
     return { ok: true, deviceName: name, message: null };

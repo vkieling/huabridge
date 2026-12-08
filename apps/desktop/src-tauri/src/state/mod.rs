@@ -676,6 +676,7 @@ fn idle_detail(pairing: PairingStatus) -> &'static str {
         PairingStatus::Pending => "No Bluetooth link; the saved pairing is incomplete",
         PairingStatus::Attention => "No Bluetooth link; pairing needs attention",
         PairingStatus::Unpaired => "No Bluetooth link; this Mac has no saved pairing",
+        PairingStatus::Nearby => "No Bluetooth link; the search found this watch nearby",
     }
 }
 

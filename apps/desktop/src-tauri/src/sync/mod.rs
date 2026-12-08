@@ -118,21 +118,29 @@ pub async fn start_sync(
         .flatten();
     // The helper's paired-device name is what the user sees in macOS, the stored name is the last
     // one a run resolved, the registry label names a recognized model and only then does the shell
-    // use its neutral fallback. The product model stays in the record's `model` field and never
-    // stands in for the name; neither does the address.
-    let paired = if demo {
+    // use its neutral fallback. A watch the nearby search found but macOS has not paired yet has no
+    // paired-device entry, so the advertised name the search remembered is the next best evidence.
+    // The product model stays in the record's `model` field and never stands in for the name;
+    // neither does the address.
+    let advertised = if demo {
         None
     } else {
-        paired_device_name(&address).await
+        match paired_device_name(&address).await {
+            Some(name) => Some(name),
+            None => {
+                let remembered = state.profile_name_for(&address);
+                (!remembered.trim().is_empty()).then_some(remembered)
+            }
+        }
     };
-    if let Some(advertised) = paired.as_deref() {
+    if let Some(advertised) = advertised.as_deref() {
         state.remember_discovered_name(&address, advertised);
     }
     let identity = if demo {
         None
     } else {
         Some(queries::resolve_device_name(
-            paired.as_deref(),
+            advertised.as_deref(),
             stored.as_ref().and_then(|record| record.name.as_deref()),
             stored.as_ref().and_then(|record| record.model.as_deref()),
             &address,
@@ -148,7 +156,7 @@ pub async fn start_sync(
         String::new()
     } else {
         queries::profile_input_name(
-            paired.as_deref(),
+            advertised.as_deref(),
             stored.as_ref().and_then(|record| record.name.as_deref()),
         )
         .unwrap_or_default()

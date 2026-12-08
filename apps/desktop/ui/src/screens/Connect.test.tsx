@@ -165,6 +165,7 @@ describe("Connect watch picker", () => {
     expect(pairingPill("attention")).toEqual({ label: "Pairing rejected", tone: "warning" });
     expect(pairingPill("unpaired")).toEqual({ label: "Not paired", tone: "neutral" });
     expect(pairingPill("pending").tone).toBe("neutral");
+    expect(pairingPill("nearby")).toEqual({ label: "Nearby, not paired", tone: "neutral" });
 
     const markup = renderToStaticMarkup(
       <WatchPicker devices={[FIRST, SECOND, THIRD]} selectedId={FIRST.id} onSelect={() => {}} />,

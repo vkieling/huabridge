@@ -13,6 +13,11 @@
  * carries the phone-disconnected checkbox and the on-watch warning, which the settled panel hides.
  * A watch that already rejected the saved pairing gets the ordinary pairing flow with a warning:
  * it must not look settled or connected.
+ *
+ * The picker shows the watches macOS has paired. "Search nearby" is an explicit ten-second inquiry
+ * (never automatic) whose result replaces that list for the visit; it is the only way to reach a
+ * watch this computer has never paired. A found watch pairs through the same flow, whose first step
+ * bonds it over Bluetooth.
  */
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -36,6 +41,7 @@ import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { usePrefs } from "../lib/prefs";
 import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
+import { isNearbyWatch, pairPanelFor } from "../lib/nearby";
 import { LINUX_DOC_URL, LINUX_UNVERIFIED_NOTE, useAbout } from "../lib/platform";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
 import { IconClose } from "../components/icons";
@@ -210,7 +216,7 @@ export function PairingSteps({ stage }: { stage: PairStage }) {
  * progress, failure and retry controls visible.
  */
 export function showsSavedPairing(device: DeviceSummary | null, view: PairView): boolean {
-  return device?.pairing === "paired" && view.active === null;
+  return device !== null && pairPanelFor(device.pairing) === "settled" && view.active === null;
 }
 
 /**
@@ -390,6 +396,8 @@ export function pairingPill(pairing: PairingStatus): {
       return { label: "Pairing incomplete", tone: "neutral" };
     case "unpaired":
       return { label: "Not paired", tone: "neutral" };
+    case "nearby":
+      return { label: "Nearby, not paired", tone: "neutral" };
   }
 }
 
@@ -427,6 +435,9 @@ export function WatchPicker({
               <span className="radio-mark" aria-hidden="true" />
               <span className="grow">
                 <span className="list-title radio-card-title">{deviceDisplayName(device)}</span>
+                {device.model.trim().toLowerCase() === "unknown" ? (
+                  <span className="list-sub">Unknown model</span>
+                ) : null}
               </span>
               <Pill tone={device.accountMismatch ? "warning" : pill.tone}>
             {device.accountMismatch ? "Different account" : pill.label}
@@ -453,11 +464,19 @@ export default function Connect() {
   const [attempt, setAttempt] = useState<PairAttempt | null>(null);
   const [demoSwitching, setDemoSwitching] = useState(false);
   const [demoFailure, setDemoFailure] = useState<string | null>(null);
+  const [nearby, setNearby] = useState<{ running: boolean; results: DeviceSummary[] | null; failure: string | null }>({
+    running: false,
+    results: null,
+    failure: null,
+  });
   // `attempt.running` only becomes visible on the next render, so a double click in one tick would
   // call the pairing command twice. The ref makes the guard synchronous.
   const pairingRef = useRef(false);
+  const scanningRef = useRef(false);
 
-  const chosen = resolveDevice(devices.data, selected);
+  // A search replaces the list for this view; until one has run, the paired list is what shows.
+  const listed = nearby.results ?? devices.data;
+  const chosen = resolveDevice(listed, selected);
   const selectedId = chosen?.id ?? null;
   const view = pairView(attempt, selectedId, confirmedId);
   // An accepted saved pairing settles the panel unless this session already has an attempt for
@@ -479,14 +498,14 @@ export default function Connect() {
   const repairOpen = repairDialogOpen(search, chosen, view);
   // The saved credential belongs to the watch that completed pairing; mark that row even before
   // the device list is refetched, and never mark a different row from an old result.
-  const pickerDevices = (devices.data ?? []).map((device) =>
+  const pickerDevices = (listed ?? []).map((device) =>
     device.id === attempt?.deviceId && attempt.outcome?.ok === true
       ? { ...device, pairing: "paired" as const }
       : device,
   );
   // First run on a computer without a watch: the simulator gives the screens something to show. The
   // action only appears when the app is live and no listed watch is one the registry knows.
-  const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
+  const offerDemo = demo.data?.enabled === false && !hasKnownWatch(listed);
 
   function closeRepair() {
     const next = withoutRepairRequest(search);
@@ -516,6 +535,41 @@ export default function Connect() {
     if (!view.canPair) return;
     closeRepair();
     void pair();
+  }
+
+  /**
+   * Runs the one nearby search the user asked for.
+   *
+   * It is never automatic: it wakes the radio. The old list stays visible while it runs, then the
+   * result replaces it for this view. The choice and the phone confirmation belonged to the old
+   * list, so a new one resets both.
+   */
+  async function searchNearby() {
+    if (scanningRef.current || view.busy) return;
+    scanningRef.current = true;
+    setNearby((current) => ({ ...current, running: true, failure: null }));
+    try {
+      const results = await dataSource.scanNearbyDevices();
+      setNearby({ running: false, results, failure: null });
+      setSelected(null);
+      setConfirmedId(null);
+      closeRepair();
+    } catch (error) {
+      setNearby((current) => ({
+        running: false,
+        results: current.results,
+        failure: errorMessage(error),
+      }));
+    } finally {
+      scanningRef.current = false;
+    }
+  }
+
+  function clearSearch() {
+    setNearby((current) => ({ ...current, results: null, failure: null }));
+    setSelected(null);
+    setConfirmedId(null);
+    closeRepair();
   }
 
   async function exploreDemo() {
@@ -613,14 +667,54 @@ export default function Connect() {
               </div>
             </div>
           ) : null}
-          {devices.isPending ? (
+          <div className="inline">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void searchNearby()}
+              disabled={nearby.running || view.busy}
+            >
+              {nearby.running
+                ? "Searching nearby watches…"
+                : nearby.results === null
+                  ? "Search nearby"
+                  : "Search again"}
+            </button>
+            {nearby.results !== null ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={clearSearch}
+                disabled={nearby.running || view.busy}
+              >
+                Show paired watches
+              </button>
+            ) : null}
+            {nearby.running ? (
+              <span className="note-text" role="status">
+                The search takes about 10 seconds.
+              </span>
+            ) : null}
+          </div>
+
+          {nearby.failure ? (
+            <ErrorBlock title="The nearby search failed" message={nearby.failure} />
+          ) : null}
+
+          {devices.isPending && nearby.results === null ? (
             <LoadingBlock rows={2} label="Loading devices" />
-          ) : devices.isError ? (
+          ) : devices.isError && nearby.results === null ? (
             <ErrorBlock message={errorMessage(devices.error)} onRetry={() => void devices.refetch()} />
-          ) : !devices.data || devices.data.length === 0 ? (
-            <EmptyState title="No paired watch found" action={offerDemo ? demoAction : undefined}>
-              Put the watch in pairing mode and check Bluetooth on this computer.
-            </EmptyState>
+          ) : !listed || listed.length === 0 ? (
+            nearby.results !== null ? (
+              <EmptyState title="No watch found nearby">
+                Wake the watch, keep it close to this computer, and turn the phone's Bluetooth off.
+              </EmptyState>
+            ) : (
+              <EmptyState title="No paired watch found" action={offerDemo ? demoAction : undefined}>
+                Put the watch in pairing mode and check Bluetooth on this computer.
+              </EmptyState>
+            )
           ) : (
             <>
               <WatchPicker
@@ -629,6 +723,12 @@ export default function Connect() {
                 disabled={view.busy}
                 onSelect={chooseDevice}
               />
+              {chosen && isNearbyWatch(chosen.pairing) ? (
+                <p className="note-text" style={{ margin: 0 }}>
+                  <strong>Found nearby.</strong> Pairing adds {watchName} to this computer for the
+                  first time. Keep the watch close and accept the confirmation on it.
+                </p>
+              ) : null}
               <p className="note-text" style={{ margin: 0 }}>
                 <strong>Saved pairing</strong> means this computer has a credential for the watch. It
                 does not mean the watch is connected.
