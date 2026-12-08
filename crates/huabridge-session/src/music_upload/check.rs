@@ -67,6 +67,13 @@ impl UploadCapabilities {
 /// the separate capability read; `Intent::UploadMusic` therefore allows these two reads and
 /// nothing else new (`docs/data/music-upload.md`, "One connection for the check and the upload").
 ///
+/// The availability gate is the reference client's `HuaweiState.supportsMusicUploading()`, which
+/// asks for `0x25/04`. There is no file-upload service entry to consult: `0x28` is not one of the
+/// 43 ids `01/02` asks about, and `HuaweiSupportProvider.onInstallApp` sends `28/02` for a music
+/// file without a `0x28` capability check. A watch that advertises `0x25/04` — the Honor
+/// MagicWatch 2 does — therefore takes the ordinary upload path instead of being refused
+/// (`docs/desktop-music.md`, "Which watches can upload").
+///
 /// # Errors
 ///
 /// [`MusicUploadError::Area`] when the watch does not advertise the music service, a channel
