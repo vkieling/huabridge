@@ -114,11 +114,15 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
   `0f/04` Weather pushes never appear (`SimWatch::account_pushes_sent()` is 0), and the device
   reads do not require the envelope. The session limit and music/watchface behaviors are never
   armed by the model; they remain opt-in `SimConfig` models for tests.
-- **Capabilities.** The map drops service `0x0f` (legacy watchface gate), `0x25` (music) and
-  `0x27` (watchfaces), and removes commands `1a/05` and `1a/06` from the account service. It
-  advertises only expanded bit 107. Activity, heart rate, sleep and workouts stay advertised.
-  `fetch music`, `fetch watchfaces` and `fetch contacts` therefore report `Skipped` from the
-  watch's own capability answer, not from a model list.
+- **Capabilities.** The map is the live answer, exactly
+  `01 02 04 07 08 09 0a 0b 0c 0f 16 17 18 19 1a 20 25 27 2a 2b 2e 32`: the Fit 4's `0x14`,
+  `0x1b`, `0x30`, `0x34` and `0x35` are removed, while music (`0x25`) and watchfaces (`0x27`,
+  plus the legacy `0x0f` gate) stay. Their command sets also follow the live answer (`25` =
+  `02 04`, `27` = `01`), and the account service keeps neither `1a/05` nor `1a/06`. It advertises
+  only expanded bit 107. Activity, heart rate, sleep and workouts stay advertised.
+  `fetch contacts` reports `Skipped` from the watch's own capability answer, and `fetch files`
+  does too: the watch has no `0x2C` and no dictionary-sleep bit, so the files area skips before
+  probing new sync instead of timing out on `2C/01`.
 - **Dataset.** The same deterministic generator, then trimmed to 7 days and given the model's fake
   identity (`MagicWatch 2 SIM`, `SIM-HW-MW2`, `SIM-9.0.0.2`, serial `SIM0000000002`, battery 71 %).
   The TruSleep dictionary file is cleared because bit 143 is not advertised. Every value is still

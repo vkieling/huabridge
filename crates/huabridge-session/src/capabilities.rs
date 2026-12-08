@@ -10,8 +10,10 @@ use huabridge_devices::profile::DeviceProfile;
 use huabridge_devices::quirks::Quirks;
 use huabridge_proto::codec::account::SERVICE as ACCOUNT_SERVICE;
 use huabridge_proto::codec::capabilities::{
-    self, Capabilities, CapabilityError, DiscoveredCapabilities, KNOWN_SERVICES, known_commands,
+    self, Capabilities, CapabilityError, DiscoveredCapabilities, ExpandedCapability,
+    KNOWN_SERVICES, known_commands,
 };
+use huabridge_proto::codec::file_transfer;
 
 use crate::channel::{ChannelError, EncryptedChannel, EncryptedRequest};
 
@@ -42,6 +44,24 @@ impl SessionCapabilities {
             supports_expanded_capabilities: discovered.supports_expanded_capabilities,
             requested_command_services,
         }
+    }
+
+    /// True when the watch gives positive evidence of the new-sync file service (`0x2C`).
+    ///
+    /// `0x2C` is one of the services the `01/02` query cannot discover
+    /// (`docs/data/capabilities.md`), so the files area must not probe it just because the watch
+    /// answers some other area. An advertisement of `0x2C` itself counts, and so does expanded bit
+    /// 143: the dictionary-sleep file is only delivered over `0x2C`, so a watch that advertises it
+    /// has the new-sync download path (`docs/data/files.md`). Without either, the files area skips
+    /// itself before sending `2C/01`, whose unanswered wait is what timed out on the Honor
+    /// MagicWatch 2.
+    #[must_use]
+    pub fn supports_new_sync_files(&self) -> bool {
+        self.capabilities
+            .supports_service(file_transfer::SERVICE_NEW_SYNC)
+            || self
+                .capabilities
+                .has_bit(ExpandedCapability::DICT_SLEEP_SYNC)
     }
 }
 

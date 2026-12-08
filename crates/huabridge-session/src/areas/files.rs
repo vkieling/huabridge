@@ -16,6 +16,12 @@
 //! `settings decide new vs old sync`: `01/31` bits `0x02` (TruSleep) and `0x04` (RRI). A failed
 //! settings read falls back to new sync, like the Swift `?? true`.
 //!
+//! The area only runs on positive new-sync evidence ([`crate::capabilities::SessionCapabilities::supports_new_sync_files`]):
+//! `0x2C` is not part of the `01/02` query, so a watch with neither an advertised `0x2C` nor the
+//! dictionary-sleep bit 143 is skipped (`service 0x2c`) rather than probed with `2C/01`. That wait
+//! is what timed out on the Honor MagicWatch 2, which advertises `0x0A` but not its download
+//! commands.
+//!
 //! Long reads resume across connections: [`read_resuming`] keeps every finished
 //! sub-read, the workout list and each finished GPS/PDR entry in a [`FilesResume`], so a live
 //! connection can end after the watch's 26–30 s limit and the next one continues with the next
@@ -677,6 +683,14 @@ pub(crate) async fn read_resuming_timed(
     budget: &mut ConnectionBudget,
     timing: &mut FilesTiming,
 ) -> Result<FilesRead, AreaError> {
+    // `0x2C` cannot be discovered through `01/02`, so the gate uses the new-sync evidence the
+    // capabilities do carry (the service itself, or bit 143). A watch without it (the Honor
+    // MagicWatch 2) must never be probed with `2C/01`: the watch does not answer and the area used
+    // to fail on a timeout instead of skipping.
+    if !session.capabilities().supports_new_sync_files() {
+        return Err(AreaError::Unsupported("service 0x2c".to_owned()));
+    }
+
     let capabilities = &session.capabilities().capabilities;
     let tru_sleep_supported = capabilities.supports_command(0x07, 0x16);
     let stress_supported = capabilities.supports_command(0x20, 0x09);
