@@ -1,0 +1,54 @@
+# Hosted macOS arm64 runners are sometimes short of capacity: GitHub then cancels a job before any
+# step runs ("The job was not acquired by Runner"), and how long it waits is not configurable. This
+# re-runs only those unstarted jobs, at most five times, and only for the newest CI run of a branch.
+# A job that started and failed is a real failure and is never re-run.
+#
+# workflow_run workflows run from the default branch, so changes here take effect once merged.
+name: Re-run unstarted CI jobs
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: Re-run jobs that never got a runner
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run unstarted jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          set -euo pipefail
+
+          # A newer CI run for the branch supersedes this one; do not revive it.
+          newest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$BRANCH" -f per_page=1 -X GET --jq '.workflow_runs[0].id')
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "Run $RUN_ID is superseded by $newest; not re-running."
+            exit 0
+          fi
+
+          # Cancelled with no steps: GitHub never found a runner for the job.
+          unstarted=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          if [ "$unstarted" -eq 0 ]; then
+            echo "No unstarted jobs in attempt $ATTEMPT; a real failure is not re-run."
+            exit 0
+          fi
+
+          echo "Re-running $unstarted unstarted job(s) of run $RUN_ID (attempt $ATTEMPT of at most 6)."
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"
