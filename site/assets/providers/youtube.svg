@@ -1,0 +1,9 @@
+<!-- YouTube mark: Tabler Icons "brand-youtube" outline, v3.52.0 (https://tabler.io/icons),
+     MIT License, Copyright (c) 2020-2026 Paweł Kuna. Only the path geometry is copied from
+     apps/desktop/ui/src/screens/music/MusicTabIcon.tsx; the SVG wrapper is local. YouTube is a
+     trademark of Google LLC, used only to identify the service. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"
+     stroke="#FF0000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2 8a4 4 0 0 1 4 -4h12a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-12a4 4 0 0 1 -4 -4v-8" />
+  <path d="M10 9l5 3l-5 3l0 -6" />
+</svg>
