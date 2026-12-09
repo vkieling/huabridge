@@ -289,8 +289,8 @@ distribution.
 | MapLibre GL JS | 6.19.0 | BSD-3-Clause | Route-map renderer; its actual BSD license and bundled third-party notices are below and under \`LICENSES/npm/\`. |
 | uPlot | 1.6.32 | MIT | Chart renderer; its actual MIT text is below and under \`LICENSES/npm/\`. |
 | React, React DOM, React Router, TanStack Query, Radix Dialog, Tauri API, TSLib | see npm sections | MIT (Tauri API: Apache-2.0 OR MIT; TSLib: 0BSD) | Front-end runtime; actual notices are below. |
-| Tabler Icons path data | 3.52.0 | MIT | Vendored \`<path>\` geometry only, in \`WorkoutKindIcon.tsx\` and \`MusicTabIcon.tsx\`; the actual MIT text is in \`apps/desktop/ui/src/components/TABLER_ICONS_LICENSE.md\`. |
-| Simple Icons path data (Pocket Casts, Apple Music) | see file | CC0-1.0 | Vendored \`<path>\` geometry only, in \`MusicTabIcon.tsx\`; the CC0 text and the Simple Icons statement are in \`apps/desktop/ui/src/components/TABLER_ICONS_LICENSE.md\`. |
+| Tabler Icons path data | 3.52.0 | MIT | Vendored \`<path>\` geometry only, in \`WorkoutKindIcon.tsx\`, \`MusicTabIcon.tsx\` and the standalone marks under \`branding/providers/\` (copied to \`site/assets/providers/\`); the actual MIT text is in \`apps/desktop/ui/src/components/TABLER_ICONS_LICENSE.md\`. |
+| Simple Icons path data (Pocket Casts, Apple Music) | see file | CC0-1.0 | Vendored \`<path>\` geometry only, in \`MusicTabIcon.tsx\` and the standalone marks under \`branding/providers/\` (copied to \`site/assets/providers/\`); the CC0 text and the Simple Icons statement are in \`apps/desktop/ui/src/components/TABLER_ICONS_LICENSE.md\`. |
 
 ## Rust dependencies
 
