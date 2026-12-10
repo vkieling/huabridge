@@ -1,7 +1,7 @@
 # HuaBridge
 
 Desktop and CLI access to Huawei watches. The Watch Fit 4 and the Honor MagicWatch 2 are verified on
-real hardware, the rest of the Fit family by owner decision, and the GT 2 (Pro) is experimental;
+real hardware; the Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and GT 2 (Pro) are experimental;
 `docs/devices/README.md` is the source of truth for tiers. Gadgetbridge's Huawei implementation is
 the protocol reference, and the model quirks in `docs/` bind equally.
 `CONTRIBUTING.md` is normative for humans. Area rules live in the `AGENTS.md` beside the code
