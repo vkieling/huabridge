@@ -450,49 +450,6 @@
       </div>
     </section>
 
-    <section class="section" id="simulator">
-      <div class="frame split split-reverse">
-        <div class="split-text">
-          <h2 data-reveal>A whole watch, without the watch.</h2>
-          <p class="section-lede" data-reveal>
-            The simulator is a full virtual watch, not a fixture loader. It runs the same connect,
-            authenticate and read code as a live link, and its scenarios replay the failures that
-            are hard to reproduce on a desk.
-          </p>
-          <ol class="steps" data-reveal>
-            <li>
-              <strong>Pick a scenario.</strong>
-              <span>First bind, resumed bind, forgotten step, bad proof, busy phone, a dropped file, a slow link or an unknown model.</span>
-            </li>
-            <li>
-              <strong>Run the real command.</strong>
-              <span>Swap the device address for <code>--sim</code>. The session, store and report are the same code paths.</span>
-            </li>
-            <li>
-              <strong>Look at the same screens.</strong>
-              <span>The desktop app's demo mode reads synthetic data through its ordinary screens.</span>
-            </li>
-          </ol>
-          <p class="inline-note" data-reveal>
-            Scenarios: <code>default</code>, <code>first-bind</code>, <code>resume-bind</code>,
-            <code>forgotten-step1</code>, <code>bad-proof</code>, <code>phone-busy</code>,
-            <code>drop-mid-file</code>, <code>slow-link</code> and <code>unknown-model</code>.
-          </p>
-        </div>
-        <div class="terminal" data-reveal>
-          <div class="terminal-title">Try the CLI without a watch</div>
-          <pre><code><span class="prompt">$</span> cargo run -p huabridge-cli -- fetch all --sim default --json
-
-<span class="prompt">$</span> cargo run -p huabridge-cli -- pair --sim first-bind --confirm-same-account-pair
-
-<span class="prompt">$</span> cargo run -p huabridge-cli -- devices
-
-<span class="prompt">$</span> scripts/build-cli-app.sh
-<span class="prompt">$</span> target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-cli doctor</code></pre>
-        </div>
-      </div>
-    </section>
-
     <section class="section band" id="privacy">
       <div class="frame split">
         <div class="split-text">
@@ -532,49 +489,27 @@
     </section>
 
     <section class="section" id="build">
-      <div class="frame">
-        <div class="section-head">
+      <div class="frame build">
+        <div class="build-text">
           <h2 data-reveal>Build it from source.</h2>
           <p class="section-lede" data-reveal>
-            HuaBridge is a Rust workspace with a Tauri 2 desktop shell, a React UI and a Swift
-            Bluetooth helper. Build the CLI wrapper first; it carries the Bluetooth usage
-            description macOS requires.
+            A Rust workspace with a Tauri 2 desktop shell, a React UI and a Swift Bluetooth helper.
+            You need rustup, Node.js 22 and, on macOS, Xcode.
+          </p>
+          <p class="build-links" data-reveal>
+            <a href="https://github.com/vkieling/huabridge/blob/main/docs/building.md">Building guide</a>
+            <a href="https://github.com/vkieling/huabridge/blob/main/docs/cli.md">CLI reference</a>
+            <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">Contributing</a>
           </p>
         </div>
-        <div class="build-grid">
-          <div class="build-requirements" data-reveal>
-            <h3>What you need</h3>
-            <ul>
-              <li><strong>Rust</strong> through rustup, on the stable toolchain pinned by <code>rust-toolchain.toml</code>.</li>
-              <li><strong>Node.js 22</strong> and npm, for the desktop UI.</li>
-              <li><strong>Xcode and Swift</strong> on macOS, for the Bluetooth helper and the app bundle.</li>
-              <li><strong>ShellCheck</strong> and <strong>actionlint</strong> only for the full offline gate.</li>
-            </ul>
-            <p class="note">
-              <code>scripts/check.sh</code> runs formatting, clippy, the Rust tests, <code>swift test</code>
-              and the UI build, lint and tests. It never connects to a watch.
-            </p>
-          </div>
-          <div class="build-commands" data-reveal>
-            <div class="code-block">
-              <div class="code-title">CLI, with the macOS helper</div>
-              <pre><code>git clone https://github.com/<wbr>vkieling/<wbr>huabridge
+        <div class="code-block" data-reveal>
+          <pre><code>git clone https://github.com/<wbr>vkieling/<wbr>huabridge
 cd huabridge
+<span class="comment"># CLI, macOS bundle</span>
 scripts/build-cli-app.sh
-target/HuaBridge.app/<wbr>Contents/<wbr>MacOS/<wbr>huabridge-cli doctor</code></pre>
-            </div>
-            <div class="code-block">
-              <div class="code-title">Desktop app</div>
-              <pre><code>scripts/relaunch-desktop.sh --build-only</code></pre>
-            </div>
-          </div>
+<span class="comment"># desktop app</span>
+scripts/relaunch-desktop.sh --build-only</code></pre>
         </div>
-        <nav class="build-links" aria-label="Further reading" data-reveal>
-          <a href="https://github.com/vkieling/huabridge/blob/main/docs/building.md">Building: host tools, CLI and desktop bundles</a>
-          <a href="https://github.com/vkieling/huabridge/blob/main/docs/cli.md">CLI: commands, simulator and data areas</a>
-          <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">CONTRIBUTING: the offline gate and live-watch rules</a>
-          <a href="https://github.com/vkieling/huabridge/tree/main/docs">Documentation: protocol, data and the simulator</a>
-        </nav>
       </div>
     </section>
 
