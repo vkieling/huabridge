@@ -1,9 +1,6 @@
-<!-- YouTube mark: Tabler Icons "brand-youtube" outline, v3.52.0 (https://tabler.io/icons),
-     MIT License, Copyright (c) 2020-2026 Paweł Kuna. Only the path geometry is copied from
-     apps/desktop/ui/src/screens/music/MusicTabIcon.tsx; the SVG wrapper is local. YouTube is a
-     trademark of Google LLC, used only to identify the service. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"
-     stroke="#FF0000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M2 8a4 4 0 0 1 4 -4h12a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-12a4 4 0 0 1 -4 -4v-8" />
-  <path d="M10 9l5 3l-5 3l0 -6" />
+<!-- YouTube app tile: white glyph from Simple Icons "youtube", https://simpleicons.org, CC0 1.0 Universal.
+     Only the path data is copied; the tile wrapper is local. YouTube is a trademark of Google LLC, used only to identify the service. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="YouTube">
+  <rect width="48" height="48" rx="10.5" fill="#FF0000"/>
+  <path transform="translate(9.60 9.60) scale(1.2)" fill="#FFFFFF" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
 </svg>

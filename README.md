@@ -22,10 +22,10 @@ real hardware.
 
 <p align="center">
   <strong>Send music to your watch from</strong><br>
-  <img src="branding/providers/spotify.svg" height="28" alt="Spotify">
-  <img src="branding/providers/youtube.svg" height="28" alt="YouTube">
-  <img src="branding/providers/apple-music.svg" height="28" alt="Apple Music">
-  <img src="branding/providers/pocket-casts.svg" height="28" alt="Pocket Casts">
+  <img src="branding/providers/spotify.svg" height="32" alt="Spotify">
+  <img src="branding/providers/youtube.svg" height="32" alt="YouTube">
+  <img src="branding/providers/apple-music.svg" height="32" alt="Apple Music">
+  <img src="branding/providers/pocket-casts.svg" height="32" alt="Pocket Casts">
   and local files
 </p>
 

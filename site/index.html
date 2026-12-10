@@ -67,64 +67,23 @@
           your machine — no HuaBridge account, no telemetry.
         </p>
 
-        <ul class="hero-features" data-reveal aria-label="Jump to a feature">
-          <li>
-            <a href="#health">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                <path d="M20.8 5.6a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.6-1.6a5.1 5.1 0 0 0-7.2 7.2L12 21.6l8.8-8.8a5.1 5.1 0 0 0 0-7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path>
-                <path d="M3.5 12.4h4l1.6-3 2.2 6 1.8-4h7.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
-              </svg>
-              Health
-            </a>
-          </li>
-          <li>
-            <a href="#workouts">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                <path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
-              </svg>
-              Workouts
-            </a>
-          </li>
-          <li>
-            <a href="#music">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                <path d="M9 18V5.5l10-1.5v12.5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path>
-                <circle cx="6.5" cy="18" r="2.5" stroke="currentColor" stroke-width="1.7"></circle>
-                <circle cx="16.5" cy="16.5" r="2.5" stroke="currentColor" stroke-width="1.7"></circle>
-              </svg>
-              Music
-            </a>
-          </li>
-          <li>
-            <a href="#faces">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                <rect x="6" y="3" width="12" height="18" rx="3.5" stroke="currentColor" stroke-width="1.7"></rect>
-                <path d="M10 6h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
-                <circle cx="12" cy="13" r="3.4" stroke="currentColor" stroke-width="1.7"></circle>
-                <path d="M12 11.6V13l1 .7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path>
-              </svg>
-              Watch faces
-            </a>
-          </li>
-        </ul>
-
         <div class="hero-actions">
           <a class="button" href="https://github.com/vkieling/huabridge/releases/latest">Download</a>
           <a class="button button-secondary" href="https://github.com/vkieling/huabridge">Get the source</a>
         </div>
 
-        <div class="hero-sources" data-reveal>
+        <div class="hero-sources">
           <p class="sources-label">Sends music from</p>
           <ul class="source-logos">
-            <li><img src="assets/providers/spotify.svg" width="22" height="22" alt="Spotify" title="Spotify"></li>
-            <li><img src="assets/providers/youtube.svg" width="22" height="22" alt="YouTube and YouTube Music" title="YouTube and YouTube Music"></li>
-            <li><img src="assets/providers/apple-music.svg" width="22" height="22" alt="Apple Music" title="Apple Music"></li>
-            <li><img src="assets/providers/pocket-casts.svg" width="22" height="22" alt="Pocket Casts" title="Pocket Casts"></li>
+            <li><img src="assets/providers/spotify.svg" width="32" height="32" alt="Spotify" title="Spotify"></li>
+            <li><img src="assets/providers/youtube.svg" width="32" height="32" alt="YouTube and YouTube Music" title="YouTube and YouTube Music"></li>
+            <li><img src="assets/providers/apple-music.svg" width="32" height="32" alt="Apple Music" title="Apple Music"></li>
+            <li><img src="assets/providers/pocket-casts.svg" width="32" height="32" alt="Pocket Casts" title="Pocket Casts"></li>
+            <li><img src="assets/providers/files.svg" width="32" height="32" alt="Local files" title="Local files"></li>
           </ul>
-          <p class="sources-note">and local files</p>
         </div>
 
-        <figure class="hero-shot" data-reveal>
+        <figure class="shot hero-shot">
           <picture>
             <source media="(prefers-color-scheme: dark) and (max-width: 620px)" srcset="assets/shots/today-crop-dark.webp">
             <source media="(max-width: 620px)" srcset="assets/shots/today-crop-light.webp">
@@ -146,51 +105,20 @@
             One sync fills Today, Trends and Sleep from the watch. Each screen reads the local
             store, so yesterday or last month opens without a watch nearby.
           </p>
-          <ul class="feature-list" data-reveal>
-            <li>
-              <strong>Today</strong>
-              <span>
-                Steps, calories, heart rate, stress, blood oxygen and sleep score for the day, with
-                a through-the-day chart and last night's summary.
-              </span>
-            </li>
-            <li>
-              <strong>Trends</strong>
-              <span>
-                The same daily measures over the weeks and months already stored on your machine.
-              </span>
-            </li>
-            <li>
-              <strong>Sleep stages</strong>
-              <span>
-                Light, REM, deep and awake periods from the detailed TruSleep file. A night the
-                watch only timed is labelled that way, not filled in.
-              </span>
-            </li>
-            <li>
-              <strong>Heart-rate zones</strong>
-              <span>
-                Configurable zones that use the watch's own zone method, so the boundaries match
-                the watch.
-              </span>
-            </li>
+          <ul class="feature-grid" data-reveal>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h1M20 12h1M12 3v1M12 20v1M5.6 5.6l.7.7M17.7 17.7l.7.7M5.6 18.4l.7-.7M17.7 6.3l.7-.7"></path><circle cx="12" cy="12" r="4"></circle></svg><strong>Today</strong><span>Steps, calories, heart rate, stress, SpO₂ and sleep score, with a through-the-day chart.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19h16M4 15l4-6 4 3 4-6 4 4"></path></svg><strong>Trends</strong><span>The same daily measures over the weeks and months already stored.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"></path></svg><strong>Sleep stages</strong><span>Light, REM, deep and awake from TruSleep; a night the watch only timed says so.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 1 1 12 6a5 5 0 1 1 7.5 6.6zM7 12h2.5l1.5-2.5 2 4 1.5-1.5H17"></path></svg><strong>Heart-rate zones</strong><span>Zones use the watch's own method, so the boundaries match it.</span></li>
           </ul>
         </div>
-        <figure class="shot-frame shot-stack" data-reveal>
+        <figure class="shot" data-reveal>
           <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="assets/shots/today-crop-dark.webp">
-            <img src="assets/shots/today-crop-light.webp" width="1146" height="610" loading="lazy"
-              alt="A close crop of the Today screen: six daily measures, a through-the-day chart for steps, heart rate and stress, and last night's sleep summary.">
-          </picture>
-          <picture class="shot-secondary">
             <source media="(prefers-color-scheme: dark)" srcset="assets/shots/sleep-dark.webp">
             <img src="assets/shots/sleep-light.webp" width="1440" height="900" loading="lazy"
               alt="Sleep screen: the night list with scores, and a stage chart for Sunday 22 November with light, REM and deep stages.">
           </picture>
-          <figcaption>
-            Daily measures and the through-the-day chart, then the night list and a stage chart
-            from the detailed sleep file. Demo mode, synthetic data.
-          </figcaption>
+          <figcaption>The night list and a stage chart from the detailed sleep file. Demo mode, synthetic data.</figcaption>
         </figure>
       </div>
     </section>
@@ -204,32 +132,14 @@
             The Workouts screen puts one row per sport beside the same span a week, month or year
             earlier, so a longer ride or a quieter week is visible without a spreadsheet.
           </p>
-          <ul class="feature-list" data-reveal>
-            <li>
-              <strong>Per-sport overview</strong>
-              <span>
-                Sessions, recorded time, distance and elevation for the chosen calendar period,
-                with the prior period underneath.
-              </span>
-            </li>
-            <li>
-              <strong>Sessions in detail</strong>
-              <span>
-                Samples, splits and the watch's GPS track on a map. A missing measure is shown as a
-                dash, not as a zero.
-              </span>
-            </li>
-            <li>
-              <strong>Personal bests</strong>
-              <span>Computed from the summaries already stored, never from guesswork.</span>
-            </li>
-            <li>
-              <strong>Export</strong>
-              <span>GPX and TCX per workout, plus a daily CSV, written to the app's data folder.</span>
-            </li>
+          <ul class="feature-grid" data-reveal>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM4 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z"></path></svg><strong>Per-sport overview</strong><span>Sessions, time, distance and elevation, with the prior period underneath.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg><strong>Sessions in detail</strong><span>Samples, splits and the GPS track on a map; a missing measure is a dash, not a zero.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 9H5.5a2.5 2.5 0 0 1 0-5H7M17 9h1.5a2.5 2.5 0 0 0 0-5H17"></path></svg><strong>Personal bests</strong><span>Computed from the stored summaries, never guessed.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"></path></svg><strong>Export</strong><span>GPX and TCX per workout plus a daily CSV, in the app's data folder.</span></li>
           </ul>
         </div>
-        <figure class="shot-frame" data-reveal>
+        <figure class="shot" data-reveal>
           <picture>
             <source media="(prefers-color-scheme: dark)" srcset="assets/shots/workouts-dark.webp">
             <img src="assets/shots/workouts-light.webp" width="1440" height="900" loading="lazy"
@@ -254,52 +164,43 @@
           </p>
         </div>
 
-        <div class="music-grid">
-          <figure class="shot-frame" data-reveal>
-            <img src="assets/shots/music-light.webp" width="1440" height="900" loading="lazy"
-              alt="Music screen: storage and accepted formats, two playlists, and the four tracks stored on the watch.">
-            <figcaption>
-              Storage, accepted formats, playlists and the tracks on the watch, as demo mode shows
-              them.
-            </figcaption>
-          </figure>
+        <ul class="provider-grid" data-reveal aria-label="Music sources">
+          <li class="provider">
+            <img src="assets/providers/spotify.svg" width="40" height="40" alt="">
+            <strong>Spotify</strong>
+            <span>Public playlists, albums and tracks, via your spotDL.</span>
+          </li>
+          <li class="provider">
+            <img src="assets/providers/youtube.svg" width="40" height="40" alt="">
+            <strong>YouTube Music</strong>
+            <span>Playlists, mixes and YouTube links too, via your yt-dlp and ffmpeg.</span>
+          </li>
+          <li class="provider">
+            <img src="assets/providers/apple-music.svg" width="40" height="40" alt="">
+            <strong>Apple Music</strong>
+            <span>Public playlist and album links, matched on YouTube.</span>
+          </li>
+          <li class="provider">
+            <img src="assets/providers/pocket-casts.svg" width="40" height="40" alt="">
+            <strong>Pocket Casts</strong>
+            <span>Sign in, pick episodes, get the publisher's audio.</span>
+          </li>
+          <li class="provider">
+            <img src="assets/providers/files.svg" width="40" height="40" alt="">
+            <strong>Files</strong>
+            <span>An audio file already on this computer.</span>
+          </li>
+        </ul>
 
-          <ul class="provider-grid" data-reveal aria-label="Music sources">
-            <li class="provider">
-              <img src="assets/providers/spotify.svg" width="26" height="26" alt="">
-              <strong>Spotify</strong>
-              <span>Public playlists, albums and tracks, resolved with your spotDL.</span>
-            </li>
-            <li class="provider">
-              <img src="assets/providers/youtube.svg" width="26" height="26" alt="">
-              <strong>YouTube &amp; YouTube Music</strong>
-              <span>Public playlists, mixes and videos, downloaded with your yt-dlp and ffmpeg.</span>
-            </li>
-            <li class="provider">
-              <img src="assets/providers/apple-music.svg" width="26" height="26" alt="">
-              <strong>Apple Music</strong>
-              <span>Public playlist and album links, matched on YouTube with your yt-dlp.</span>
-            </li>
-            <li class="provider">
-              <img src="assets/providers/pocket-casts.svg" width="26" height="26" alt="">
-              <strong>Pocket Casts</strong>
-              <span>Sign in, pick episodes, and download the publisher's audio.</span>
-            </li>
-            <li class="provider">
-              <svg class="provider-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path>
-                <path d="M10 15.5V11l4.5-.8v4.3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path>
-                <circle cx="8.9" cy="15.6" r="1.1" fill="currentColor"></circle>
-                <circle cx="13.4" cy="14.6" r="1.1" fill="currentColor"></circle>
-              </svg>
-              <strong>Files</strong>
-              <span>An audio file already on this computer.</span>
-            </li>
-          </ul>
-        </div>
+        <figure class="shot music-shot" data-reveal>
+          <img src="assets/shots/music-light.webp" width="1440" height="900" loading="lazy"
+            alt="Music screen: storage and accepted formats, two playlists, and the four tracks stored on the watch.">
+          <figcaption>Storage, accepted formats, playlists and the tracks on the watch, as demo mode shows them.</figcaption>
+        </figure>
 
         <div class="music-notes">
           <div class="music-note" data-reveal>
+            <svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h10M4 18h7M16 15l3 3-3 3"></path></svg>
             <h3>One transfer at a time</h3>
             <p>
               The Transfers tab shows every upload and delete in a single queue. It runs one item
@@ -308,6 +209,7 @@
             </p>
           </div>
           <div class="music-note" data-reveal>
+            <svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"></path></svg>
             <h3>Writes you confirm</h3>
             <p>
               Uploading or deleting a track changes the watch, so it starts from an explicit
@@ -332,30 +234,15 @@
             Watch settings lists the faces installed on the watch, switches the active one, and
             removes faces you added. Alarms keep their repeat days, so the week stays set.
           </p>
-          <ul class="feature-list" data-reveal>
-            <li>
-              <strong>Inspect</strong>
-              <span>
-                Installed faces, their parameters and display names, exactly as the watch reports
-                them.
-              </span>
-            </li>
-            <li>
-              <strong>Activate</strong>
-              <span>Switch the active face from the desktop, without reaching for the watch.</span>
-            </li>
-            <li>
-              <strong>Delete</strong>
-              <span>Remove a face you added; the watch's own face stays.</span>
-            </li>
-            <li>
-              <strong>Alarms</strong>
-              <span>Event and smart alarms with their repeat days and the next alarm.</span>
-            </li>
+          <ul class="feature-grid" data-reveal>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg><strong>Inspect</strong><span>Installed faces, parameters and names, exactly as the watch reports them.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 12l2.5 2.5 4.5-5"></path><circle cx="12" cy="12" r="9"></circle></svg><strong>Activate</strong><span>Switch the active face from the desktop.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path></svg><strong>Delete</strong><span>Remove a face you added; the watch's own face stays.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 10v3l2 2M5 4 3 6M19 4l2 2"></path><circle cx="12" cy="13" r="7"></circle></svg><strong>Alarms</strong><span>Event and smart alarms with repeat days and the next alarm.</span></li>
           </ul>
         </div>
 
-        <figure class="faces-figure" data-reveal>
+        <figure class="faces-figure shot" data-reveal>
           <div class="faces-board" aria-hidden="true">
             <div class="face-grid">
               <div class="face-card">

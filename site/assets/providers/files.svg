@@ -1,0 +1,6 @@
+<!-- Files app tile: white glyph from Tabler Icons "folder" (filled), 3.52.0, https://tabler.io/icons, MIT (apps/desktop/ui/src/components/TABLER_ICONS_LICENSE.md).
+     Only the path data is copied; the tile wrapper is local. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Files">
+  <rect width="48" height="48" rx="10.5" fill="#6B7280"/>
+  <path transform="translate(9.60 9.60) scale(1.2)" fill="#FFFFFF" d="M9 3a1 1 0 0 1 .608 .206l.1 .087l2.706 2.707h6.586a3 3 0 0 1 2.995 2.824l.005 .176v8a3 3 0 0 1 -2.824 2.995l-.176 .005h-14a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-11a3 3 0 0 1 2.824 -2.995l.176 -.005h4z"/>
+</svg>
