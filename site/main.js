@@ -81,34 +81,43 @@ if (select) {
   select.addEventListener("change", () => render(select.value));
 }
 
-if ("IntersectionObserver" in window) {
-  document.documentElement.classList.add("js");
-
-  const items = Array.from(document.querySelectorAll("[data-reveal]"));
+// Reveal on scroll. Content is visible by default: only items wholly below the viewport are
+// hidden, and only when motion is allowed and IntersectionObserver exists, so anchor jumps,
+// headless screenshots and failed observers never leave a section blank.
+const motionOk = window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+if (motionOk && "IntersectionObserver" in window) {
+  const below = (item) => item.getBoundingClientRect().top > window.innerHeight;
+  const show = (item) => {
+    item.classList.add("reveal-run");
+    item.classList.remove("reveal-pending");
+  };
+  const pending = Array.from(document.querySelectorAll("[data-reveal]")).filter(below);
   const groups = new Map();
-
-  for (const item of items) {
-    const group = item.closest("section") || document.body;
-    const index = groups.get(group) || 0;
-    groups.set(group, index + 1);
-    item.style.setProperty("--reveal-delay", `${Math.min(index * 70, 280)}ms`);
-  }
 
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add("is-in");
+        if (!entry.isIntersecting && below(entry.target)) continue;
+        show(entry.target);
         observer.unobserve(entry.target);
       }
     },
     { rootMargin: "0px 0px -6% 0px", threshold: 0.04 },
   );
 
-  for (const item of items) observer.observe(item);
+  for (const item of pending) {
+    const group = item.closest("section") || document.body;
+    const index = groups.get(group) || 0;
+    groups.set(group, index + 1);
+    item.style.setProperty("--reveal-delay", `${Math.min(index * 70, 280)}ms`);
+    item.classList.add("reveal-pending");
+    observer.observe(item);
+  }
 
-  // A reader who never scrolls, or a screenshot that stops short, still gets the whole page.
-  window.setTimeout(() => {
-    for (const item of items) item.classList.add("is-in");
-  }, 3200);
+  // An anchor jump can land past items the observer has not reported yet.
+  const revealPassed = () => {
+    for (const item of pending) if (!below(item)) show(item);
+  };
+  window.addEventListener("hashchange", revealPassed);
+  window.addEventListener("scroll", revealPassed, { passive: true });
 }
