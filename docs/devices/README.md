@@ -19,8 +19,8 @@ Every row has one of three [`Support`](../../crates/huabridge-devices/src/profil
 
 | Tier | Meaning | Watch writes |
 |---|---|---|
-| `verified` | Real hardware confirmed the profile end to end (`verification.md` §8); the four non-Fit-4 Fit rows are verified by the owner's decision instead (see below). | allowed |
-| `experimental` | The row borrows a verified model's behaviour and has no trace of its own: the Huawei Watch GT 2 (Pro) borrows the Honor MagicWatch 2's. | allowed only after a one-time-per-operation warning confirmation |
+| `verified` | Real hardware confirmed the profile end to end (`verification.md` §8): the Huawei Watch Fit 4 and the Honor MagicWatch 2. | allowed |
+| `experimental` | The row borrows a verified model's behaviour and has no trace of its own, pending hardware verification: the Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro borrow the Fit 4's, the Huawei Watch GT 2 (Pro) the Honor MagicWatch 2's. | allowed only after a one-time-per-operation warning confirmation |
 | `unverified` | No source states the model's protocol behaviour. | blocked |
 
 `ModelFamily::HarmonyFit` groups the HarmonyOS Watch Fit line: **Fit 3, Fit 4, Fit 4 Pro, Fit 5
@@ -39,8 +39,7 @@ Legacy authentication with the envelope on has not run on any watch; the first G
 `diagnose --report` and `pair` are the evidence that promotes or corrects the row. The GT 2e is a
 different, Bluetooth LE model and stays untested.
 
-The four non-Fit-4 rows are `verified` by the owner's decision, without a hardware run of their own
-(`verification.md` §8 records the exception). They still record:
+The four non-Fit-4 rows are `experimental`, pending a hardware run of their own. They record:
 
 - `quirks: Quirks::WATCH_FIT_4` with `quirks_source:
   QuirksSource::InheritedFrom("watch-fit-4")` — the behaviour is borrowed, not observed;
@@ -58,8 +57,8 @@ The four non-Fit-4 rows are `verified` by the owner's decision, without a hardwa
   reason to override the watch's answer.
 
 No source documents a protocol deviation for these models, so inheriting the Fit 4 profile is
-the evidence-based default. The owner chose to mark the four rows `verified` on that basis; a
-real-watch run is still the way to replace the inherited quirks with observations of their own.
+the evidence-based default; a real-watch run (`verification.md`) is the way to promote a row to
+`verified` and replace the inherited quirks with observations of its own.
 
 The **Honor MagicWatch 2** is the other verified row with its own evidence: Classic over the Huawei
 SDP UUID, the legacy `01/13` digest (its `01/01` reply has no support type), no `1a/05`/`1a/06`
@@ -139,12 +138,14 @@ path; a read never does.
 
 ## Quirks and verification
 
-Six rows are `verified`. The **Watch Fit 4** carries eleven observed quirks from the two Fit 4
-documents and `docs/data/music-upload.md`. The four non-Fit-4 Fit rows carry the same
+Two rows are `verified`, both on real hardware. The **Watch Fit 4** carries eleven observed quirks
+from the two Fit 4 documents and `docs/data/music-upload.md`. The four experimental non-Fit-4 Fit
+rows carry the same
 `Quirks::WATCH_FIT_4` set but mark `quirks_source` as `inherited from watch-fit-4`. The **Honor
 MagicWatch 2** carries `Quirks::HONOR_MAGICWATCH_2` with `QuirksSource::Observed`; its
 [observations page](honor-magicwatch-2.md) names the four flags, and only the 1.5 s area pause is
-read by a consumer (the desktop live sync). Every other row is `unverified` with `Quirks::NONE`; a
+read by a consumer (the desktop live sync). The experimental Watch GT 2 (Pro) borrows that set.
+Every other row is `unverified` with `Quirks::NONE`; a
 quirk stays off until a trace of that model shows it. Some models have per-model capability
 overrides, but capability gating in this workspace comes from the watch itself (`01/02`, `01/03`,
 `01/37`), so the registry does not repeat them.
@@ -185,8 +186,8 @@ model, an exact display label/id or the `SYA-B19` alias positively identifies th
 
 ## Models
 
-Status is `verified` for the six rows above (the Fit family and the Honor MagicWatch 2),
-`experimental` for an inherited row that has not been promoted, and `untested` for everything
+Status is `verified` for the Watch Fit 4 and the Honor MagicWatch 2, `experimental` for an
+inherited row that has not been promoted (the Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and GT 2 (Pro)), and `untested` for everything
 else. The Fit 4 keeps the contract profile id `watch-fit-4` (from
 `DeviceProfile::watch_fit_4()`); every other id is the kebab-case model name.
 
@@ -201,10 +202,10 @@ else. The Fit 4 keeps the contract profile id `watch-fit-4` (from
 | Huawei Watch 6 Pro | `huawei-watch-6-pro` | Classic | Huawei | `devices/huawei/huaweiwatch6/HuaweiWatch6ProCoordinator.java` | untested |
 | Huawei Watch D2 | `huawei-watch-d2` | Classic | Huawei | `devices/huawei/huaweiwatchd2/HuaweiWatchD2Coordinator.java` | untested |
 | Huawei Watch Fit 2 | `huawei-watch-fit-2` | Classic | Huawei | `devices/huawei/huaweiwatchfit2/HuaweiWatchFit2Coordinator.java` | untested |
-| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
-| Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | verified |
-| Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | verified |
-| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | verified |
+| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |
+| Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | experimental |
+| Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | experimental |
+| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | experimental |
 | Huawei Watch GT 2 (Pro) | `huawei-watch-gt-2` | Classic | Huawei | `devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java` | experimental |
 | Huawei Watch GT 3 (Pro) | `huawei-watch-gt-3` | Classic | Huawei | `devices/huawei/huaweiwatchgt3/HuaweiWatchGT3Coordinator.java` | untested |
 | Huawei Watch GT 4 | `huawei-watch-gt-4` | Classic | Huawei | `devices/huawei/huaweiwatchgt4/HuaweiWatchGT4Coordinator.java` | untested |

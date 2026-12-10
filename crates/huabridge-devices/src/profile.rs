@@ -136,8 +136,8 @@ pub enum QuirksSource {
     /// The quirks belong to another verified model and are assumed to apply here.
     ///
     /// The non-Fit-4 HarmonyOS Watch Fit rows (Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro) inherit
-    /// `Quirks::WATCH_FIT_4` this way; they are verified by the owner's decision without their own
-    /// traces (`docs/devices/verification.md` §8).
+    /// `Quirks::WATCH_FIT_4` this way; they stay experimental until their own hardware
+    /// traces verify them (`docs/devices/verification.md` §8).
     InheritedFrom(String),
 }
 

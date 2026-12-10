@@ -5,7 +5,7 @@
     reason = "test code asserts with unwrap/expect/panic"
 )]
 
-//! End-to-end session tests against the verified Fit family simulator variants.
+//! End-to-end session tests against the experimental Fit family simulator variants.
 //!
 //! The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro profiles only change the advertised name prefix; the
 //! transaction envelope, authentication path and capability set are the Fit 4's.
@@ -243,10 +243,10 @@ fn every_fit_family_variant_resolves_its_registry_identity() {
             }
             other => panic!("{other:?} is not a Fit family variant"),
         }
-        // Verified by the owner's decision; the quirk source below still records the borrowing.
+        // Experimental until verified on hardware; the quirk source below records the borrowing.
         assert_eq!(
             profile.support,
-            huabridge_devices::Support::Verified,
+            huabridge_devices::Support::Experimental,
             "{model:?}"
         );
         assert_eq!(

@@ -19,19 +19,20 @@
 //!
 //! # Support tiers
 //!
-//! Six rows are [`Support::Verified`]:
+//! Two rows are [`Support::Verified`], both from real hardware:
 //!
 //! - the Watch Fit 4, the only model with real-watch traces of every area
 //!   (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`,
 //!   `docs/data/music-upload.md`);
 //! - the Honor MagicWatch 2, verified from live reads, pairing and a stored-credential reconnect
-//!   (`docs/devices/honor-magicwatch-2.md`), with its own observed quirk set;
-//! - the rest of the HarmonyOS Watch Fit line — Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro — verified by
-//!   the owner's decision without their own traces
-//!   (`docs/devices/verification.md` §8). Those models ship as experimental and each differs from
-//!   the Fit 4 only in presentation (the experimental marker, the name pattern, the name resource,
-//!   emoji support and the device kind), so they keep `Quirks::WATCH_FIT_4` with a
-//!   [`QuirksSource::InheritedFrom`] record rather than claiming their own observations.
+//!   (`docs/devices/honor-magicwatch-2.md`), with its own observed quirk set.
+//!
+//! The rest of the HarmonyOS Watch Fit line — Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro — is
+//! [`Support::Experimental`], pending hardware verification: each differs from the Fit 4 only in
+//! presentation (the experimental marker, the name pattern, the name resource, emoji support and
+//! the device kind), so those rows inherit `Quirks::WATCH_FIT_4` with a
+//! [`QuirksSource::InheritedFrom`] record rather than claiming their own observations. The Watch
+//! GT 2 (Pro) is experimental too, borrowing the MagicWatch 2's observations.
 //!
 //! Every remaining row is [`Support::Unverified`] with `Quirks::NONE` until a trace says
 //! otherwise.
@@ -244,25 +245,25 @@ impl Registry {
                     AuthHint::Unknown,
                     "devices/huawei/huaweiwatchfit2/HuaweiWatchFit2Coordinator.java",
                 ),
-                verified_fit(
+                experimental_fit(
                     "huawei-watch-fit-4-pro",
                     "Huawei Watch Fit 4 Pro",
                     "huawei watch fit 4 pro-",
                     "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java",
                 ),
-                verified_fit(
+                experimental_fit(
                     "huawei-watch-fit-3",
                     "Huawei Watch Fit 3",
                     "huawei watch fit 3-",
                     "devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java",
                 ),
-                verified_fit(
+                experimental_fit(
                     "huawei-watch-fit-5",
                     "Huawei Watch Fit 5",
                     "huawei watch fit 5-",
                     "devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java",
                 ),
-                verified_fit(
+                experimental_fit(
                     "huawei-watch-fit-5-pro",
                     "Huawei Watch Fit 5 Pro",
                     "huawei watch fit 5 pro-",
@@ -692,7 +693,7 @@ fn model(
     }
 }
 
-/// One non-Fit-4 HarmonyOS Watch Fit row.
+/// One experimental (non-Fit-4) HarmonyOS Watch Fit row.
 ///
 /// Source: the model's `HuaweiWatchFit*Coordinator.java`. Each coordinator extends
 /// `HuaweiBRCoordinator` and overrides only `isExperimental()`, `getSupportedDeviceName()`,
@@ -701,10 +702,9 @@ fn model(
 /// coordinator (`HuaweiWatchFit4ProCoordinator`) serves both the Fit 4 and the Fit 4 Pro and is
 /// identical in those respects, so these rows borrow its observed behaviour.
 ///
-/// The rows are [`Support::Verified`] by the owner's decision
-/// (`docs/devices/verification.md` §8), not from their own hardware traces: they still record
-/// `QuirksSource::InheritedFrom("watch-fit-4")` so no reader mistakes the Fit 4's observations for
-/// theirs.
+/// The rows are [`Support::Experimental`] until a hardware run verifies them
+/// (`docs/devices/verification.md` §8); they record `QuirksSource::InheritedFrom("watch-fit-4")`
+/// so no reader mistakes the Fit 4's observations for theirs.
 ///
 /// The screen (408×480, `HWHD13`) is the only published-spec fact recorded here:
 ///
@@ -714,7 +714,7 @@ fn model(
 /// - Fit 5 Pro: 1.92" LTPO AMOLED 480×408 (WATCH FIT 5 series launch specification).
 ///
 /// It is an expectation only; the live size still comes from `27/01`.
-fn verified_fit(
+fn experimental_fit(
     id: &str,
     display_name: &str,
     pattern: &str,
@@ -731,7 +731,7 @@ fn verified_fit(
             auth_hint: AuthHint::Unknown,
             quirks: Quirks::WATCH_FIT_4,
             quirks_source: QuirksSource::InheritedFrom(watch_fit_4().profile.id),
-            support: Support::Verified,
+            support: Support::Experimental,
             // The base coordinator's `isTransactionCrypted()`; none of these overrides it.
             transactions_encrypted: true,
             // Never copy the Fit 4's measured rate or its (resolved) connection budget.

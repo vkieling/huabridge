@@ -250,9 +250,9 @@ pub struct Quirks { /* 15 documented flags */ }
 verified/not split; the full tier is `support`. `ModelFamily::HarmonyFit` groups the five
 HarmonyOS Watch Fit models (Fit 3, Fit 4, Fit 4 Pro, Fit 5, Fit 5 Pro). The reference client's four
 coordinators for that line differ only in presentation, so the four non-Fit-4 rows record
-`QuirksSource::InheritedFrom("watch-fit-4")`; they are `Support::Verified` by the owner's decision
-(`docs/devices/verification.md` §8) without a hardware run of their own. The Honor MagicWatch 2 is
-the other verified row with its own evidence. See
+`QuirksSource::InheritedFrom("watch-fit-4")`; they are `Support::Experimental`, pending a hardware run of
+their own. The Honor MagicWatch 2 is the other verified row with its own evidence; the Watch GT 2
+(Pro) is experimental, borrowing its observations. See
 [`devices/README.md`](devices/README.md), "Support tiers and the HarmonyOS Watch Fit family".
 
 `Quirks` carries the six Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
@@ -421,7 +421,7 @@ end necessarily connects with when the name cannot be resolved.
   Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
   `DeviceProfile::watch_fit_4()`. `SimModel::WatchFit3`, `WatchFit4Pro`, `WatchFit5` and
-  `WatchFit5Pro` are the verified-by-decision Fit family variants: their the reference client
+  `WatchFit5Pro` are the experimental Fit family variants: their the reference client
   coordinators only change the name prefix,
   so they reuse the Fit 4's support type 4, classic HiChain, envelope, pushes, capability map and
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed
