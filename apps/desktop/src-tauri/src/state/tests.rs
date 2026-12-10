@@ -833,17 +833,21 @@ fn a_live_write_needs_a_verified_platform_and_demo_never_does() {
 }
 
 #[test]
-fn the_fit_family_demo_watch_writes_without_a_warning_confirmation() {
-    let state = AppState::demo().expect("demo state");
-    state
-        .set_demo(true, SimModel::WatchFit3)
-        .expect("switch demo model");
-
-    assert_eq!(state.demo_model(), "Watch Fit 3 SIM");
+fn an_experimental_model_writes_only_after_the_warning_confirmation() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let state = AppState::for_test(directory.path());
+    state.select_device("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
     let profile = state.profile_for("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
     assert_eq!(profile.id, "huawei-watch-fit-3");
-    assert_eq!(profile.support, Support::Verified);
-    assert!(state.require_write_support(false).is_ok());
+    assert_eq!(profile.support, Support::Experimental);
+
+    match state.require_write_support(false) {
+        Err(CommandError::ExperimentalModelConfirmationRequired(model)) => {
+            assert_eq!(model, "Huawei Watch Fit 3");
+        }
+        other => panic!("expected the experimental confirmation gate, got {other:?}"),
+    }
+    assert!(state.require_write_support(true).is_ok());
 }
 
 #[test]
@@ -933,7 +937,7 @@ fn switching_modes_starts_a_new_selection_not_the_old_name() {
 }
 
 #[test]
-fn only_a_verified_row_without_the_slow_reconnect_gets_the_short_live_area_pause() {
+fn only_a_writable_row_without_the_slow_reconnect_gets_the_short_live_area_pause() {
     // The Honor MagicWatch 2 refused every new link 0.5 s after the previous one closed
     // (`docs/devices/honor-magicwatch-2.md`); an unverified row keeps the conservative default
     // because nothing measured its reconnect.

@@ -22,7 +22,7 @@ The four non-Fit-4 **HarmonyOS Watch Fit** rows (Fit 3, Fit 4 Pro, Fit 5, Fit 5 
 the Fit 4's behaviour with `quirksSource = inherited from watch-fit-4`. Their promotion run is the
 same; the goal is to replace the inherited quirks with observations and to confirm the screen
 (`408×480` from published specifications), the auth path and the transaction envelope on the
-model itself. Until then they are `verified` by the owner's decision (§8).
+model itself. Until then they stay `experimental`.
 
 The watch is the user's device. Read the live-watch rules in `AGENTS.md` first, get explicit
 authorization for the class of operation in this conversation, and run each step once.
@@ -241,23 +241,6 @@ Then change the registry row (a dedicated constructor like `watch_fit_4()` when 
 own quirk set). Keep the the reference client source in `RegistryEntry::source`; the table stays
 reproducible. If any item above is missing, the row stays at its current tier (`untested` or
 `experimental`) and the evidence is attached to the open item.
-
-### Owner-decision exception (2026-12-08)
-
-The repository owner decided that **Huawei Watch Fit 3**, **Watch Fit 4 Pro**, **Watch Fit 5** and
-**Watch Fit 5 Pro** are `Support::Verified` although none of the four was run against real
-hardware. The evidence is the reference client's coordinators: each differs from the Fit 4's only
-in presentation, and the Fit 4's behaviour is verified. The rows therefore keep
-`QuirksSource::InheritedFrom("watch-fit-4")` — `Support::Verified` does not make those quirks
-observed — and their write gates are the verified ones.
-
-This is a deliberate exception to the checklist above, not a precedent: every other row still
-needs its own trace, and a later real-watch run should replace each inherited quirk set with
-`Observed` and fill the §9 template. Two consequences a reviewer must accept knowingly:
-
-- the four models' screens (`408×480`/`480×408`), auth path and envelope are **not** independently
-  confirmed;
-- the desktop and CLI treat their writes like the Fit 4's, with no experimental warning.
 
 ## 9. Results template
 

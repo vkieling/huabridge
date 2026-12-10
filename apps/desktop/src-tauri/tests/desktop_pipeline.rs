@@ -830,7 +830,7 @@ async fn the_magicwatch2_demo_reads_plaintext_with_its_own_service_map() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_verified_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
+async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
     for (model, id) in [
         (huabridge_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
         (
@@ -847,11 +847,10 @@ async fn the_verified_fit_family_demo_uses_its_registry_row_and_the_fit4_session
         assert_eq!(workspace.model(), model);
         let setup = SessionSetup::demo(&workspace).expect("demo setup");
         assert_eq!(setup.profile.id, id, "{model:?}");
-        // Verified by the owner's decision, with the Fit 4's quirks still marked as inherited.
-        assert!(setup.profile.verified(), "{model:?}");
+        assert!(!setup.profile.verified(), "{model:?} is experimental");
         assert_eq!(
             setup.profile.support,
-            huabridge_devices::Support::Verified,
+            huabridge_devices::Support::Experimental,
             "{model:?}"
         );
         assert_eq!(

@@ -222,7 +222,7 @@ fn unknown_names_resolve_to_an_unknown_device() -> Result<(), String> {
 }
 
 #[test]
-fn the_verified_rows_are_the_fit_family_and_the_magicwatch2() -> Result<(), String> {
+fn only_the_fit4_and_the_magicwatch2_are_verified() -> Result<(), String> {
     let registry = Registry::new();
     let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
     assert_eq!(fit4.profile.id, "watch-fit-4");
@@ -287,17 +287,10 @@ fn the_verified_rows_are_the_fit_family_and_the_magicwatch2() -> Result<(), Stri
         .collect();
     assert_eq!(
         verified,
-        HashSet::from([
-            "watch-fit-4",
-            "huawei-watch-fit-3",
-            "huawei-watch-fit-4-pro",
-            "huawei-watch-fit-5",
-            "huawei-watch-fit-5-pro",
-            "honor-magic-watch-2",
-        ])
+        HashSet::from(["watch-fit-4", "honor-magic-watch-2"])
     );
 
-    // The Watch GT 2 is the only experimental row: it borrows the MagicWatch 2's observations.
+    // The Watch GT 2 is experimental: it borrows the MagicWatch 2's observations.
     let gt2 = registry.lookup("HUAWEI WATCH GT 2-XXX").expect("GT 2 row");
     assert_eq!(gt2.support, Support::Experimental);
     assert_eq!(gt2.quirks, Quirks::HONOR_MAGICWATCH_2);
@@ -312,7 +305,9 @@ fn the_verified_rows_are_the_fit_family_and_the_magicwatch2() -> Result<(), Stri
         if other.profile.id == "huawei-watch-gt-2" {
             continue;
         }
-        if other.profile.support == Support::Verified {
+        if other.profile.support == Support::Verified
+            || other.profile.family == ModelFamily::HarmonyFit
+        {
             continue;
         }
         assert_eq!(
@@ -345,10 +340,9 @@ fn every_fit_row_inherits_the_fit4_behaviour_without_its_measured_values() -> Re
         let model = entry(&registry, name)?;
         assert_eq!(model.profile.id, id, "{name}");
         assert_eq!(model.profile.family, ModelFamily::HarmonyFit, "{name}");
-        // Verified by the owner's decision, without a hardware run of its own.
-        assert_eq!(model.profile.support, Support::Verified, "{name}");
-        assert!(model.profile.verified(), "{name}");
-        assert!(model.profile.support.can_write(), "{name}");
+        // Experimental until a hardware run of its own: writes only after the acknowledgement.
+        assert_eq!(model.profile.support, Support::Experimental, "{name}");
+        assert!(!model.profile.verified(), "{name}");
         assert_eq!(
             model.profile.quirks_source,
             QuirksSource::InheritedFrom("watch-fit-4".to_owned()),

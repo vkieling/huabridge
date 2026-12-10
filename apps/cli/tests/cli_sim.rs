@@ -633,16 +633,16 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
         assert!(output.status.success(), "{model}: {output:?}");
         let value = stdout_json(&output);
         assert_eq!(value["model"]["id"], expected_id, "{model}");
-        // Verified by the owner's decision; the quirk source still records the borrowing.
-        assert_eq!(value["model"]["verified"], true, "{model}");
-        assert_eq!(value["model"]["support"], "verified", "{model}");
+        // Experimental until verified on hardware; the quirk source records the borrowing.
+        assert_eq!(value["model"]["verified"], false, "{model}");
+        assert_eq!(value["model"]["support"], "experimental", "{model}");
         assert_eq!(value["model"]["family"], "harmonyFit", "{model}");
         assert_eq!(value["model"]["quirksSource"], "inherited", "{model}");
         assert_eq!(
             value["model"]["quirksInheritedFrom"], "watch-fit-4",
             "{model}"
         );
-        // The verified Fit rows carry the inherited Fit 4 set; device reads are sealed because
+        // The experimental Fit rows carry the inherited Fit 4 set; device reads are sealed because
         // `transactions_encrypted` is true, which is also what makes the simulator (like the real
         // watch) answer them instead of returning 0x000186AA.
         assert_eq!(value["model"]["quirkCount"], 11, "{model}");
