@@ -2,16 +2,16 @@
 
 const tiers = {
   full: {tier: "Full support", tierClass: "tag-verified", reads: "Yes", writes: "Yes: add and remove music, switch and remove watch faces.", note: "Tested on a real watch."},
-  warning: {tier: "Works, with a warning", tierClass: "tag-experimental", reads: "Yes", writes: "Yes, after you accept a one-time warning.", note: "Expected to behave like the MagicWatch 2, but not yet tested on this model."},
+  warning: {tier: "Works, with a warning", tierClass: "tag-experimental", reads: "Yes", writes: "Yes, after you accept a one-time warning.", note: "Expected to behave like the MagicWatch 2; pending verification on this model."},
   readOnly: {tier: "Read-only", tierClass: "", reads: "Yes", writes: "No. HuaBridge won't change anything on this watch.", note: "Not every kind of data may be available on every model."},
 };
 
 const devices = {
   fit4: { name: "Huawei Watch Fit 4", ...tiers.full },
-  fit3: { name: "Huawei Watch Fit 3", ...tiers.full, note: "Supported through the Watch Fit 4's tested protocol." },
-  fit4pro: { name: "Huawei Watch Fit 4 Pro", ...tiers.full, note: "Supported through the Watch Fit 4's tested protocol." },
-  fit5: { name: "Huawei Watch Fit 5", ...tiers.full, note: "Supported through the Watch Fit 4's tested protocol." },
-  fit5pro: { name: "Huawei Watch Fit 5 Pro", ...tiers.full, note: "Supported through the Watch Fit 4's tested protocol." },
+  fit3: { name: "Huawei Watch Fit 3", ...tiers.warning, note: "Expected to behave like the Watch Fit 4; pending verification on this model." },
+  fit4pro: { name: "Huawei Watch Fit 4 Pro", ...tiers.warning, note: "Expected to behave like the Watch Fit 4; pending verification on this model." },
+  fit5: { name: "Huawei Watch Fit 5", ...tiers.warning, note: "Expected to behave like the Watch Fit 4; pending verification on this model." },
+  fit5pro: { name: "Huawei Watch Fit 5 Pro", ...tiers.warning, note: "Expected to behave like the Watch Fit 4; pending verification on this model." },
   magic2: { name: "Honor MagicWatch 2", ...tiers.full },
   gt2: { name: "Huawei Watch GT 2 / GT 2 Pro", ...tiers.warning },
   other: { name: "Another Huawei watch", ...tiers.readOnly },
