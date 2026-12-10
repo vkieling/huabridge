@@ -6,9 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [0.1.0] - Unreleased
 
-The first public release, source only. It is a research-grade release: the Watch Fit 4 is the
-only verified model, all other registry rows stay read-only, and experimental models require an
-explicit acknowledgement before any write.
+The first public release, source only. It is a research-grade release: the Watch Fit 4 and the
+Honor MagicWatch 2 are verified on real hardware, the Watch Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are
+verified by owner decision, the Watch GT 2 (Pro) is experimental and needs an explicit acknowledgement
+before any write, and all other registry rows stay read-only.
 
 ### Added
 

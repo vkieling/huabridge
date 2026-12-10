@@ -446,7 +446,7 @@ function DataSourcePanel() {
             <div className="settings-field-hint" id="demo-model-note">
               {models.isError
                 ? errorMessage(models.error)
-                : "Only the Fit 4 is verified; the other models are experimental and stay read-only."}
+                : "Every demo model is a verified watch: the Fit family and the Honor MagicWatch 2."}
             </div>
           </div>
           <Segmented
