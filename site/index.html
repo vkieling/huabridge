@@ -18,7 +18,7 @@
   <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
-  <noscript><style>.support-picker { display: none; }</style></noscript>
+  <noscript><style>.support { display: none; }</style></noscript>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -43,55 +43,79 @@
         HuaBridge
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#health">Health</a>
-        <a href="#workouts">Workouts</a>
+        <a href="#health">Features</a>
         <a href="#music">Music</a>
-        <a href="#devices">Devices</a>
+        <a href="#devices">Watches</a>
         <a href="#privacy">Privacy</a>
-        <a href="#build">Build</a>
+        <a href="#faq">FAQ</a>
       </nav>
       <a class="nav-repo" href="https://github.com/vkieling/huabridge">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="button button-compact nav-download" href="https://github.com/vkieling/huabridge/releases" data-download>Download</a>
+      <details class="nav-menu">
+        <summary aria-label="Menu">Menu</summary>
+        <nav class="nav-menu-panel" aria-label="Sections">
+          <a href="#health">Features</a>
+          <a href="#music">Music</a>
+          <a href="#devices">Watches</a>
+          <a href="#privacy">Privacy</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/vkieling/huabridge">GitHub <span aria-hidden="true">↗</span></a>
+        </nav>
+      </details>
     </div>
   </header>
 
   <main id="main">
     <section class="hero">
       <div class="frame">
-        <h1>
-          <span class="line"><span>Huawei watch data,</span></span>
-          <span class="line"><span>kept local.</span></span>
-        </h1>
-        <p class="hero-lede">
-          HuaBridge is an open-source desktop app and CLI for Huawei watches. It reads activity,
-          sleep and workouts over Bluetooth, sends music to your watch, and stores everything on
-          your machine — no HuaBridge account, no telemetry.
-        </p>
+        <div class="hero-top">
+          <div>
+          <h1>
+            <span class="line"><span>Huawei watch data,</span></span>
+            <span class="line"><span>kept local.</span></span>
+          </h1>
+          <p class="hero-lede">
+            An open-source desktop app and CLI that reads activity, sleep and workouts from your
+            Huawei watch, sends it music, and keeps everything on your computer.
+          </p>
 
-        <div class="hero-actions">
-          <a class="button" href="https://github.com/vkieling/huabridge/releases/latest">Download</a>
-          <a class="button button-secondary" href="https://github.com/vkieling/huabridge">Get the source</a>
-        </div>
+          <div class="hero-actions">
+            <a class="button" href="https://github.com/vkieling/huabridge/releases" data-download>Download for macOS</a>
+            <a class="button button-secondary" href="https://github.com/vkieling/huabridge">View on GitHub</a>
+          </div>
+          <p class="hero-install">
+            Unsigned build: right-click → Open the first time. First release in preparation;
+            <a href="#build">build from source</a> meanwhile.
+          </p>
+          <p class="hero-meta">
+            Verified on Huawei Watch Fit 4 · <a href="#devices">other models read-only or experimental</a>
+            · macOS 13+ and Linux
+          </p>
+          <p class="hero-trust">v0.1.0 in preparation · free under AGPL-3.0 · protocol work builds on Gadgetbridge</p>
 
-        <div class="hero-sources">
-          <p class="sources-label">Sends music from</p>
-          <ul class="source-logos">
-            <li><img src="assets/providers/spotify.svg" width="32" height="32" alt="Spotify" title="Spotify"></li>
-            <li><img src="assets/providers/youtube.svg" width="32" height="32" alt="YouTube and YouTube Music" title="YouTube and YouTube Music"></li>
-            <li><img src="assets/providers/apple-music.svg" width="32" height="32" alt="Apple Music" title="Apple Music"></li>
-            <li><img src="assets/providers/pocket-casts.svg" width="32" height="32" alt="Pocket Casts" title="Pocket Casts"></li>
-            <li><img src="assets/providers/files.svg" width="32" height="32" alt="Local files" title="Local files"></li>
-          </ul>
+          </div>
+          <div class="hero-sources">
+            <p class="sources-label">Sends music from</p>
+            <ul class="source-logos">
+              <li><img src="assets/providers/spotify.svg" width="32" height="32" alt="Spotify" title="Spotify"></li>
+              <li><img src="assets/providers/youtube.svg" width="32" height="32" alt="YouTube and YouTube Music" title="YouTube and YouTube Music"></li>
+              <li><img src="assets/providers/apple-music.svg" width="32" height="32" alt="Apple Music" title="Apple Music"></li>
+              <li><img src="assets/providers/pocket-casts.svg" width="32" height="32" alt="Pocket Casts" title="Pocket Casts"></li>
+              <li><img src="assets/providers/files.svg" width="32" height="32" alt="Local files" title="Local files"></li>
+            </ul>
+          </div>
+
         </div>
 
         <figure class="shot hero-shot">
           <picture>
-            <source media="(prefers-color-scheme: dark) and (max-width: 620px)" srcset="assets/shots/today-crop-dark.webp">
-            <source media="(max-width: 620px)" srcset="assets/shots/today-crop-light.webp">
+            <source media="(prefers-color-scheme: dark) and (max-width: 639px)" srcset="assets/shots/today-crop-dark.webp">
+            <source media="(max-width: 639px)" srcset="assets/shots/today-crop-light.webp">
             <source media="(prefers-color-scheme: dark)" srcset="assets/shots/today-dark.webp">
             <img src="assets/shots/today-light.webp" width="1440" height="900"
               alt="The Today screen in HuaBridge's demo mode: totals for steps, calories, heart rate, stress, blood oxygen and sleep score, a through-the-day chart, and last night's sleep.">
           </picture>
-          <figcaption>Today, from the desktop app's demo mode. All screenshots use synthetic data.</figcaption>
+          <figcaption>The Today screen. Every screenshot on this page uses synthetic data.</figcaption>
         </figure>
       </div>
     </section>
@@ -99,17 +123,17 @@
     <section class="section" id="health">
       <div class="frame showcase">
         <div class="showcase-text">
-          <p class="eyebrow" data-reveal><span>01</span> — Health</p>
+          <p class="eyebrow" data-reveal>Health</p>
           <h2 data-reveal>Your day, your night, your <span class="mark">heart</span>.</h2>
           <p class="section-lede" data-reveal>
-            One sync fills Today, Trends and Sleep from the watch. Each screen reads the local
-            store, so yesterday or last month opens without a watch nearby.
+            One sync fills Today, Trends and Sleep. Past days open later without the watch
+            nearby.
           </p>
           <ul class="feature-grid" data-reveal>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h1M20 12h1M12 3v1M12 20v1M5.6 5.6l.7.7M17.7 17.7l.7.7M5.6 18.4l.7-.7M17.7 6.3l.7-.7"></path><circle cx="12" cy="12" r="4"></circle></svg><strong>Today</strong><span>Steps, calories, heart rate, stress, SpO₂ and sleep score, with a through-the-day chart.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19h16M4 15l4-6 4 3 4-6 4 4"></path></svg><strong>Trends</strong><span>The same daily measures over the weeks and months already stored.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"></path></svg><strong>Sleep stages</strong><span>Light, REM, deep and awake from TruSleep; a night the watch only timed says so.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 1 1 12 6a5 5 0 1 1 7.5 6.6zM7 12h2.5l1.5-2.5 2 4 1.5-1.5H17"></path></svg><strong>Heart-rate zones</strong><span>Zones use the watch's own method, so the boundaries match it.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h1M20 12h1M12 3v1M12 20v1M5.6 5.6l.7.7M17.7 17.7l.7.7M5.6 18.4l.7-.7M17.7 6.3l.7-.7"></path><circle cx="12" cy="12" r="4"></circle></svg><strong>Today</strong><span>Steps, calories, heart rate, stress, SpO₂ and sleep score.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19h16M4 15l4-6 4 3 4-6 4 4"></path></svg><strong>Trends</strong><span>The same measures over weeks and months.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"></path></svg><strong>Sleep stages</strong><span>Light, REM, deep and awake, night by night.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 1 1 12 6a5 5 0 1 1 7.5 6.6zM7 12h2.5l1.5-2.5 2 4 1.5-1.5H17"></path></svg><strong>Heart-rate zones</strong><span>Boundaries that match the watch's own.</span></li>
           </ul>
         </div>
         <figure class="shot" data-reveal>
@@ -118,7 +142,7 @@
             <img src="assets/shots/sleep-light.webp" width="1440" height="900" loading="lazy"
               alt="Sleep screen: the night list with scores, and a stage chart for Sunday 22 November with light, REM and deep stages.">
           </picture>
-          <figcaption>The night list and a stage chart from the detailed sleep file. Demo mode, synthetic data.</figcaption>
+          <figcaption>The night list and a stage chart for one night.</figcaption>
         </figure>
       </div>
     </section>
@@ -126,17 +150,17 @@
     <section class="section band" id="workouts">
       <div class="frame showcase showcase-reverse">
         <div class="showcase-text">
-          <p class="eyebrow" data-reveal><span>02</span> — Workouts</p>
+          <p class="eyebrow" data-reveal>Workouts</p>
           <h2 data-reveal>Every sport, against the <span class="mark">last</span> one.</h2>
           <p class="section-lede" data-reveal>
-            The Workouts screen puts one row per sport beside the same span a week, month or year
-            earlier, so a longer ride or a quieter week is visible without a spreadsheet.
+            One row per sport, beside the week, month or year before, so progress shows at a
+            glance.
           </p>
           <ul class="feature-grid" data-reveal>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM4 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z"></path></svg><strong>Per-sport overview</strong><span>Sessions, time, distance and elevation, with the prior period underneath.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg><strong>Sessions in detail</strong><span>Samples, splits and the GPS track on a map; a missing measure is a dash, not a zero.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 9H5.5a2.5 2.5 0 0 1 0-5H7M17 9h1.5a2.5 2.5 0 0 0 0-5H17"></path></svg><strong>Personal bests</strong><span>Computed from the stored summaries, never guessed.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"></path></svg><strong>Export</strong><span>GPX and TCX per workout plus a daily CSV, in the app's data folder.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM4 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z"></path></svg><strong>Per-sport overview</strong><span>Sessions, time, distance and elevation.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg><strong>Sessions in detail</strong><span>Splits, heart rate and the route on a map.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 9H5.5a2.5 2.5 0 0 1 0-5H7M17 9h1.5a2.5 2.5 0 0 0 0-5H17"></path></svg><strong>Personal bests</strong><span>Computed from your own sessions.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"></path></svg><strong>Export</strong><span>GPX and TCX per workout, plus a daily CSV.</span></li>
           </ul>
         </div>
         <figure class="shot" data-reveal>
@@ -145,10 +169,7 @@
             <img src="assets/shots/workouts-light.webp" width="1440" height="900" loading="lazy"
               alt="Workouts screen: a weekly overview with running and walking totals, personal bests, and a sessions table with distance, time, pace and heart rate.">
           </picture>
-          <figcaption>
-            A week of running and walking against the week before, with the sessions that built
-            it. Demo mode, synthetic data.
-          </figcaption>
+          <figcaption>A week of running and walking against the week before.</figcaption>
         </figure>
       </div>
     </section>
@@ -156,70 +177,64 @@
     <section class="section band-ink" id="music">
       <div class="frame">
         <div class="music-head">
-          <p class="eyebrow" data-reveal><span>03</span> — Music</p>
+          <p class="eyebrow" data-reveal>Music</p>
           <h2 data-reveal>Music, <span class="mark">on the watch</span>.</h2>
           <p class="section-lede" data-reveal>
-            The desktop app reads the watch's tracks, playlists, free space and accepted formats,
-            and fills them from sources you choose. Every download runs a tool you installed.
+            See what's on the watch and add more. Spotify, YouTube and Apple Music need free tools
+            you install yourself (spotDL, yt-dlp, ffmpeg); Pocket Casts and Files work as is.
           </p>
         </div>
 
         <ul class="provider-grid" data-reveal aria-label="Music sources">
           <li class="provider">
-            <img src="assets/providers/spotify.svg" width="40" height="40" alt="">
+            <img src="assets/providers/spotify.svg" width="32" height="32" alt="">
             <strong>Spotify</strong>
-            <span>Public playlists, albums and tracks, via your spotDL.</span>
+            <span>Public playlists, albums and tracks.</span>
+            <em class="needs">needs spotDL</em>
           </li>
           <li class="provider">
-            <img src="assets/providers/youtube.svg" width="40" height="40" alt="">
+            <img src="assets/providers/youtube.svg" width="32" height="32" alt="">
             <strong>YouTube Music</strong>
-            <span>Playlists, mixes and YouTube links too, via your yt-dlp and ffmpeg.</span>
+            <span>Playlists, mixes and YouTube links.</span>
+            <em class="needs">needs yt-dlp</em>
           </li>
           <li class="provider">
-            <img src="assets/providers/apple-music.svg" width="40" height="40" alt="">
+            <img src="assets/providers/apple-music.svg" width="32" height="32" alt="">
             <strong>Apple Music</strong>
-            <span>Public playlist and album links, matched on YouTube.</span>
+            <span>Public links, matched on YouTube.</span>
+            <em class="needs">needs yt-dlp</em>
           </li>
           <li class="provider">
-            <img src="assets/providers/pocket-casts.svg" width="40" height="40" alt="">
+            <img src="assets/providers/pocket-casts.svg" width="32" height="32" alt="">
             <strong>Pocket Casts</strong>
-            <span>Sign in, pick episodes, get the publisher's audio.</span>
+            <span>Episodes, straight from the publisher.</span>
           </li>
           <li class="provider">
-            <img src="assets/providers/files.svg" width="40" height="40" alt="">
+            <img src="assets/providers/files.svg" width="32" height="32" alt="">
             <strong>Files</strong>
-            <span>An audio file already on this computer.</span>
+            <span>Audio already on your computer.</span>
           </li>
         </ul>
 
         <figure class="shot music-shot" data-reveal>
           <img src="assets/shots/music-light.webp" width="1440" height="900" loading="lazy"
             alt="Music screen: storage and accepted formats, two playlists, and the four tracks stored on the watch.">
-          <figcaption>Storage, accepted formats, playlists and the tracks on the watch, as demo mode shows them.</figcaption>
+          <figcaption>Free space, formats, playlists and the tracks on the watch.</figcaption>
         </figure>
 
         <div class="music-notes">
           <div class="music-note" data-reveal>
             <svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h10M4 18h7M16 15l3 3-3 3"></path></svg>
             <h3>One transfer at a time</h3>
-            <p>
-              The Transfers tab shows every upload and delete in a single queue. It runs one item
-              at a time, reports progress, and stops after a failure instead of retrying behind
-              your back.
-            </p>
+            <p>Uploads and deletes run one by one, with progress, and stop on a failure.</p>
           </div>
           <div class="music-note" data-reveal>
             <svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"></path></svg>
             <h3>Writes you confirm</h3>
-            <p>
-              Uploading or deleting a track changes the watch, so it starts from an explicit
-              confirmation. Deleting a playlist leaves its songs on the watch.
-            </p>
+            <p>Every upload or delete asks first. Deleting a playlist keeps its songs.</p>
           </div>
           <p class="note" data-reveal>
-            Accepted formats (MP3, WAV, AAC and SBC), free space and the track count are read from
-            the watch. HuaBridge does not bundle, download or auto-install yt-dlp, ffmpeg or
-            spotDL.
+            HuaBridge never bundles or installs spotDL, yt-dlp or ffmpeg.
           </p>
         </div>
       </div>
@@ -228,17 +243,17 @@
     <section class="section" id="faces">
       <div class="frame showcase">
         <div class="showcase-text">
-          <p class="eyebrow" data-reveal><span>04</span> — Watch faces</p>
+          <p class="eyebrow" data-reveal>Watch faces</p>
           <h2 data-reveal>Change the face. Set the <span class="mark">alarms</span>.</h2>
           <p class="section-lede" data-reveal>
-            Watch settings lists the faces installed on the watch, switches the active one, and
-            removes faces you added. Alarms keep their repeat days, so the week stays set.
+            Switch the active face, remove ones you added, and see your alarms with their repeat
+            days.
           </p>
           <ul class="feature-grid" data-reveal>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg><strong>Inspect</strong><span>Installed faces, parameters and names, exactly as the watch reports them.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg><strong>Inspect</strong><span>Every installed face, by name.</span></li>
             <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 12l2.5 2.5 4.5-5"></path><circle cx="12" cy="12" r="9"></circle></svg><strong>Activate</strong><span>Switch the active face from the desktop.</span></li>
             <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path></svg><strong>Delete</strong><span>Remove a face you added; the watch's own face stays.</span></li>
-            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 10v3l2 2M5 4 3 6M19 4l2 2"></path><circle cx="12" cy="13" r="7"></circle></svg><strong>Alarms</strong><span>Event and smart alarms with repeat days and the next alarm.</span></li>
+            <li><svg class="fi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 10v3l2 2M5 4 3 6M19 4l2 2"></path><circle cx="12" cy="13" r="7"></circle></svg><strong>Alarms</strong><span>Alarms with their repeat days.</span></li>
           </ul>
         </div>
 
@@ -296,58 +311,27 @@
               </ul>
             </div>
           </div>
-          <figcaption>
-            A mock of the Watch settings screen: installed faces with their state, and alarms with
-            repeat days. The app lists what the watch reports.
-          </figcaption>
+          <figcaption>Installed faces and alarms, as the Watch settings screen lists them.</figcaption>
         </figure>
       </div>
     </section>
 
-    <section class="section band" id="data">
+    <section class="section band" id="devices">
       <div class="frame">
         <div class="section-head">
           <div>
-            <p class="eyebrow" data-reveal><span>05</span> — Also read</p>
-            <h2 data-reveal>The rest of the watch.</h2>
+            <p class="eyebrow" data-reveal>Watches</p>
+            <h2 data-reveal>Does it work with my <span class="mark">watch</span>?</h2>
           </div>
           <p class="section-lede" data-reveal>
-            These areas sync into the same local store, and the CLI writes them as JSON in a sample
-            directory.
+            Fully tested on the Watch Fit 4. Newer Fit models work with a warning. Other Huawei and
+            Honor watches can sync data, but HuaBridge won't change anything on them.
           </p>
         </div>
-        <ul class="data-chips" data-reveal>
-          <li><strong>Device</strong> product, firmware, battery, wear status</li>
-          <li><strong>Files</strong> TruSleep, stress, ECG, GPS and PDR</li>
-          <li><strong>Apps and contacts</strong> installed packages, contact capacity</li>
-          <li><strong>SpO₂</strong> blood oxygen readings</li>
-          <li><strong>HRV</strong> heart-rate variability readings</li>
-          <li><strong>VO₂max</strong> the watch's own estimate</li>
-          <li><strong>Skin temperature</strong> nightly readings</li>
-        </ul>
-        <p class="note" data-reveal>
-          Every screenshot on this page comes from demo mode with synthetic data. No watch, account
-          or health record was used.
-        </p>
-      </div>
-    </section>
-
-    <section class="section" id="devices">
-      <div class="frame">
-        <div class="section-head">
-          <h2 data-reveal>It tells you what it can write.</h2>
-          <p class="section-lede" data-reveal>
-            Support comes from a registry, and writes are gated by tier. The Watch Fit 4 is the only
-            model verified on real hardware. Experimental models need an explicit acknowledgement.
-            Everything else is read-only: pairing and reads work, writes are refused.
-          </p>
-        </div>
-
-        <noscript><p class="note noscript-note">JavaScript is off. The table below lists write access for every tier.</p></noscript>
 
         <div class="support" data-reveal>
           <div class="support-picker">
-            <label for="device-select">Choose a model</label>
+            <label for="device-select">Choose your watch</label>
             <select id="device-select" name="device">
               <option value="fit4">Huawei Watch Fit 4</option>
               <option value="fit3">Huawei Watch Fit 3</option>
@@ -355,197 +339,206 @@
               <option value="fit5">Huawei Watch Fit 5</option>
               <option value="fit5pro">Huawei Watch Fit 5 Pro</option>
               <option value="magic2">Honor MagicWatch 2</option>
-              <option value="other">Another registry model (GT, Band)</option>
+              <option value="other">Another Huawei watch (GT, Band)</option>
             </select>
-            <p class="support-hint">The registry also resolves a watch by its advertised Bluetooth name.</p>
           </div>
 
           <div class="support-panel" id="support-panel" aria-live="polite">
-            <h3 id="support-heading"><span id="support-name">Huawei Watch Fit 4</span> <span class="tag tag-verified" id="support-tier">Verified</span></h3>
+            <h3 id="support-heading"><span id="support-name">Huawei Watch Fit 4</span> <span class="tag tag-verified" id="support-tier">Full support</span></h3>
             <dl class="support-facts">
               <div>
-                <dt>Pairing and reads</dt>
-                <dd id="support-reads">Available</dd>
+                <dt>Sync data</dt>
+                <dd id="support-reads">Yes</dd>
               </div>
               <div>
-                <dt>Writes</dt>
-                <dd id="support-writes">Allowed: music upload and delete, watch-face activate and delete.</dd>
+                <dt>Music and watch faces</dt>
+                <dd id="support-writes">Yes: add and remove music, switch and remove watch faces.</dd>
               </div>
             </dl>
-            <p class="support-note" id="support-note">
-              Real-watch traces cover the transport, authentication, capability gates and the Fit 4's
-              quirks.
-            </p>
+            <p class="support-note" id="support-note">Tested on a real watch.</p>
           </div>
         </div>
 
-        <div class="table-wrap" data-reveal>
-          <table>
-            <caption>Write access by support tier</caption>
-            <thead>
-              <tr>
-                <th scope="col">Tier</th>
-                <th scope="col">Models</th>
-                <th scope="col">Writes</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Verified</th>
-                <td data-label="Models">Huawei Watch Fit 4</td>
-                <td data-label="Writes">Allowed</td>
-              </tr>
-              <tr>
-                <th scope="row">Experimental</th>
-                <td data-label="Models">Huawei Watch Fit 3, Watch Fit 4 Pro, Watch Fit 5, Watch Fit 5 Pro</td>
-                <td data-label="Writes">Needs acknowledgement</td>
-              </tr>
-              <tr>
-                <th scope="row">Unverified</th>
-                <td data-label="Models">Everything else in the registry, including Honor MagicWatch 2 and the GT/Band families</td>
-                <td data-label="Writes">Refused</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note" data-reveal>
-          Experimental writes need <code>--experimental-ok</code> in the CLI or the desktop's
-          one-time warning. Pairing stays available on every tier and changes the watch's trust
-          state. Reads never do.
-        </p>
-        <p class="note" data-reveal>
-          Adding a model starts with <code>diagnose --report --draft</code>, which drafts a registry
-          row and a results template to fill from a real watch.
-          <a href="https://github.com/vkieling/huabridge/blob/main/docs/devices/adding-a-model.md">Adding a model</a>
-          walks through the steps.
-        </p>
+        <noscript>
+          <div class="table-wrap">
+            <table>
+              <caption>Support by watch</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Support</th>
+                  <th scope="col">Watches</th>
+                  <th scope="col">Music and faces</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Full support</th>
+                  <td data-label="Watches">Huawei Watch Fit 4</td>
+                  <td data-label="Music and faces">Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Works, with a warning</th>
+                  <td data-label="Watches">Huawei Watch Fit 3, Watch Fit 4 Pro, Watch Fit 5, Watch Fit 5 Pro</td>
+                  <td data-label="Music and faces">After you accept a warning</td>
+                </tr>
+                <tr>
+                  <th scope="row">Read-only</th>
+                  <td data-label="Watches">Honor MagicWatch 2, the GT and Band families, and other models</td>
+                  <td data-label="Music and faces">No</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </noscript>
+
+        <details class="dev-details" data-reveal>
+          <summary>Developers: tiers and adding a model</summary>
+          <div class="dev-body">
+            <p>
+              The tiers are verified, experimental and unverified. Experimental writes need
+              <code>--experimental-ok</code> in the CLI, or the desktop app's one-time warning;
+              unverified models refuse writes. Reads never change the watch.
+            </p>
+            <p>
+              To add a model, start with <code>diagnose --report --draft</code> on a real watch, then
+              follow <a href="https://github.com/vkieling/huabridge/blob/main/docs/devices/adding-a-model.md">Adding a model</a>.
+            </p>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section class="section band" id="platforms">
+    <section class="section" id="data">
       <div class="frame">
         <div class="section-head">
-          <h2 data-reveal>Where it runs.</h2>
+          <div>
+            <p class="eyebrow" data-reveal>Also read</p>
+            <h2 data-reveal>The rest of the watch.</h2>
+          </div>
           <p class="section-lede" data-reveal>
-            The desktop app ships for macOS and builds as an AppImage on Linux. The simulator is a
-            full virtual watch, so the CLI and the desktop demo mode work without Bluetooth on
-            every supported build host.
+            These sync into the same local store, and the CLI can save them as JSON.
           </p>
         </div>
-        <dl class="platform-list">
-          <div data-reveal>
-            <dt>macOS 13 or later</dt>
-            <dd>Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel.</dd>
-          </div>
-          <div data-reveal>
-            <dt>Linux</dt>
-            <dd>
-              Desktop app as an AppImage, built locally with <code>scripts/package-linux.sh</code>;
-              releases ship a Linux x86_64 CLI. Live Bluetooth uses BlueZ/RFCOMM and is implemented
-              but unverified, so live watch writes stay refused until it is verified. Reads, sync
-              and pairing stay on.
-            </dd>
-          </div>
-        </dl>
+        <ul class="data-chips" data-reveal>
+          <li><strong>Device</strong> model, firmware, battery</li>
+          <li><strong>Files</strong> sleep, stress, ECG and GPS</li>
+          <li><strong>Apps and contacts</strong> what's installed</li>
+          <li><strong>SpO₂</strong> blood oxygen</li>
+          <li><strong>HRV</strong> heart-rate variability</li>
+          <li><strong>VO₂max</strong> the watch's estimate</li>
+          <li><strong>Skin temperature</strong> nightly readings</li>
+        </ul>
       </div>
     </section>
 
     <section class="section band" id="privacy">
-      <div class="frame split">
-        <div class="split-text">
-          <h2 data-reveal>Health data stays here.</h2>
-          <p class="section-lede" data-reveal>
-            The watch is reached over local Bluetooth, and the store is a local SQLite database.
-            There is no telemetry, no account sync and no background service. Health data is never
-            uploaded.
-          </p>
-          <p class="note" data-reveal>
-            The Huawei account ID authenticates to the watch. There is no HuaBridge cloud account.
-          </p>
+      <div class="frame">
+        <p class="eyebrow" data-reveal>Privacy</p>
+        <h2 data-reveal>Health data stays <span class="mark">here</span>.</h2>
+        <ul class="promises" data-reveal>
+          <li>No HuaBridge account</li>
+          <li>No telemetry</li>
+          <li>Health data never uploaded</li>
+        </ul>
+        <div class="online-box" data-reveal>
+          <h3>What does go online</h3>
+          <ul>
+            <li><strong>Music sources</strong> for the tabs you use, through the tools you installed.</li>
+            <li><strong>Map tiles</strong> from OpenStreetMap when a route opens. On by default; switch it off in settings.</li>
+          </ul>
         </div>
-        <dl class="fact-list" data-reveal>
-          <div>
-            <dt>Credentials</dt>
-            <dd><code>~/.config/huabridge/</code> holds <code>credentials.json</code>, <code>account.json</code> and <code>startup.json</code>, mode 0600 in a 0700 directory.</dd>
-          </div>
-          <div>
-            <dt>Opt-in network use</dt>
-            <dd>Provider links, playlist metadata and media downloads for the music tabs you enable; map tiles when a route map opens, on by default and switchable off.</dd>
-          </div>
-          <div>
-            <dt>What a provider sees</dt>
-            <dd>Your IP address and what you asked it to resolve. The GPS track itself is never uploaded; opening a map reveals the area you view to the tile server.</dd>
-          </div>
-          <div>
-            <dt>Exports</dt>
-            <dd>GPX, TCX and daily CSV files are written to the app's local data directory, 0600 in a 0700 folder. Health data is never written to the trace, the log or an error message.</dd>
-          </div>
-          <div>
-            <dt>Tools you supply</dt>
-            <dd>Music sources run <code>yt-dlp</code>, <code>ffmpeg</code> and <code>spotdl</code> from your machine. HuaBridge does not bundle, download or auto-install them.</dd>
-          </div>
-        </dl>
-      </div>
-    </section>
-
-    <section class="section" id="build">
-      <div class="frame build">
-        <div class="build-text">
-          <h2 data-reveal>Build it from source.</h2>
-          <p class="section-lede" data-reveal>
-            A Rust workspace with a Tauri 2 desktop shell, a React UI and a Swift Bluetooth helper.
-            You need rustup, Node.js 22 and, on macOS, Xcode.
-          </p>
-          <p class="build-links" data-reveal>
-            <a href="https://github.com/vkieling/huabridge/blob/main/docs/building.md">Building guide</a>
-            <a href="https://github.com/vkieling/huabridge/blob/main/docs/cli.md">CLI reference</a>
-            <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">Contributing</a>
-          </p>
-        </div>
-        <div class="code-block" data-reveal>
-          <pre><code>git clone https://github.com/<wbr>vkieling/<wbr>huabridge
-cd huabridge
-<span class="comment"># CLI, macOS bundle</span>
-scripts/build-cli-app.sh
-<span class="comment"># desktop app</span>
-scripts/relaunch-desktop.sh --build-only</code></pre>
-        </div>
+        <details class="dev-details" data-reveal>
+          <summary>Technical details</summary>
+          <dl class="fact-list dev-body">
+            <div>
+              <dt>Credentials</dt>
+              <dd><code>~/.config/huabridge/</code> holds <code>credentials.json</code>, <code>account.json</code> and <code>startup.json</code>, mode 0600 in a 0700 directory. The Huawei account ID only authenticates to the watch.</dd>
+            </div>
+            <div>
+              <dt>What a provider sees</dt>
+              <dd>Your IP address and what you asked it to find. A map tile server sees the area you view, never the GPS track.</dd>
+            </div>
+            <div>
+              <dt>Exports</dt>
+              <dd>GPX, TCX and CSV files go to the app's local data folder, 0600 in a 0700 folder. Logs and errors never contain health data.</dd>
+            </div>
+            <div>
+              <dt>Tools you supply</dt>
+              <dd><code>spotdl</code>, <code>yt-dlp</code> and <code>ffmpeg</code> run from your machine. HuaBridge never bundles or installs them.</dd>
+            </div>
+          </dl>
+        </details>
       </div>
     </section>
 
     <section class="section" id="faq">
       <div class="frame faq">
         <div class="faq-intro">
+          <p class="eyebrow" data-reveal>FAQ</p>
           <h2 data-reveal>Questions, answered.</h2>
-          <p class="section-lede" data-reveal>
-            The short version of the safety and support rules. The repository has the full detail.
-          </p>
         </div>
         <div class="faq-list" data-reveal>
           <details>
-            <summary>Does HuaBridge replace Huawei Health?</summary>
-            <p>No. The watch stays paired with your phone and Huawei Health. Sync the watch there and confirm recent records are visible before a live read. HuaBridge adds desktop access to the same data; it does not become the watch's phone.</p>
+            <summary>Is it free?</summary>
+            <p>Yes. HuaBridge is free and open source under the AGPL-3.0-or-later licence. There is no paid tier and no account.</p>
+          </details>
+          <details>
+            <summary>Why does macOS say it can't be opened?</summary>
+            <p>The builds are not signed or notarized by Apple. The first time, right-click the app and choose Open, then confirm. After that it opens normally.</p>
+          </details>
+          <details>
+            <summary>Will it unpair my watch from my phone?</summary>
+            <p>No. The watch stays paired with your phone and Huawei Health. HuaBridge adds desktop access to the same data; sync in Huawei Health first so recent records are on the watch.</p>
           </details>
           <details>
             <summary>Can it reset or brick my watch?</summary>
-            <p>It talks to a real personal device. Reads and diagnostics never change the watch's trust state. Accept the on-watch pairing confirmation, decline any reset or restore prompt, and stop if the watch asks for a transfer. Writes are explicit commands and carry no warranty.</p>
+            <p>Reads never change the watch. Music and watch-face changes only happen when you confirm them. When pairing, accept the confirmation on the watch and decline any reset or restore prompt. It's provided without warranty.</p>
           </details>
           <details>
-            <summary>Does it need a cloud account?</summary>
-            <p>No HuaBridge account. The Huawei account ID is submitted to authenticate with the watch, and lives in <code>~/.config/huabridge/</code>. There is no telemetry, account sync or background service.</p>
+            <summary>Can I try it without a watch?</summary>
+            <p>Yes. The desktop app's demo mode shows every screen with synthetic data, and the CLI's <code>--sim</code> flag runs a full virtual watch.</p>
           </details>
           <details>
-            <summary>Can I use it without a watch?</summary>
-            <p>Yes. The CLI's <code>--sim</code> flag replaces the watch with the in-process simulator, with scenarios for a first bind, a busy phone, a dropped file and more. The desktop app's demo mode shows the same screens on synthetic data.</p>
+            <summary>Does it run on Linux?</summary>
+            <p>The CLI does, and the desktop app builds locally as an AppImage. Bluetooth on Linux uses BlueZ; it is implemented but not yet tested with a real watch, so music and watch-face changes are off there. Syncing data and pairing work.</p>
           </details>
-          <details>
-            <summary>What about Linux?</summary>
-            <p>Live Bluetooth on Linux uses BlueZ/RFCOMM. The transport is implemented but unverified on real hardware, so live watch writes are refused there until it is verified; reads, sync and pairing stay on. The desktop app builds locally as an AppImage with <code>scripts/package-linux.sh</code>, and releases include a Linux x86_64 CLI.</p>
-          </details>
-          <details>
-            <summary>What license is it under?</summary>
-            <p>GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). The source is on GitHub, and the license's network clause applies if you run a modified version as a service.</p>
-          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section band" id="build">
+      <div class="frame build">
+        <div class="build-text">
+          <p class="eyebrow" data-reveal>Contribute</p>
+          <h2 data-reveal>Build it, or help add your watch.</h2>
+          <ul class="build-points" data-reveal>
+            <li><code>--sim</code> runs a full virtual watch, so you don't need one.</li>
+            <li>Add a model from a <a href="https://github.com/vkieling/huabridge/blob/main/docs/devices/adding-a-model.md">diagnose report</a>.</li>
+            <li>Pick up a <a href="https://github.com/vkieling/huabridge/issues?q=is%3Aopen+label%3A%22good+first+issue%22">good first issue</a>.</li>
+          </ul>
+          <p class="build-links" data-reveal>
+            <a href="https://github.com/vkieling/huabridge/blob/main/docs/building.md">Building guide</a>
+            <a href="https://github.com/vkieling/huabridge/blob/main/CONTRIBUTING.md">Contributing</a>
+          </p>
+        </div>
+        <div class="code-block" data-reveal>
+          <button class="copy-button" type="button" aria-label="Copy build commands" hidden>Copy</button>
+          <pre><code><span class="cmd">git clone https://github.com/vkieling/huabridge</span>
+<span class="cmd">cd huabridge</span>
+<span class="comment"># CLI, macOS bundle</span>
+<span class="cmd">scripts/build-cli-app.sh</span>
+<span class="comment"># desktop app</span>
+<span class="cmd">scripts/relaunch-desktop.sh --build-only</span></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div class="frame cta">
+        <h2>Your watch, on your computer.</h2>
+        <div class="hero-actions">
+          <a class="button" href="https://github.com/vkieling/huabridge/releases" data-download>Download for macOS</a>
+          <a class="button button-secondary" href="https://github.com/vkieling/huabridge">View on GitHub</a>
         </div>
       </div>
     </section>
@@ -555,7 +548,8 @@ scripts/relaunch-desktop.sh --build-only</code></pre>
         <h2>An independent project.</h2>
         <p>
           HuaBridge is not affiliated with, endorsed by, sponsored by or supported by Huawei, Honor,
-          Google/YouTube, Spotify, Apple, Pocket Casts, Freeyourgadget or the Gadgetbridge project.
+          Google/YouTube, Spotify, Apple, Pocket Casts, Freeyourgadget or the Gadgetbridge project. Its protocol
+          work builds on Gadgetbridge's open Huawei implementation, with thanks.
           Huawei and other product names are trademarks of their owners and are used only to identify
           the devices and services involved.
         </p>
@@ -583,7 +577,7 @@ scripts/relaunch-desktop.sh --build-only</code></pre>
           </svg>
           HuaBridge
         </a>
-        <p>A local companion for Huawei watches. Watch Fit 4 verified; everything else is read-only or experimental.</p>
+        <p>A local companion for Huawei watches. Verified on the Watch Fit 4; other models are read-only or experimental.</p>
       </div>
       <nav class="footer-links" aria-label="Project links">
         <a href="https://github.com/vkieling/huabridge">Source code</a>
