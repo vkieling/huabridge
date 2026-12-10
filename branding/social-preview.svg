@@ -41,7 +41,7 @@
         font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 19px;
         font-weight: 400;
-        letter-spacing: 3.4px;
+        letter-spacing: 0.6px;
         fill: #8fa093;
       }
     </style>
@@ -74,10 +74,10 @@
   <image href="icon.svg" x="94" y="150" width="340" height="340"/>
 
   <g>
-    <text class="kicker" x="500" y="228">OPEN-SOURCE DESKTOP APP AND CLI</text>
+    <text class="kicker" x="500" y="228">Open-Source Desktop App and CLI</text>
     <text class="wordmark" x="494" y="330">HuaBridge</text>
     <text class="tagline" x="498" y="390">Huawei watch data, kept local.</text>
     <rect x="498" y="430" width="96" height="6" rx="3" fill="url(#rule)"/>
-    <text class="kicker" x="498" y="506">FIT &amp; MAGICWATCH 2 · NO CLOUD · NO TELEMETRY</text>
+    <text class="kicker" x="498" y="506">Watch Fit &amp; MagicWatch 2 · No Cloud · No Telemetry</text>
   </g>
 </svg>
