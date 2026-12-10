@@ -7,9 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [0.1.0] - Unreleased
 
 The first public release, source only. It is a research-grade release: the Watch Fit 4 and the
-Honor MagicWatch 2 are verified on real hardware, the Watch Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are
-verified by owner decision, the Watch GT 2 (Pro) is experimental and needs an explicit acknowledgement
-before any write, and all other registry rows stay read-only.
+Honor MagicWatch 2 are verified on real hardware, the Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and
+Watch GT 2 (Pro) are experimental and need an explicit acknowledgement before any write, and all other registry rows stay read-only.
 
 ### Added
 
@@ -17,7 +16,8 @@ before any write, and all other registry rows stay read-only.
   redacted tracing, Huawei/HiChain authentication and crypto, and codecs and parsers for the
   supported data areas.
 - A device registry (`huabridge-devices`) with transport, authentication hints, quirks and
-  support tiers; the Watch Fit 4 is verified and the Watch Fit 3/4 Pro/5/5 Pro are experimental.
+  support tiers; the Watch Fit 4 and the Honor MagicWatch 2 are verified, and the Watch Fit 3/4 Pro/5/5 Pro
+  and GT 2 (Pro) are experimental.
 - An async session layer (`huabridge-session`) covering discovery, connect, pairing, capability
   discovery, account submission and per-area readers, plus a file-based credential lifecycle.
 - A SQLite store (`huabridge-store`) with JSON export and the Swift-compatible credential file.

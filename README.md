@@ -18,7 +18,7 @@
 HuaBridge reads activity, sleep, workouts, alarms, watch faces and music metadata from a Huawei or
 Honor watch over Bluetooth, stores the results on your computer, and sends only the writes you ask
 for. The protocol is implemented in Rust; the Watch Fit 4 and the Honor MagicWatch 2 are verified on
-real hardware.
+real hardware; the Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and GT 2 (Pro) are experimental.
 
 <p align="center">
   <strong>Send music to your watch from</strong><br>
@@ -112,8 +112,8 @@ cargo run -p huabridge-cli -- fetch all --sim default --json
 
 | Watch tier | Models | Reads | Writes |
 |---|---|---|---|
-| **Verified** | Huawei Watch Fit 4, Honor MagicWatch 2 (both on real hardware); Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro (owner decision, not hardware-tested) | Yes | Yes |
-| **Experimental** | Huawei Watch GT 2 (Pro), based on the MagicWatch 2 | Yes | With `--experimental-ok`, or the desktop warning |
+| **Verified** | Huawei Watch Fit 4, Honor MagicWatch 2 (both on real hardware) | Yes | Yes |
+| **Experimental** | Huawei Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro (based on the Fit 4) and Watch GT 2 (Pro) (based on the MagicWatch 2), pending hardware verification | Yes | With `--experimental-ok`, or the desktop warning |
 | **Unverified** | Everything else in the registry | Yes | Refused |
 
 | Platform | Desktop app | CLI | Live Bluetooth |
