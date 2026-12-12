@@ -1,8 +1,10 @@
 name: Release
 
 # A version tag builds the unsigned bundles and binaries and opens a draft release for review.
-# Nothing is published until a maintainer presses "Publish release" on GitHub. A manual dispatch
-# builds and uploads the same artifacts but creates no release.
+# A tag whose version carries a suffix (v0.1.0-alpha.1) is additionally marked as a prerelease, so
+# it never becomes the "latest" release. Nothing is published until a maintainer presses "Publish
+# release" on GitHub. A manual dispatch builds and uploads the same artifacts but creates no
+# release.
 on:
   push:
     tags:
@@ -58,32 +60,62 @@ jobs:
           retention-days: 7
 
   linux:
-    name: Linux CLI
-    runs-on: ubuntu-latest
+    name: Linux AppImage and CLI
+    # Ubuntu 22.04 is the oldest base system a release supports: the AppImage bundles WebKitGTK, so
+    # this host's glibc becomes the floor every user needs (scripts/package-linux.sh).
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.0"
-      - name: Install BlueZ build dependencies
-        # bluer needs libdbus-1; the CLI does not build the Tauri shell.
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+      - name: Install the desktop and BlueZ build dependencies
+        # package-linux.sh builds the Tauri shell (WebKitGTK, appindicator, rsvg) and the CLI
+        # (libdbus-1); zip comes from the script, file from linuxdeploy.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libdbus-1-dev pkg-config zip file
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build the CLI
-        run: cargo build --release -p huabridge-cli
-      - name: Package the CLI
+      - name: Resolve the release version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          mkdir -p dist
-          cp target/release/huabridge-cli dist/huabridge-cli-linux-x86_64
-      - name: Upload the CLI
+          if [ "$REF_TYPE" = tag ]; then
+            version=${REF_NAME#v}
+          else
+            version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          fi
+          if [ -z "$version" ]; then
+            printf 'no version: push a v* tag or set one in Cargo.toml [workspace.package]\n' >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Package the AppImage and the CLI zip
+        run: scripts/package-linux.sh "${{ steps.version.outputs.version }}"
+      - name: Smoke the release in a clean Ubuntu container
+        # Runtime libraries only, on the hosted runner's Docker: the AppImage must start without a
+        # toolchain, and the zip must keep its executable bit. No watch is involved.
+        run: |
+          scripts/smoke-appimage.sh \
+            "dist/HuaBridge_${{ steps.version.outputs.version }}_amd64.AppImage" \
+            "dist/huabridge-cli_${{ steps.version.outputs.version }}_linux-x86_64.zip"
+      - name: Upload the AppImage and the CLI
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
-          path: dist/huabridge-cli-linux-x86_64
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -129,16 +161,21 @@ jobs:
       - name: Write SHA256SUMS
         working-directory: dist
         run: |
-          sha256sum \
-            huabridge-macos-unsigned.zip \
-            huabridge-cli-macos-unsigned.zip \
-            huabridge-cli-linux-x86_64 \
-            huabridge-cli-windows-x86_64.exe > SHA256SUMS
+          # Every asset is versioned, so checksum whatever the jobs produced, SHA256SUMS aside.
+          : > SHA256SUMS
+          for file in *; do
+            if [ -f "$file" ] && [ "$file" != SHA256SUMS ]; then
+              sha256sum "$file" >> SHA256SUMS
+            fi
+          done
           cat SHA256SUMS
       - name: Create the draft release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
+          # A hyphen in the version (v0.1.0-alpha.1) marks the draft as a prerelease, so it stays
+          # out of the "latest" slot.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: dist/*
         env:
