@@ -1776,7 +1776,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "huabridge"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "chrono",
  "huabridge-config",
@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-cli"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "assert_cmd",
  "chrono",
@@ -1824,11 +1824,11 @@ dependencies = [
 
 [[package]]
 name = "huabridge-config"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "huabridge-devices"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "huabridge-proto",
  "serde",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-proto"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1863,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-session"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "chrono",
  "huabridge-config",
@@ -1881,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-sim"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-store"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-test-fixtures"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "hex",
  "serde",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "huabridge-transport"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "bluer",

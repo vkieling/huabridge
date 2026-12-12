@@ -117,6 +117,6 @@ describe("the desktop request identity", () => {
     };
     const main = config.app?.windows?.find((window) => window.label === "main");
 
-    expect(main?.userAgent).toMatch(/^HuaBridge\/\d+\.\d+\.\d+$/);
+    expect(main?.userAgent).toMatch(/^HuaBridge\/\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$/);
   });
 });
