@@ -77,7 +77,7 @@ merge commit. Never move or re-create a tag that has already been published.
 
 ## What the workflow builds
 
-- **macOS (`macos-14`).** `scripts/relaunch-desktop.sh --build-only` builds the desktop bundle the
+- **macOS (`macos-15`).** `scripts/relaunch-desktop.sh --build-only` builds the desktop bundle the
   same way CI's "macOS desktop bundle (unsigned)" job does, and `scripts/build-cli-app.sh` builds the
   CLI bundle with the Swift Bluetooth helper. Both are zipped with `ditto` so modes and symlinks
   survive.
