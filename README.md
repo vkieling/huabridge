@@ -46,7 +46,7 @@ real hardware; the Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and GT 2 (Pro) are e
 |---|---|---|
 | **Local-first.** Health data stays on your machine. No telemetry, account sync or background service. | **Health data.** Activity, sleep stages, workouts, heart rate, SpO₂, HRV and VO₂max where the watch exposes them. | **Music on the watch.** Upload local files or pull tracks from Spotify, YouTube, Apple Music and Pocket Casts, then manage what the watch stores. |
 | **Workouts.** A per-sport overview against the prior period, sessions with splits and GPS routes, personal bests, and GPX/TCX/daily CSV export. | **Heart-rate zones.** Charts use the watch's own zone method, and the zones themselves are editable. | **Watch faces and alarms.** Inspect installed faces, activate one, delete a face you added; set alarms with repeat days. |
-| **Desktop app and CLI.** A native macOS app, a Linux AppImage you can build locally, and a `huabridge-cli` on every supported host. | **Simulator included.** A full virtual watch lets you try the CLI and the desktop demo mode without hardware. | **Add a model.** `diagnose --report --draft` drafts a registry row and results template for a watch that is not in the registry yet. |
+| **Desktop app and CLI.** A native macOS app, a Linux AppImage, and a `huabridge-cli` on every supported host. | **Simulator included.** A full virtual watch lets you try the CLI and the desktop demo mode without hardware. | **Add a model.** `diagnose --report --draft` drafts a registry row and results template for a watch that is not in the registry yet. |
 
 ## Install
 
@@ -54,7 +54,7 @@ Download the latest build from [GitHub Releases](https://github.com/vkieling/hua
 Builds are unsigned; the macOS app is not notarized.
 
 - **macOS** — `huabridge-macos-unsigned.zip` for the app, or `huabridge-cli-macos-unsigned.zip` for the CLI bundle.
-- **Linux** — `huabridge-cli-linux-x86_64` for the CLI. The desktop app builds as an AppImage on a Linux host with `scripts/package-linux.sh`; it is not in the release workflow yet, so there is no prebuilt download. Live Bluetooth is implemented over BlueZ but is unverified on real hardware: reads, sync and pairing are available, while watch writes stay refused until the runbook in [`docs/linux.md`](docs/linux.md) is complete.
+- **Linux** — `HuaBridge_<version>_amd64.AppImage` for the desktop app (built on Ubuntu 22.04, so that glibc is the floor), or `huabridge-cli_<version>_linux-x86_64.zip` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware: reads, sync and pairing are available, while watch writes stay refused until the runbook in [`docs/linux.md`](docs/linux.md) is complete.
 
 After moving `HuaBridge.app` to `/Applications`, open it once with right-click (or Control-click) →
 **Open**, then confirm. Alternatively remove the quarantine attribute:
@@ -119,7 +119,7 @@ cargo run -p huabridge-cli -- fetch all --sim default --json
 | Platform | Desktop app | CLI | Live Bluetooth |
 |---|---|---|---|
 | **macOS 13 or later** | Yes | Yes | Yes, through the macOS Bluetooth helper |
-| **Linux** | AppImage (build locally), writes gated | Yes | BlueZ/RFCOMM, unverified |
+| **Linux** | AppImage, writes gated | Yes | BlueZ/RFCOMM, unverified |
 
 The registry resolves models by advertised name, and tiers gate every write. Model ids and the
 promotion process are in [`docs/devices/README.md`](docs/devices/README.md).

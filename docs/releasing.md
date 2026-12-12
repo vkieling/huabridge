@@ -1,8 +1,9 @@
 # Releasing HuaBridge
 
-`.github/workflows/release.yml` builds the CLI, the macOS desktop bundle and the Linux and Windows
-CLI binaries from a version tag, then creates a **draft** GitHub Release with a `SHA256SUMS` file.
-Nothing is published automatically: review the draft, then publish it.
+`.github/workflows/release.yml` builds the macOS desktop bundle and CLI bundle, the Linux desktop
+AppImage and CLI zip, and the Windows CLI binary from a version tag, then creates a **draft** GitHub
+Release with a `SHA256SUMS` file. Nothing is published automatically: review the draft, then publish
+it.
 
 Every build is **unsigned and not notarized**. The macOS app is ad-hoc signed for local use, so a
 downloaded copy needs right-click → **Open**, or `xattr -d com.apple.quarantine /Applications/HuaBridge.app`.
@@ -10,11 +11,12 @@ The workflow never needs a secret beyond `GITHUB_TOKEN`.
 
 ## Before the tag
 
-1. Bump the version in the three places that are still separate:
+1. Bump the version in the four places that are still separate:
 
    - `Cargo.toml` under `[workspace.package]`;
-   - `apps/desktop/src-tauri/tauri.conf.json`;
-   - `apps/desktop/ui/package.json`.
+   - `apps/desktop/src-tauri/tauri.conf.json` (`version` and the window `userAgent`);
+   - `apps/desktop/ui/package.json`;
+   - `apps/cli/Info.plist` (`CFBundleShortVersionString` for the CLI bundle).
 
    Refresh `Cargo.lock` and `apps/desktop/ui/package-lock.json` if the bump changed them.
 
@@ -40,7 +42,17 @@ The workflow never needs a secret beyond `GITHUB_TOKEN`.
    ```
 
 The tag must match `v*` (`v0.1.0`, `v1.2.3`). Pushing it starts the release workflow. A manual
-`workflow_dispatch` on a branch builds and uploads the artifacts but does not create a release.
+`workflow_dispatch` on a branch builds and uploads the artifacts, naming them with the version in
+`Cargo.toml`, but does not create a release.
+
+## Prereleases
+
+A tag whose version carries a suffix, such as `v0.1.0-alpha.1`, creates a draft that is also marked
+**prerelease**. A prerelease never becomes the repository's "latest" release, so the README's
+download link keeps pointing at the last stable one. The workflow derives the marker from the tag
+name: a hyphen in `github.ref_name` sets `prerelease: true`, so `v1.0.0-rc.1` counts and `v1.0.0`
+does not. The version still has to satisfy `scripts/package-linux.sh`'s
+`X.Y.Z[-suffix]` shape.
 
 ## Review the draft
 
@@ -50,13 +62,15 @@ Open the repository's **Releases** page and select the draft. The workflow uploa
 |---|---|
 | `huabridge-macos-unsigned.zip` | The macOS desktop `.app` bundle. |
 | `huabridge-cli-macos-unsigned.zip` | `target/HuaBridge.app`, the CLI bundle with the Bluetooth helper. |
-| `huabridge-cli-linux-x86_64` | The Linux CLI binary. |
+| `HuaBridge_<version>_amd64.AppImage` | The Linux desktop AppImage, built on Ubuntu 22.04 so its glibc is the floor. |
+| `huabridge-cli_<version>_linux-x86_64.zip` | The Linux CLI with its licences and notices. |
 | `huabridge-cli-windows-x86_64.exe` | The Windows CLI binary. |
 | `SHA256SUMS` | SHA-256 checksums for every asset above. |
 
 Check the asset list and the generated notes, state that the builds are unsigned, and keep the
 release as a draft until a download has been smoke-tested. Then press **Publish release**. Publishing
-makes it the latest release and the target of the README's download link.
+makes it the latest release and the target of the README's download link, unless it is a prerelease,
+which never takes the "latest" slot.
 
 If the draft is wrong, delete the draft and the tag, fix the problem on a branch, and tag the new
 merge commit. Never move or re-create a tag that has already been published.
@@ -67,8 +81,13 @@ merge commit. Never move or re-create a tag that has already been published.
   same way CI's "macOS desktop bundle (unsigned)" job does, and `scripts/build-cli-app.sh` builds the
   CLI bundle with the Swift Bluetooth helper. Both are zipped with `ditto` so modes and symlinks
   survive.
-- **Linux.** `cargo build --release -p huabridge-cli` with the BlueZ D-Bus development headers. The
-  resulting binary has the same unverified BlueZ/RFCOMM live transport as a local build.
+- **Linux (`ubuntu-22.04`).** `scripts/package-linux.sh` runs `npm ci` and the Tauri build to make
+  `HuaBridge_<version>_amd64.AppImage`, then builds the CLI and zips
+  `huabridge-cli_<version>_linux-x86_64.zip` with its licences and notices. 22.04 is the oldest base
+  system a release supports, so its glibc is the floor every AppImage user needs.
+  `scripts/smoke-appimage.sh` then starts the AppImage under Xvfb and runs the zipped CLI's
+  `--sim default --json probe` in a clean Ubuntu 22.04 container with runtime libraries only. The
+  CLI binary has the same unverified BlueZ/RFCOMM live transport as a local build.
 - **Windows.** `cargo build --release -p huabridge-cli`. The Windows build has no Bluetooth
   transport; the CLI and simulator are the deliverables.
 
