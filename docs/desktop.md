@@ -202,7 +202,7 @@ licence attribution; the service is donation-funded and best-effort with no SLA;
 prefetching, offline area downloads or automated pan/zoom; caching must honour HTTP headers (or at
 least seven days); send an identifiable, stable User-Agent naming the app, with no randomisation and a
 version bumped per release; be able to switch providers without an update (`tileUrl`). This app sets
-`userAgent: "HuaBridge/0.1.0"` in `tauri.conf.json`. An offline WKWebView probe loaded the built
+`userAgent: "HuaBridge/0.1.0-alpha.1"` in `tauri.conf.json`. An offline WKWebView probe loaded the built
 bundle from a custom `tauri://localhost` scheme against loopback HTTP and HTTPS tile servers: the
 module worker, raster source, CORS (with `Access-Control-Allow-Origin: *`), request origin
 `tauri://localhost` and texture readiness all worked, so the worker and tile chain are not why an
