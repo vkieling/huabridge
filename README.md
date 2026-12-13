@@ -53,11 +53,11 @@ real hardware; the Watch Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro and GT 2 (Pro) are e
 Download the latest build from [GitHub Releases](https://github.com/vkieling/huabridge/releases).
 Builds are unsigned; the macOS app is not notarized.
 
-- **macOS** — `huabridge-macos-unsigned.zip` for the app, or `huabridge-cli-macos-unsigned.zip` for the CLI bundle.
-- **Linux** — `HuaBridge_<version>_amd64.AppImage` for the desktop app (built on Ubuntu 22.04, so that glibc is the floor), or `huabridge-cli_<version>_linux-x86_64.zip` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware: reads, sync and pairing are available, while watch writes stay refused until the runbook in [`docs/linux.md`](docs/linux.md) is complete.
+- **macOS** — `huabridge-macos_<version>.dmg` for the app, or `huabridge-cli-macos_<version>.zip` for the CLI bundle.
+- **Linux** — `huabridge-linux_<version>.AppImage` for the desktop app (built on Ubuntu 22.04, so that glibc is the floor), or `huabridge-cli-linux_<version>.zip` for the CLI. Live Bluetooth is implemented over BlueZ but is unverified on real hardware: reads, sync and pairing are available, while watch writes stay refused until the runbook in [`docs/linux.md`](docs/linux.md) is complete.
 
-After moving `HuaBridge.app` to `/Applications`, open it once with right-click (or Control-click) →
-**Open**, then confirm. Alternatively remove the quarantine attribute:
+Open the DMG, drag `HuaBridge.app` to `/Applications`, then open it once with right-click (or
+Control-click) → **Open**, then confirm. Alternatively remove the quarantine attribute:
 
 ```sh
 xattr -d com.apple.quarantine /Applications/HuaBridge.app
@@ -69,6 +69,7 @@ Or build from a checkout:
 git clone https://github.com/vkieling/huabridge
 cd huabridge
 scripts/build-cli-app.sh                 # macOS CLI bundle
+scripts/package-macos.sh <version>       # macOS DMG and CLI zip, on a macOS host
 cargo build --release -p huabridge-cli   # CLI on any host
 scripts/package-linux.sh <version>       # Linux AppImage and CLI zip, on a Linux host
 ```

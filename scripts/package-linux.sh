@@ -13,16 +13,16 @@
 # (the CI install list). This script runs `npm ci` itself; it never touches a watch.
 #
 # Products, both under dist/ at the repository root:
-#   dist/HuaBridge_<version>_amd64.AppImage
-#   dist/huabridge-cli_<version>_linux-x86_64.zip
-# The zip holds huabridge-cli_<version>_linux-x86_64/{huabridge-cli, LICENSE, NOTICE.md,
+#   dist/huabridge-linux_<version>.AppImage
+#   dist/huabridge-cli-linux_<version>.zip
+# The zip holds huabridge-cli-linux_<version>/{huabridge-cli, LICENSE, NOTICE.md,
 # THIRD_PARTY_NOTICES.md, LICENSES/} and keeps the binary's executable bit.
 #
 # Linux releases are x86_64 only. Local packaging on another architecture is allowed for testing
-# with HUABRIDGE_PACKAGE_ANY_ARCH=1; the files then carry the real architecture
-# (HuaBridge_<version>_aarch64.AppImage, huabridge-cli_<version>_linux-aarch64.zip) and must not be
-# published. Containers without FUSE need nothing extra: the script sets APPIMAGE_EXTRACT_AND_RUN
-# unless the caller already did.
+# with HUABRIDGE_PACKAGE_ANY_ARCH=1; the files then carry the real architecture in their names
+# (huabridge-linux_<version>_aarch64.AppImage, huabridge-cli-linux_<version>_aarch64.zip) so they
+# cannot be mistaken for a release and must not be published. Containers without FUSE need nothing
+# extra: the script sets APPIMAGE_EXTRACT_AND_RUN unless the caller already did.
 set -eu
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -50,8 +50,9 @@ if [ "$(uname -s)" != Linux ]; then
     exit 1
 fi
 
-# tauri-bundler names an AppImage `amd64` on x86_64 and `aarch64` on arm64; the Rust triple names
-# the CLI zip and the archive directory inside it.
+# tauri-bundler names an AppImage `amd64` on x86_64 and `aarch64` on arm64; the script requires
+# that exact name below. Release filenames drop the architecture, and a local any-architecture build
+# adds it.
 MACHINE=$(uname -m)
 case "$MACHINE" in
     x86_64 | amd64)
@@ -77,6 +78,15 @@ if [ "$MACHINE" != x86_64 ]; then
     fi
     printf 'WARNING: packaging %s for local testing; these files must not be published.\n' \
         "$MACHINE" >&2
+fi
+
+# Linux releases are x86_64 only, so release filenames carry no architecture. A local
+# any-architecture build adds the real one, so it can never be mistaken for a release.
+APPIMAGE_NAME="huabridge-linux_${VERSION}.AppImage"
+ARCHIVE_NAME="huabridge-cli-linux_${VERSION}"
+if [ "$RUST_ARCH" != x86_64 ]; then
+    APPIMAGE_NAME="huabridge-linux_${VERSION}_${RUST_ARCH}.AppImage"
+    ARCHIVE_NAME="huabridge-cli-linux_${VERSION}_${RUST_ARCH}"
 fi
 
 # Resolve a relative CARGO_TARGET_DIR from the repository root, as tauri build does.
@@ -129,13 +139,11 @@ step "cargo build --release -p huabridge-cli"
 cargo build --release -p huabridge-cli --locked
 
 mkdir -p "$DIST"
-APPIMAGE_NAME=${APPIMAGE##*/}
 cp "$APPIMAGE" "$DIST/$APPIMAGE_NAME"
 chmod 755 "$DIST/$APPIMAGE_NAME"
 
 # Stage the CLI payload under its archive directory, then zip it from there so the members are
 # prefixed with that directory and keep their modes.
-ARCHIVE_NAME="huabridge-cli_${VERSION}_linux-${RUST_ARCH}"
 STAGE="$TARGET/package/linux-cli"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/$ARCHIVE_NAME"

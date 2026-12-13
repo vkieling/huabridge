@@ -1,10 +1,10 @@
 name: Release
 
-# A version tag builds the unsigned bundles and binaries and opens a draft release for review.
-# A tag whose version carries a suffix (v0.1.0-alpha.1) is additionally marked as a prerelease, so
-# it never becomes the "latest" release. Nothing is published until a maintainer presses "Publish
-# release" on GitHub. A manual dispatch builds and uploads the same artifacts but creates no
-# release.
+# A version tag builds the unsigned macOS DMG and CLI bundle and the Linux AppImage and CLI zip,
+# then opens a draft release for review. A tag whose version carries a suffix (v0.1.0-alpha.1) is
+# additionally marked as a prerelease, so it never becomes the "latest" release. Nothing is
+# published until a maintainer presses "Publish release" on GitHub. A manual dispatch builds and
+# uploads the same artifacts but creates no release.
 on:
   push:
     tags:
@@ -21,8 +21,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Resolve the release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve the release version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version=${REF_NAME#v}
+          else
+            version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          fi
+          if [ -z "$version" ]; then
+            printf 'no version: push a v* tag or set one in Cargo.toml [workspace.package]\n' >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
   macos:
-    name: macOS bundles (unsigned)
+    name: macOS DMG and CLI bundle (unsigned)
+    needs: version
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,29 +63,21 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: apps/desktop/ui/package-lock.json
-      - name: Build the desktop bundle
-        run: scripts/relaunch-desktop.sh --build-only
-      - name: Build the CLI bundle
-        run: scripts/build-cli-app.sh
-      # Zip with ditto so the archives keep the bundles' modes and symlinks.
-      - name: Package the bundles
-        run: |
-          ditto -c -k --keepParent target/release/bundle/macos/HuaBridge.app \
-            target/huabridge-macos-unsigned.zip
-          ditto -c -k --keepParent target/HuaBridge.app \
-            target/huabridge-cli-macos-unsigned.zip
-      - name: Upload the bundles
+      # The script builds both bundles, puts the desktop app in an hdiutil DMG with an Applications
+      # symlink, and zips the CLI bundle with ditto.
+      - name: Package the DMG and the CLI bundle
+        run: scripts/package-macos.sh "${{ needs.version.outputs.version }}"
+      - name: Upload the DMG and the CLI bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
-          path: |
-            target/huabridge-macos-unsigned.zip
-            target/huabridge-cli-macos-unsigned.zip
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
   linux:
     name: Linux AppImage and CLI
+    needs: version
     # Ubuntu 22.04 is the oldest base system a release supports: the AppImage bundles WebKitGTK, so
     # this host's glibc becomes the floor every user needs (scripts/package-linux.sh).
     runs-on: ubuntu-22.04
@@ -86,31 +103,15 @@ jobs:
             libdbus-1-dev pkg-config zip file
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Resolve the release version
-        id: version
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-        run: |
-          if [ "$REF_TYPE" = tag ]; then
-            version=${REF_NAME#v}
-          else
-            version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          fi
-          if [ -z "$version" ]; then
-            printf 'no version: push a v* tag or set one in Cargo.toml [workspace.package]\n' >&2
-            exit 1
-          fi
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Package the AppImage and the CLI zip
-        run: scripts/package-linux.sh "${{ steps.version.outputs.version }}"
+        run: scripts/package-linux.sh "${{ needs.version.outputs.version }}"
       - name: Smoke the release in a clean Ubuntu container
         # Runtime libraries only, on the hosted runner's Docker: the AppImage must start without a
         # toolchain, and the zip must keep its executable bit. No watch is involved.
         run: |
           scripts/smoke-appimage.sh \
-            "dist/HuaBridge_${{ steps.version.outputs.version }}_amd64.AppImage" \
-            "dist/huabridge-cli_${{ steps.version.outputs.version }}_linux-x86_64.zip"
+            "dist/huabridge-linux_${{ needs.version.outputs.version }}.AppImage" \
+            "dist/huabridge-cli-linux_${{ needs.version.outputs.version }}.zip"
       - name: Upload the AppImage and the CLI
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -119,35 +120,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  windows:
-    name: Windows CLI
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: "1.100.0"
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build the CLI
-        run: cargo build --release -p huabridge-cli
-      - name: Package the CLI
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/huabridge-cli.exe dist/huabridge-cli-windows-x86_64.exe
-      - name: Upload the CLI
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows
-          path: dist/huabridge-cli-windows-x86_64.exe
-          if-no-files-found: error
-          retention-days: 7
-
   release:
     name: Draft release
-    needs: [macos, linux, windows]
+    needs: [macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
