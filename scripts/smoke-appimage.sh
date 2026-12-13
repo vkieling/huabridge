@@ -2,8 +2,8 @@
 # Smokes the Linux release on a clean Ubuntu 22.04 container with runtime libraries only. No watch
 # is involved; the CLI half uses the simulator.
 #
-#   scripts/smoke-appimage.sh dist/HuaBridge_0.1.0_amd64.AppImage \
-#       dist/huabridge-cli_0.1.0_linux-x86_64.zip
+#   scripts/smoke-appimage.sh dist/huabridge-linux_0.1.0.AppImage \
+#       dist/huabridge-cli-linux_0.1.0.zip
 #
 # Needs Docker and network access (the container apt-installs its runtime libraries). The container
 # architecture must match the AppImage; an x86_64 release smoked on an arm64 machine needs
